@@ -7,7 +7,8 @@ admin console (Pricing), for each kind and, where one needs its own, for a singl
 What was chosen changes the price too: a resolution and a quality each multiply it (FACTORS), so a 480p draft costs
 less than a 1080p final. The factors are the studio's, set in the console, and a workflow may have its own.
 
-A job is charged when it is queued and refunded if it fails or is cancelled.
+A job is charged when it is queued and refunded if it fails or is cancelled. Credits belong to organizations: the
+project decides who pays, and every charge goes through Credits.charge (or charge_up_to) with an explicit Payer.
 """
 
 import contextvars
@@ -15,14 +16,20 @@ import math
 import re
 import json
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
+from .db import as_everyone
+from . import org_plan, units
+
 # The rates a new installation starts with. Per generation for the kinds in PER_JOB, per second for the rest.
-RATES = {"image": 40, "video": 20, "audio": 5, "motion": 30, "overlay": 10, "upscaler": 20}
-PER_JOB = ("image",)
-MOTION = "edit/motion"       # what a motion graphic is priced and filed under; it has no workflow file
+RATES = {"image": 40, "video": 20, "audio": 5, "motion": 30, "overlay": 10, "upscaler": 20, "capture": 50}
+PER_JOB = ("image", "capture")
+MOTION = "edit/motion"       # what a motion graphic is priced and filed under; it has no workflow file (a batch's rows too)
 OVERLAY = "edit/overlay"     # what a motion graphic laid over a video the user has is priced under
+CAPTURE = "edit/capture"     # a website captured (capture.py): a price a capture, the job's own workflow
 ASSUMED_SECONDS = 5          # billed when a per-second workflow does not say how long its result is
 # How much each resolution and quality multiplies the price, to begin with. 720p and final cost the rate itself; 768p (the
 # short edge MiniMax H3 renders at) is priced as 720p. Quality is "draft"/"final" for most workflows and
@@ -34,17 +41,38 @@ TIERS = ("480", "720", "1080")
 # Resolutions an admin switched off (the console's Workflows section), in the setting "resolutions_off":
 # {"video": ["1080"], "video/h3_all_in_one": ["480"]}. A kind's list holds for each of its workflows, a workflow's adds to it.
 RESOLUTIONS_OFF = "resolutions_off"
+# A paid picture model's own prices (OpenRouter's, migration 0034): kept in its pricing row's factors under this name.
+IMAGE_PRICES = "image_prices"
+# A paid video model's price for each picture given (frames too), in stored units, in its pricing row's factors (Task 9)
+PER_PICTURE = "per_picture"
 INR_PER_1000_CREDITS = 100
 ELECTRICITY_INR_PER_KWH = 8
 # What Anthropic charges for a Claude model, in US dollars per million tokens: (input, output, cache read, cache write).
 # Claude Code writes its cache for an hour, at twice the input price. The first key in the model's name wins, so the
-# older models come before the names Claude Code gives the current ones ("claude/opus" is Opus 5.5). Prices of 30 October
-# 2026; Haiku 5.5's are for prompts up to 100K tokens, and its cache prices are 0.1× and 2× its input, as for the others.
-CLAUDE_PRICES = (("fable", (10, 50, 0.25, 20)), ("mythos", (10, 50, 0.25, 20)),
-                 ("opus-4", (5, 25, 0.50, 10)), ("opus-5-5", (4, 20, 0.20, 8)), ("opus-5", (5, 25, 0.50, 10)), ("opus", (4, 20, 0.20, 8)),
-                 ("sonnet-4", (3, 15, 0.30, 6)), ("sonnet", (2, 10, 0.20, 4)),
+# older models come before the names Claude Code gives the current ones ("claude/opus" is Opus 5.5, as old records name
+# it), Opus 5.5 and 5.6 before Opus 5 ("opus-5"), Sonnet 5.5 and 5.6 before Sonnet 5, Fable 5.2 and 5.1 before Fable 5.
+# The Fable and Mythos rows stay for old records, though neither is offered any more. Read at
+# https://platform.claude.com/docs/en/about-claude/pricing on 26 December 2026 (Task 9). Haiku 5.5's are for prompts up
+# to 100,000 tokens; a request with a longer prompt pays HAIKU_LONG (token_usd).
+CLAUDE_PRICES = (("fable-5-2", (8, 40, 0.20, 16)), ("mythos-5-2", (8, 40, 0.20, 16)),
+                 ("fable-5-1", (10, 50, 0.25, 20)), ("mythos-5-1", (10, 50, 0.25, 20)),
+                 ("fable-5", (10, 50, 1.00, 20)), ("mythos-5", (10, 50, 1.00, 20)),
+                 ("fable", (10, 50, 0.25, 20)), ("mythos", (10, 50, 0.25, 20)),
+                 ("opus-4", (5, 25, 0.50, 10)), ("opus-5-5", (4, 20, 0.20, 8)), ("opus-5-6", (4, 20, 0.20, 8)),
+                 ("opus-5", (5, 25, 0.50, 10)), ("opus", (4, 20, 0.20, 8)),
+                 ("sonnet-4", (3, 15, 0.30, 6)), ("sonnet-5-5", (2, 10, 0.10, 4)), ("sonnet-5-6", (2, 10, 0.10, 4)),
+                 ("sonnet-5", (2, 10, 0.20, 4)), ("sonnet", (2, 10, 0.10, 4)),
                  ("haiku-4", (1, 5, 0.10, 2)), ("haiku", (0.10, 0.50, 0.01, 0.20)))
-INR_PER_USD = 88
+# Haiku 5.5 with a prompt over 100,000 tokens (all its input, cache reads and writes included), for each request.
+HAIKU_LONG = (0.50, 2.50, 0.05, 1.00)
+LONG_PROMPT = 100_000
+# The landed US dollar (Task 9): the exchange rate, OpenRouter's 5.5% fee and a small margin for card charges. A value
+# already stored is never changed; this is only what a new installation starts with.
+INR_PER_USD = 100
+LOW_INR_PER_USD = 98   # below this the console says the stored dollar may not cover the fees
+PAID_MARKUP = 1.5      # OpenRouter's and ElevenLabs' models: our cost times this (Reprice paid models)
+AGENT_MARKUP = 1.25    # Claude's tokens: what Anthropic charges times this (token_cost); a flat price is not multiplied
+LEAST_MARKUP = 1.3     # the lowest a paid model may be priced: below cost times this is a warning and blocks Offer all
 
 
 def _number(value):
@@ -67,8 +95,35 @@ def _lines(value):
     return int(found.group(1)) if found else None
 
 
+def length_steps(factors):
+    """A model's own length factors (Task 9: {"length": {"5": 1, "10": 1.5, "15": 2}}) as [(seconds, factor)] in order,
+    or [] when it has none (priced by its seconds alone, as before)."""
+    given = (factors or {}).get("length") if isinstance(factors, dict) else None
+    if not isinstance(given, dict):
+        return []
+    found = []
+    for step, factor in given.items():
+        try:
+            if float(step) > 0 and _number(factor):
+                found.append((float(step), float(factor)))
+        except (TypeError, ValueError):
+            continue
+    return sorted(found)
+
+
+def length_factor(steps, seconds):
+    """The factor of the first step at or above a clip's length, on its whole length; past the last step, the last's."""
+    if not steps:
+        return 1.0
+    try:
+        seconds = float(seconds or 0)
+    except (TypeError, ValueError):
+        seconds = 0.0
+    return next((factor for step, factor in steps if seconds <= step + 1e-9), steps[-1][1])
+
+
 def kind_of(workflow_id):
-    return {MOTION: "motion", OVERLAY: "overlay"}.get(workflow_id) or workflow_id.split("/", 1)[0]
+    return {MOTION: "motion", OVERLAY: "overlay", CAPTURE: "capture"}.get(workflow_id) or workflow_id.split("/", 1)[0]
 
 
 # The plan whose reservation pays for what is charged now: set by the plan runner while it queues a step (plans.py).
@@ -76,20 +131,20 @@ PREPAID = contextvars.ContextVar("prepaid", default=None)
 
 
 class OverCap(HTTPException):
-    """A charge that would take the user past their daily limit (Credits.charge): a 429, its detail cap_problem's words."""
+    """A charge that would take a person past their daily or monthly limit in an organization (Credits.charge): a 429,
+    its detail the limit's words. `limit`: which limit stopped it, for the page's "Ask for more" (Task 6): {"period":
+    "day"|"month", "org": the organization's ref, "need", "left"}; None for a plan's reservation (no limit to raise)."""
 
-    def __init__(self, detail):
+    def __init__(self, detail, limit=None):
         super().__init__(429, detail)
+        self.limit = limit
 
 
 class Credits:
     def __init__(self, db, settings):
         self.db = db
         self.settings = settings
-
-    @property
-    def signup(self):
-        return int(float(self.db.setting("signup_credits", self.settings.signup_credits)))
+        self.on_change = None   # (org_id) -> None: an organization's balance changed (main.py: its people's pages are told)
 
     @property
     def inr_per_1000(self):
@@ -123,29 +178,74 @@ class Credits:
 
     @property
     def inr_per_usd(self):
+        """The landed dollar (Task 9): exchange rate, OpenRouter's fee and a margin for card charges."""
         return float(self.db.setting("inr_per_usd", INR_PER_USD))
 
+    def _markup(self, key, default):
+        try:
+            value = float(self.db.setting(key, default))
+        except (TypeError, ValueError):
+            return default
+        return value if value > 0 else default
+
+    @property
+    def paid_markup(self):
+        """What OpenRouter's and ElevenLabs' models are priced at: our cost times this (Reprice paid models)."""
+        return self._markup("paid_markup", PAID_MARKUP)
+
+    @property
+    def agent_markup(self):
+        """What Claude's tokens are charged at: Anthropic's price times this."""
+        return self._markup("agent_markup", AGENT_MARKUP)
+
+    @property
+    def least_markup(self):
+        """The lowest a paid model may be priced at: its cost times this."""
+        return self._markup("least_markup", LEAST_MARKUP)
+
+    @property
+    def credits_per_usd(self):
+        """Stored units one landed dollar is worth (1,000 at ₹100 a dollar)."""
+        return self.inr_per_usd * 1000 / self.inr_per_1000 if self.inr_per_1000 > 0 else 0.0
+
     @staticmethod
-    def token_prices(model):
+    def token_prices(model, prompt=0):
         """Anthropic's prices for a Claude model ("claude/opus", "claude/claude-sonnet-5-5"), as in CLAUDE_PRICES, or None
-        for a model that is not Claude's."""
+        for a model that is not Claude's. `prompt`: one request's prompt in tokens (all its input): Haiku 5.5 over
+        100,000 pays HAIKU_LONG."""
         name = str(model or "").lower()
         if not name.startswith("claude/"):
             return None
-        return next((prices for key, prices in CLAUDE_PRICES if key in name), None)
+        found = next(((key, prices) for key, prices in CLAUDE_PRICES if key in name), None)
+        if found is None:
+            return None
+        if found[0] == "haiku" and prompt > LONG_PROMPT:
+            return HAIKU_LONG
+        return found[1]
 
-    def token_cost(self, model, tokens):
-        """Credits for the tokens one answer of a Claude model used ({"prompt", "cached", "written", "answer"}, as
-        claude.judged counts them): what Anthropic charges for them, in rupees, at what a credit is worth. 0 for a model
-        that is not priced by its tokens. A flat price per message (llm_prices) is set over this, not added to it."""
-        prices = self.token_prices(model)
-        if not prices or not tokens or self.inr_per_1000 <= 0:
-            return 0
-        count = lambda key: max(0, int(tokens.get(key) or 0))
+    @staticmethod
+    def token_usd(model, tokens, one_request=False):
+        """What Anthropic charges for these tokens ({"prompt", "cached", "written", "answer"}, as claude.judged counts
+        them; "prompt" holds the other two), in US dollars, or None for a model that is not Claude's. Haiku 5.5's higher
+        price for a prompt over 100,000 tokens is per request: it is used only when `tokens` are one request's
+        (`one_request`). A turn's sum of several calls is charged at the lower price."""
+        count = lambda key: max(0, int((tokens or {}).get(key) or 0))   # noqa: E731
+        prices = Credits.token_prices(model, count("prompt") if one_request else 0)
+        if not prices:
+            return None
         read, written = count("cached"), count("written")
         fresh = max(0, count("prompt") - read - written)
-        usd = (fresh * prices[0] + count("answer") * prices[1] + read * prices[2] + written * prices[3]) / 1e6
-        return math.ceil(round(usd * self.inr_per_usd * 1000 / self.inr_per_1000, 6))
+        return (fresh * prices[0] + count("answer") * prices[1] + read * prices[2] + written * prices[3]) / 1e6
+
+    def token_cost(self, model, tokens, one_request=False, markup=True):
+        """Credits for the tokens one answer of a Claude model used: what Anthropic charges for them (token_usd), in
+        rupees at the landed dollar, times the agent's markup (agent_markup; `markup=False`: our cost alone), in stored
+        units, rounded up. 0 for a model that is not priced by its tokens. A flat price per message (llm_prices) is set
+        over this, not added to it, and is never multiplied."""
+        usd = self.token_usd(model, tokens, one_request) if tokens else None
+        if not usd or self.inr_per_1000 <= 0:
+            return 0
+        return math.ceil(round(usd * self.credits_per_usd * (self.agent_markup if markup else 1), 6))
 
     def message_cost(self, model, tokens):
         """What one answer of the agent costs: the model's flat price per message when an admin set one, else its tokens."""
@@ -202,18 +302,72 @@ class Credits:
 
         A generation workflow's model (the choice "model") at a resolution the console gave a price is priced at that
         price: credits a second for a video, a picture's credits for a picture (model_prices)."""
+        table = self.image_table(workflow_id)
+        if table is not None:   # a paid picture model: its own price at each size and quality, nothing multiplied
+            return [self.table_price(table, chosen) for chosen in choices]
         base, per_second, multiplier = self.rate_for(workflow_id)
         seconds = ASSUMED_SECONDS if seconds is None else seconds
         found = self.factors(workflow_id) if any(choices) else None
         by_model = self.model_prices(workflow_id) if any(c and c.get("model") for c in choices) else {}
+        row = self.pricing(workflow_id) or {}
+        own_factors = self._json(row.get("factors") or "{}")
+        steps = length_steps(own_factors)
+        # A paid video model's price for each picture given (Task 9, its factors' PER_PICTURE: OpenRouter adds one for each)
+        each_picture = own_factors.get(PER_PICTURE) if _number(own_factors.get(PER_PICTURE)) else 0
         priced = []
         for chosen in choices:
             own = (by_model.get(str((chosen or {}).get("model"))) or {}).get(str((chosen or {}).get("resolution")))
             if own is not None:
-                priced.append(math.ceil(round(own if kind_of(workflow_id) in PER_JOB else own * seconds, 6)))
+                price = own if kind_of(workflow_id) in PER_JOB else own * seconds
             else:
-                priced.append(math.ceil(round((base + per_second * seconds) * multiplier * self.choice_factor(workflow_id, chosen, found), 6)))
+                # a long clip costs more than its seconds (Task 9, H3's length factors): the factor of its length's step
+                length = length_factor(steps, (chosen or {}).get("duration") or seconds) if steps else 1.0
+                price = (base + per_second * seconds) * multiplier * self.choice_factor(workflow_id, chosen, found) * length
+            pictures = max(0, int((chosen or {}).get("pictures") or 0)) if each_picture else 0
+            priced.append(math.ceil(round(price + float(each_picture or 0) * pictures, 6)))
+        # The least one job costs (min_credits), for a price by the second: a paid model's own least (Runway Aleph's 56
+        # cents a job, migration 0032). A voiceover's least (by its characters) is character_cost's.
+        least = row.get("min_credits")
+        if least and row.get("credits_per_1000_chars") is None:
+            priced = [max(p, math.ceil(round(float(least), 6))) for p in priced]
         return priced
+
+    def image_table(self, workflow_id):
+        """A paid picture model's price table (its pricing row's factors, IMAGE_PRICES; migration 0034), or None: {"prices":
+        {"<resolution>|<quality>": credits}, "default": the key of the provider's default, "per_reference": credits a
+        picture given (or by resolution), "per_job", "per_prompt_byte"}. No other model has one, so no other price changes."""
+        found = self._json((self.pricing(workflow_id) or {}).get("factors") or "{}").get(IMAGE_PRICES)
+        if not isinstance(found, dict) or not isinstance(found.get("prices"), dict):
+            return None
+        return found
+
+    @staticmethod
+    def table_price(table, chosen):
+        """Credits for one picture by its price table: the price of the chosen resolution and quality (the default's where
+        a choice is not shown), with what the pictures given, the job and the prompt add, rounded up. None when that
+        size and quality has no price of its own: the job is refused, never priced at another rate."""
+        chosen = chosen or {}
+        default_resolution, _, default_quality = str(table.get("default") or "|").partition("|")
+        resolution = str(chosen.get("resolution") or default_resolution)
+        quality = str(chosen.get("quality") or default_quality)
+        picture = table["prices"].get("{}|{}".format(resolution, quality))
+        if not _number(picture):
+            return None
+        each = table.get("per_reference") or 0
+        each = each.get(resolution, max(each.values(), default=0)) if isinstance(each, dict) else each
+        total = (float(picture) + float(each or 0) * max(0, int(chosen.get("references") or 0))
+                 + float(table.get("per_job") or 0) + float(table.get("per_prompt_byte") or 0) * max(0, int(chosen.get("prompt_bytes") or 0)))
+        return math.ceil(round(total, 6))
+
+    def character_cost(self, workflow_id, count):
+        """Credits for a job priced by its characters (a voiceover: workflow_pricing.credits_per_1000_chars, migration
+        0031): that many for each 1,000, rounded up, and at least min_credits. None when the workflow has no such price."""
+        row = self.pricing(workflow_id) or {}
+        per_1000 = row.get("credits_per_1000_chars")
+        if per_1000 is None:
+            return None
+        least = row.get("min_credits") or 0
+        return max(math.ceil(round(float(least), 6)), math.ceil(round(float(per_1000) * max(0, int(count)) / 1000, 6)))
 
     def model_prices(self, workflow_id):
         """The console's prices of a generation workflow's models: {model: {resolution: credits}}, credits a second for
@@ -314,112 +468,426 @@ class Credits:
             return {}
         return found if isinstance(found, dict) else {}
 
-    @property
-    def daily_cap(self):
-        """The most credits one user may spend in 24 hours, unless an admin set their own. 0 means no limit."""
-        return int(float(self.db.setting("daily_cap", 0)))
 
-    def cap_for(self, user):
-        own = user.get("daily_cap")
-        return self.daily_cap if own is None else own
+    # ------------------------------------------------------------ who pays, and the limits (Task 5)
+    #
+    # Credits belong to organizations (8-organization-credits-only.md): the project decides who pays (payer_for), never
+    # the page. One charging path (charge, charge_up_to), with an explicit Payer: the limits of the person who uses them
+    # (their day and month in settings.time_zone, by their role or their own) and the organization's balance are checked,
+    # the credits taken and the event written in one transaction, with the rows locked in one order (_lock): the member,
+    # then the module and the project (Task 14, module_limits.py), then the organization. A refund goes to the payer of the charge it gives
+    # back, and lowers the use of that charge's day and month (refund). A person is never charged any more; their old
+    # credits only get back what work paid before the change gives back (and are closed again: CLOSED).
 
-    def spent_today(self, user_id):
-        """Credits spent in the last 24 hours: charges, less what was refunded."""
-        row = self.db.one("SELECT SUM(amount) n FROM credit_events WHERE user_id = ? AND reason IN ('generation', 'refund', 'agent') "
-                          "AND created > ?", (user_id, time.time() - 86400))
-        return max(0, -(row["n"] or 0))
+    def payer_for(self, user, project_id):
+        """Who pays for work started by `user` in this project or module: its organization, the person who starts it.
+        Refused (409 OLDER) in an older project or none, refused when the organization is deleted or switched off, or
+        when the person is no longer in it. The caller has checked the person's role in the project."""
+        from . import orgs, sharing
+        top, _ = sharing.top_of(self.db, project_id) if project_id else (None, None)
+        if not top or not top.get("org_id"):
+            raise HTTPException(409, sharing.OLDER if top else sharing.NO_PROJECT)
+        with as_everyone():
+            org = self.db.one("SELECT id, name, deleted, switched_off FROM organizations WHERE id = ?", (top["org_id"],))
+        if org is None or org["deleted"]:
+            raise HTTPException(409, "This project's organization was deleted.")
+        if org["switched_off"]:
+            raise HTTPException(403, SWITCHED_OFF.format(org["name"]))
+        if orgs.role_of(self.db, org["id"], user["id"]) is None:
+            raise HTTPException(403, orgs.LEFT)
+        return Payer(org["id"], user["id"], project_id, org["name"], top_id=top["id"])
 
-    def cap_problem(self, user_id, amount):
-        """Why a charge of `amount` would go over the user's daily limit, or None. Admins have no limit. An early no,
-        before the work starts: charge() checks it again, with the user's row locked, as it takes the credits."""
-        return self._cap_problem(user_id, amount)
+    def saved_payer(self, org_id, user_id, project_id=None, prepaid=False):
+        """The Payer saved with a job, plan or turn (its org_id and person), as it was when the work started."""
+        name = ""
+        if org_id:
+            with as_everyone():
+                row = self.db.one("SELECT name FROM organizations WHERE id = ?", (org_id,))
+            name = row["name"] if row else ""
+        from . import module_limits
+        return Payer(org_id, user_id, project_id, name, prepaid, top_id=module_limits.top_id_of(self.db, project_id))
 
-    def _cap_problem(self, user_id, amount, lock=False):
-        """cap_problem; with `lock` (inside a transaction), the user's row stays locked until it ends, so a charge made
-        at the same moment waits for this one and counts it in what was spent."""
-        if PREPAID.get() is not None:   # a plan's step: its plan's whole price was checked at approval, and reserved
-            from . import guardrails   # ...and it may not cost more than is left of what was approved
-            return guardrails.plan_step_problem(self.db, PREPAID.get(), user_id, amount)
-        user = self.db.one("SELECT role, daily_cap FROM users WHERE id = ?" + (" FOR UPDATE" if lock else ""), (user_id,))
-        if not user or user["role"] == "admin" or amount <= 0:
+    def periods(self, now=None):
+        """(start of today, start of tomorrow, start of this month, start of next month), in seconds: the calendar day and
+        month in the studio's time zone (settings.time_zone). Nothing is reset: use is counted from these starts."""
+        zone = ZoneInfo(self.db.time_zone)
+        local = datetime.fromtimestamp(clock() if now is None else now, zone)
+        day = datetime(local.year, local.month, local.day, tzinfo=zone)
+        tomorrow = day.date() + timedelta(days=1)
+        month = datetime(local.year, local.month, 1, tzinfo=zone)
+        later = datetime(local.year + (local.month == 12), local.month % 12 + 1, 1, tzinfo=zone)
+        return (day.timestamp(), datetime(tomorrow.year, tomorrow.month, tomorrow.day, tzinfo=zone).timestamp(),
+                month.timestamp(), later.timestamp())
+
+    def used(self, org_id, user_id, now=None):
+        """(used today, used this month) of a person in an organization: its charges less refunds, each refund counted on
+        the day of the charge it gives back (charged_at). Never below 0."""
+        day, tomorrow, month, later = self.periods(now)
+        with as_everyone():
+            row = self.db.one(
+                "SELECT COALESCE(-SUM(amount) FILTER (WHERE COALESCE(charged_at, created) >= to_timestamp(?) "
+                "AND COALESCE(charged_at, created) < to_timestamp(?)), 0) AS day, "
+                "COALESCE(-SUM(amount), 0) AS month FROM credit_events WHERE org_id = ? AND user_id = ? AND reason IN ('generation', 'agent', 'refund') "
+                "AND COALESCE(charged_at, created) >= to_timestamp(?) AND COALESCE(charged_at, created) < to_timestamp(?)",
+                (day, tomorrow, org_id, user_id, month, later))
+        return max(0, int(row["day"] or 0)), max(0, int(row["month"] or 0))
+
+    def limits_of(self, org, member, now=None, raised=True):
+        """(daily limit, monthly limit) of a member (their organization_members row, with role) in `org` (its row): None
+        for no limit, 0 a real limit. The Owner has none; a person's own ('own' or 'none') before their role's. With
+        `raised` (the default), a raise allowed "for today" or "for this month" (Task 6, limit_requests.py) is added
+        until its end (`*_raise_until`, the next midnight or the 1st): it ends by itself, nothing resets it."""
+        if member["role"] == "owner":
+            return None, None
+        found = []
+        at = None
+        for period in ("day", "month"):
+            rule = member.get(period + "_rule") or "role"
+            limit = (None if rule == "none" else member[period + "_limit"] if rule == "own"
+                     else org.get("{}_{}".format("admin" if member["role"] == "admin" else "member", period)))
+            until = member.get(period + "_raise_until")
+            if raised and limit is not None and until and member.get(period + "_raise"):
+                at = (clock() if now is None else now) if at is None else at
+                if until > at:
+                    limit += int(member[period + "_raise"])
+            found.append(limit)
+        return found[0], found[1]
+
+    def standing(self, org_id, user_id, now=None):
+        """What a person sees of an organization's credits: {"balance", "day_limit", "month_limit", "used_today",
+        "used_month", "left_today", "left_month" (None: no limit), "day_resets", "month_resets" (seconds)}."""
+        with as_everyone():
+            org = self.db.one("SELECT * FROM organizations WHERE id = ?", (org_id,))
+            member = self.db.one("SELECT * FROM organization_members WHERE org_id = ? AND user_id = ?", (org_id, user_id))
+        if org is None:
             return None
-        cap = self.cap_for(user)
-        spent = self.spent_today(user_id)
-        if cap and spent + amount > cap:
-            return ("This needs {} credits. Your account can spend {} in 24 hours and has spent {} already. "
-                    "Try again later, or ask an admin.".format(amount, cap, spent))
+        day_limit, month_limit = self.limits_of(org, member, now) if member else (None, None)
+        used_today, used_month = self.used(org_id, user_id, now)
+        _, tomorrow, _, later = self.periods(now)
+        left = lambda limit, used: None if limit is None else max(0, limit - used)   # noqa: E731
+        base = self.limits_of(org, member, now, raised=False) if member else (None, None)
+        raises = [0 if a is None or b is None else a - b for a, b in zip((day_limit, month_limit), base)]
+        return {"balance": int(org["credits"]), "day_limit": day_limit, "month_limit": month_limit, "used_today": used_today,
+                # what of each limit is a raise allowed until the day or month ends (Task 6): 0 when none
+                "day_raise": raises[0], "month_raise": raises[1],
+                "used_month": used_month, "left_today": left(day_limit, used_today), "left_month": left(month_limit, used_month),
+                "day_resets": tomorrow, "month_resets": later, "switched_off": bool(org["switched_off"]),
+                # when each starts again, in words of the studio's time zone (the page's clock may be elsewhere)
+                "day_resets_words": "at midnight", "month_resets_words": "on " + _day_name(later, self.db.time_zone),
+                # the plan it has (Task 29 Fix 7): its name and credits for everyone, its price and date for the Owner
+                # and Admins only (org_plan.shown)
+                "plan": org_plan.shown(org, member["role"] if member else None, self.db.time_zone)}
+
+    def standings(self, user_id, now=None):
+        """Every organization the person is in, with what they may see of its credits (standing): {ref: {...}}. Their
+        own use only, never another member's. For the live message and the top bar."""
+        with as_everyone():
+            rows = self.db.all("SELECT o.id, o.ref, o.name, m.role FROM organization_members m JOIN organizations o ON o.id = m.org_id "
+                               "WHERE m.user_id = ? AND o.deleted IS NULL ORDER BY o.id", (user_id,))
+        found = {}
+        for row in rows:
+            standing = self.standing(row["id"], user_id, now)
+            if standing is not None:
+                found[row["ref"]] = dict(standing, name=row["name"], role=row["role"])
+                if row["role"] in ("owner", "admin"):   # the low balance warning (Task 6), for those who can ask for more
+                    from . import org_usage
+                    found[row["ref"]]["low"] = org_usage.low_balance(self.db, row["id"])
+        return found
+
+    def _lock(self, payer, checked=True):
+        """Inside the charge's transaction: the rows it reads, locked in one order for every charge, so two at once wait
+        for each other and never deadlock: the member, then the module and its project (module_limits.lock, Task 14),
+        then the organization. Returns (organization, member or None, {"module", "top"}). `checked`: the organization
+        must be open and switched on, and the person still in it (a charge for work done already, charge_up_to, asks
+        neither)."""
+        from . import module_limits
+        member = self.db.one("SELECT * FROM organization_members WHERE org_id = ? AND user_id = ? FOR UPDATE",
+                             (payer.org_id, payer.user_id))
+        scope = module_limits.lock(self.db, payer)
+        # FOR NO KEY UPDATE: a job or plan row naming the organization (a foreign key, FOR KEY SHARE) does not wait on it,
+        # nor it on them; two charges still wait for each other. The module and project locks take the same kind.
+        org = self.db.one("SELECT * FROM organizations WHERE id = ? FOR NO KEY UPDATE", (payer.org_id,))
+        if org is None:
+            raise HTTPException(409, "This project's organization was deleted.")
+        if checked:
+            from . import orgs
+            if org["deleted"]:
+                raise HTTPException(409, "This project's organization was deleted.")
+            if org["switched_off"]:
+                raise HTTPException(403, SWITCHED_OFF.format(org["name"]))
+            if member is None:
+                raise HTTPException(403, orgs.LEFT)
+        return org, member, scope
+
+    def hold(self, payer):
+        """Inside the caller's transaction: the payer's rows locked (_lock) before anything else is written, so a job
+        queued with its charge never waits on a lock it holds itself."""
+        _payer_needed(payer)
+        with as_everyone():
+            return self._lock(payer)
+
+    def problem(self, payer, amount, now=None):
+        """Why a charge of `amount` can't be made now, in words, or None: an early no before the work starts (charge()
+        asks again with the rows locked, as it takes the credits)."""
+        try:
+            self.check(payer, amount, now)
+        except HTTPException as refused:
+            return refused.detail
         return None
 
-    def balance(self, user_id):
-        row = self.db.one("SELECT credits FROM users WHERE id = ?", (user_id,))
-        return row["credits"] if row else 0
+    def check(self, payer, amount, now=None):
+        """The early no of problem() as its HTTP answer: 429 a limit, 402 the balance, 403/409 the organization. A plan's
+        step (PREPAID) is not checked against the limits again."""
+        _payer_needed(payer)
+        plan = PREPAID.get()
+        with self.db.transaction(), as_everyone():
+            org, member, scope = self._lock(payer)
+            if plan is None:
+                self._fits(payer, org, member, amount, now, scope=scope)
+                return
+        from . import guardrails   # a plan's step: paid from its reservation, never more than is left of it
+        problem = guardrails.plan_step_problem(self.db, plan, payer.user_id, amount)
+        if problem:
+            raise OverCap(problem)
 
-    def charge(self, user_id, amount, reason, job_id=None, note="", project_id=None, cap=True):
-        """Take credits if the user has enough. Returns False when they don't. `project_id`: the project it was spent in,
-        when no job says so (a message to the agent). While a plan's step is queued (PREPAID), a generation's price is
-        taken from what was reserved for the plan at its approval, and only what the reservation lacks from the balance.
+    def _fits(self, payer, org, member, amount, now, limits=True, scope=None):
+        """Raises when `amount` does not fit: the person's day, then their month (OverCap, 429; with `limits`), then the
+        module's and the project's limits (OverCap; always, for everybody: Task 14), then the balance (NoCredits, 402),
+        each in its own plain words."""
+        if amount <= 0:
+            return
+        if limits:
+            day_limit, month_limit = self.limits_of(org, member, now)
+            if day_limit is not None or month_limit is not None:
+                used_today, used_month = self.used(org["id"], payer.user_id, now)
+                if day_limit is not None and used_today + amount > day_limit:
+                    left = max(0, day_limit - used_today)
+                    raise OverCap(DAY.format(left=_n(left), org=org["name"], need=_n(amount)),
+                                  {"period": "day", "org": org.get("ref"), "need": int(amount), "left": left})
+                if month_limit is not None and used_month + amount > month_limit:
+                    _, _, _, later = self.periods(now)
+                    left = max(0, month_limit - used_month)
+                    raise OverCap((MONTH_REACHED if left == 0 else MONTH).format(
+                        left=_n(left), org=org["name"], need=_n(amount), on=_day_name(later, self.db.time_zone)),
+                        {"period": "month", "org": org.get("ref"), "need": int(amount), "left": left})
+        from . import module_limits
+        module_limits.fits(self.db, org, scope, amount)
+        if org["credits"] < amount:
+            raise NoCredits(EMPTY.format(org=org["name"], left=_n(org["credits"]), need=_n(amount),
+                                         ask=ASK_ADMIN if member and member["role"] == "owner" else ASK_OWNER))
 
-        `cap` (the default): the user's daily limit holds. It is checked and the credits taken in one transaction with
-        the user's row locked, so two charges at the same moment can't both pass a limit only one of them fits under
-        (cap_problem(), asked first by the callers, is only an early no). Over it: OverCap (a 429 with cap_problem's
-        words), and nothing is taken. cap=False for what was already used (charge_up_to) or what an admin decides."""
+    def charge(self, payer, amount, reason, job_id=None, note="", cap=True, plan_id=None, model=None, cost_usd=None):
+        """Take `amount` credits from the payer's organization for work its person starts. `cap` (the default): the
+        person's daily and monthly limits hold; cap=False only for what a Studio admin decides (the console's run
+        again). The balance always holds. Over a limit: OverCap (429); over the balance: NoCredits (402); the words say
+        which, by name. Nothing is ever charged to a person (no organization: 409, sharing.OLDER).
+
+        While a plan's step is queued (PREPAID), a generation is paid from what was reserved for the plan at its
+        approval: not checked against the limits again (they were at approval), and only what the reservation lacks is
+        charged now. Returns True."""
+        _payer_needed(payer)
         if amount <= 0:
             return True
         plan = PREPAID.get()
         if plan is not None and reason == "generation":
-            return self._charge_plan(user_id, plan, amount, reason, job_id, note, project_id)
-        return self._charge(user_id, amount, reason, job_id, note, project_id, cap)
-
-    def _charge_plan(self, user_id, plan, amount, reason, job_id, note, project_id):
-        from . import guardrails   # a step never takes more than is left of its plan's approved reservation
-        problem = guardrails.plan_step_problem(self.db, plan, user_id, amount)
-        if problem:
-            raise OverCap(problem)
-        row = self.db.one("SELECT reserved_left FROM agent_plans WHERE id = ? AND user_id = ?", (plan, user_id))
-        take = min(amount, row["reserved_left"]) if row else 0
-        if take and not self.db.change("UPDATE agent_plans SET reserved_left = reserved_left - ? WHERE id = ? AND reserved_left >= ?",
-                                       (take, plan, take)):
-            take = 0
-        rest = amount - take
-        if rest and not self._charge(user_id, rest, reason, job_id, note, project_id):
-            if take:   # the step is not queued: what it drew goes back to the reservation
-                self.db.run("UPDATE agent_plans SET reserved_left = reserved_left + ? WHERE id = ?", (take, plan))
-            return False
+            return self._charge_plan(payer, plan, amount, reason, job_id, note)
+        self._charge(payer, amount, reason, job_id, note, cap, plan_id, model, cost_usd)
         return True
 
-    def _charge(self, user_id, amount, reason, job_id=None, note="", project_id=None, cap=False):
-        """The balance taken and its event logged in one transaction; with `cap`, the daily limit checked first under
-        the user's row lock, which the UPDATE keeps until both are written."""
+    def _charge_plan(self, payer, plan, amount, reason, job_id, note):
+        """A plan's step paid from its reservation, never more than is left of it: checked again with the plan's row
+        locked, and a step that would need more is refused (its plan was approved at a lower price), never charged to
+        the balance past the limits."""
+        from . import guardrails
         with self.db.transaction():
-            if cap:
-                problem = self._cap_problem(user_id, amount, lock=True)
-                if problem:
-                    raise OverCap(problem)
-            if not self.db.change("UPDATE users SET credits = credits - ? WHERE id = ? AND credits >= ?",
-                                  (amount, user_id, amount)):
-                return False
-            self._log(user_id, -amount, reason, job_id, note, project_id)
+            row = self.db.one("SELECT reserved_left, org_id FROM agent_plans WHERE id = ? AND user_id = ? FOR UPDATE", (plan, payer.user_id))
+            if row is not None and row["org_id"] and row["org_id"] != payer.org_id:
+                raise HTTPException(409, "This plan is paid by another organization.")
+            problem = guardrails.plan_step_problem(self.db, plan, payer.user_id, amount)
+            if problem:
+                raise OverCap(problem)
+            self.db.run("UPDATE agent_plans SET reserved_left = reserved_left - ? WHERE id = ?", (amount, plan))
         return True
 
-    def charge_up_to(self, user_id, amount, reason, note="", project_id=None):
-        """charge(), for what was already used (an answer's tokens): when the user has less, all they have is taken.
-        Returns what was taken."""
-        while amount > 0 and not self.charge(user_id, amount, reason, note=note, project_id=project_id, cap=False):
-            amount = min(amount, self.balance(user_id))   # the balance changed between the two: try again with what is there
-        return max(amount, 0)
+    def _charge(self, payer, amount, reason, job_id=None, note="", cap=True, plan_id=None, model=None, cost_usd=None, now=None):
+        """The one place credits are taken: the rows locked (_lock), the limits (with `cap`) and the balance checked, the
+        balance lowered and the event written, in one transaction."""
+        with self.db.transaction(), as_everyone():
+            org, member, scope = self._lock(payer)
+            self._fits(payer, org, member, amount, now, limits=cap, scope=scope)
+            self.db.run("UPDATE organizations SET credits = credits - ? WHERE id = ?", (amount, org["id"]))
+            self._log(payer.user_id, -amount, reason, job_id, note, payer.project_id, org_id=org["id"], plan_id=plan_id,
+                      model=model, cost_usd=cost_usd, top_id=_top(scope, payer))
+        self._changed(org["id"])
 
-    def add(self, user_id, amount, reason, job_id=None, note=""):
-        """Give credits, or take them with a negative amount. A balance never goes below zero.
-        Returns the change that was actually made. One statement, the user's row locked while it reads the balance: two
-        changes at once (requests run side by side on the database's threads) can't both take what is only there once."""
-        row = self.db.one("UPDATE users u SET credits = GREATEST(u.credits + ?, 0) FROM "
-                          "(SELECT id, credits AS before FROM users WHERE id = ? FOR UPDATE) b WHERE u.id = b.id "
-                          "RETURNING u.credits - b.before AS made", (amount, user_id))
-        amount = row["made"] if row else 0
-        if amount:
-            self._log(user_id, amount, reason, job_id, note)
+    def charge_up_to(self, payer, amount, reason, note="", model=None, cost_usd=None):
+        """A charge for what was already used (an answer's tokens): the real price, even past the person's limits, but
+        never more than the balance (all of it when it is less). Made even after the person left or the organization was
+        switched off: the payer saved when the work started pays. Returns what was taken."""
+        _payer_needed(payer)
+        if amount <= 0:
+            return 0
+        with self.db.transaction(), as_everyone():
+            org, _, scope = self._lock(payer, checked=False)
+            taken = min(int(amount), int(org["credits"]))
+            if taken > 0:
+                self.db.run("UPDATE organizations SET credits = credits - ? WHERE id = ?", (taken, org["id"]))
+                self._log(payer.user_id, -taken, reason, None, note, payer.project_id, org_id=org["id"], model=model, cost_usd=cost_usd,
+                          top_id=_top(scope, payer))
+        if taken > 0:
+            self._changed(org["id"])
+        return max(taken, 0)
+
+    def refund(self, org_id, user_id, amount, charged_at, job_id=None, note="", project_id=None, plan_id=None, top_id=None):
+        """Give back what a charge took: to the organization that paid it (even if the person has left, the project moved
+        or the module was deleted since), lowering the person's use on the day and month of that charge (`charged_at`),
+        and the use of the module and project of that charge (`project_id`, `top_id`: the original's, Task 14).
+        A charge from before this change (no organization) goes back to the person, and their old credits are closed
+        again at once once they were closed (CLOSED): they stay at 0. Inside the caller's transaction when there is one."""
+        if amount <= 0:
+            return 0
+        with self.db.transaction(), as_everyone():
+            if org_id:
+                self.db.run("UPDATE organizations SET credits = credits + ? WHERE id = ?", (amount, org_id))
+                self._log(user_id, amount, "refund", job_id, note, project_id, org_id=org_id, charged_at=charged_at, plan_id=plan_id,
+                          top_id=top_id)
+            else:
+                self.db.one("SELECT id FROM users WHERE id = ? FOR UPDATE", (user_id,))
+                self.db.run("UPDATE users SET credits = credits + ? WHERE id = ?", (amount, user_id))
+                self._log(user_id, amount, "refund", job_id, note, project_id, charged_at=charged_at, plan_id=plan_id)
+                # read here, not from the settings cache: the closing script writes it from its own process
+                if self.db.one("SELECT 1 FROM settings WHERE key = ?", (CLOSED_MARK,)):
+                    self.db.run("UPDATE users SET credits = credits - ? WHERE id = ?", (amount, user_id))
+                    self._log(user_id, -amount, CLOSED, job_id, "Refund of work paid with old credits", project_id)
+        if org_id:
+            self._changed(org_id)
         return amount
 
-    def _log(self, user_id, amount, reason, job_id, note="", project_id=None):
-        self.db.run("INSERT INTO credit_events (user_id, amount, reason, job_id, note, created, project_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (user_id, amount, reason, job_id, note, time.time(), project_id))
+    def original(self, job_id=None, plan_id=None):
+        """The charge a refund gives back ({"org_id", "project_id", "top_id", "at"}): a job's own (by its id); else, of a plan, its
+        reservation still unspent, the first one first (FIFO: "Reserved for plan N" events, not later charges). None
+        when there is no such event (work charged before this change named neither)."""
+        with as_everyone():
+            if job_id:
+                row = self.db.one("SELECT org_id, project_id, top_id, COALESCE(charged_at, created) AS at FROM credit_events "
+                                  "WHERE job_id = ? AND reason = 'generation' AND amount < 0 ORDER BY id LIMIT 1", (job_id,))
+                if row or not plan_id:
+                    return row
+            if plan_id:
+                return self.db.one("SELECT org_id, project_id, top_id, COALESCE(charged_at, created) AS at FROM credit_events "
+                                   "WHERE plan_id = ? AND reason = 'generation' AND amount < 0 AND note LIKE 'Reserved for plan %' "
+                                   "ORDER BY id LIMIT 1", (plan_id,))
+        return None
+
+    def grant(self, org_id, amount, by_user_id, note=""):
+        """A Studio admin adds credits to an organization (or takes them, with a negative amount; never below 0). The
+        event names the admin as its person, reason "admin grant". Returns (the change made, the new balance)."""
+        with self.db.transaction(), as_everyone():
+            org = self.db.one("SELECT id, credits FROM organizations WHERE id = ? FOR NO KEY UPDATE", (org_id,))
+            if org is None:
+                raise HTTPException(404, "No such organization.")
+            made = max(int(amount), -int(org["credits"]))
+            if made:
+                self.db.run("UPDATE organizations SET credits = credits + ? WHERE id = ?", (made, org_id))
+                self._log(by_user_id, made, "admin grant", None, note, None, org_id=org_id)
+            balance = int(org["credits"]) + made
+        if made:
+            self._changed(org_id)
+        return made, balance
+
+    def balance_of(self, org_id):
+        with as_everyone():
+            row = self.db.one("SELECT credits FROM organizations WHERE id = ?", (org_id,))
+        return int(row["credits"]) if row else 0
+
+    def balance(self, user_id):
+        """A person's own old credits (before organizations): nothing spends them any more; they are closed at go-live."""
+        row = self.db.one("SELECT credits FROM users WHERE id = ?", (user_id,))
+        return row["credits"] if row else 0
+
+    def _changed(self, org_id):
+        """An organization's balance changed: its people's open pages are told (main.py sets on_change). Never from inside
+        a transaction: the pages would be told before it is kept, and the work handed to the event loop would carry the
+        transaction's connection into another thread. The caller that opened it tells them once it is kept."""
+        from .db import _IN_TRANSACTION
+        open_one = _IN_TRANSACTION.get()
+        if open_one is not None and open_one[0] is self.db:
+            return
+        if self.on_change is not None:
+            try:
+                self.on_change(org_id)
+            except Exception as problem:   # telling the pages never undoes a charge
+                print("The pages could not be told of a balance change: {}".format(problem))
+
+    def _log(self, user_id, amount, reason, job_id, note="", project_id=None, org_id=None, charged_at=None, plan_id=None,
+             model=None, cost_usd=None, top_id=None):
+        """Write one event. `top_id`: the project its module (`project_id`) is in (Task 14), looked up when not given: a
+        refund names its charge's, so a deleted module's use stays in its project's total."""
+        if project_id and not top_id:
+            from . import module_limits
+            top_id = module_limits.top_id_of(self.db, project_id)
+        self.db.run("INSERT INTO credit_events (user_id, amount, reason, job_id, note, created, project_id, org_id, charged_at, "
+                    "plan_id, model, cost_usd, top_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (user_id, amount, reason, job_id, note, clock(), project_id, org_id, charged_at, plan_id, model, cost_usd, top_id))
+
+
+class Payer:
+    """Who pays for a piece of work, fixed when it starts and saved with it (jobs, agent_plans, agent_turns): the
+    organization (`org_id`; None only for work paid with a person's old credits, which is never charged again), the
+    person who started it, the project or module it is in, the organization's name for the words. `prepaid`: inside
+    work that was charged already (a job's captions, its review): a paid call there needs no balance left."""
+
+    __slots__ = ("org_id", "user_id", "project_id", "org_name", "prepaid", "top_id")
+
+    def __init__(self, org_id, user_id, project_id=None, org_name="", prepaid=False, top_id=None):
+        self.org_id, self.user_id, self.project_id, self.org_name, self.prepaid = org_id, user_id, project_id, org_name, prepaid
+        self.top_id = top_id   # the project its module is in (Task 14): kept on its events, even after the module is deleted
+
+    def __repr__(self):
+        return "Payer(org={}, user={}, project={})".format(self.org_id, self.user_id, self.project_id)
+
+
+def _payer_needed(payer):
+    """Nothing is charged to a person any more, by any route: a charge names an organization."""
+    if not isinstance(payer, Payer) or not payer.org_id:
+        from . import sharing
+        raise HTTPException(409, sharing.OLDER)
+
+
+def _n(amount):
+    """Stored units in a sentence: the credits people see (Task 8)."""
+    return units.shown(amount)
+
+
+def _day_name(seconds, zone):
+    found = datetime.fromtimestamp(seconds, ZoneInfo(zone))
+    return "{} {}".format(found.day, found.strftime("%B"))
+
+
+class NoCredits(HTTPException):
+    """A charge the organization's balance can't pay: a 402, its detail EMPTY's words."""
+
+    def __init__(self, detail):
+        super().__init__(402, detail)
+
+
+# What stops a charge, in plain words (2-video-links-and-organizations.md, 3.4; file 8 for who to ask).
+DAY = "You have {left} credits left today in {org}. This needs {need}."
+MONTH = "You have {left} credits left this month in {org}. This needs {need}. It starts again on {on}."
+MONTH_REACHED = "You've reached your monthly limit in {org}. It starts again on {on}."
+EMPTY = "{org} has {left} credits left. This needs {need}. {ask}"
+ASK_OWNER = "Ask its owner."
+ASK_ADMIN = "Ask the Studio admin to add credits."
+SWITCHED_OFF = "{} is switched off for now. Ask the Studio admin."
+CLOSED = "old credits closed"   # the reason of the events that took old personal credits to 0 (scripts/close_personal_credits.py)
+CLOSED_MARK = "personal_credits_closed"   # the setting that script writes: when it closed them
+USE = ("generation", "agent", "refund")   # what counts against a limit: charges, less refunds
+
+
+def _top(scope, payer):
+    """The project a charge's module is in, for its event: the row locked (module_limits.lock), else the payer's."""
+    top = (scope or {}).get("top")
+    return top["id"] if top else getattr(payer, "top_id", None)
+
+
+clock = time.time   # what "now" is for charges and limits (a test moves it past midnight, or to the 1st)

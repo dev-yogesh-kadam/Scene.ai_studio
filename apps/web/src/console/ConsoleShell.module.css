@@ -9,10 +9,10 @@
 }
 .live-count b {
   font-variant-numeric: tabular-nums;
-  font-size: 16px;
+  font-size: 15px;
 }
 .live-count.bump b {
-  animation: live-bump 0.5s ease-out;
+  animation: live-bump var(--snappy-ms) var(--snappy); /* the number bumps as a switch does */
 }
 :root[data-motion='calm'] .live-count.bump b {
   animation: none;

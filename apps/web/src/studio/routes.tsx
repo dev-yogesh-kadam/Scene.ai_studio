@@ -6,7 +6,7 @@ import { Navigate, type RouteObject } from 'react-router';
 import { AppShell } from './layout/AppShell';
 import { LANDING } from './pages';
 import { PlaceGate } from './place';
-import { SessionGate, consoleAddress, useUser } from './session';
+import { SessionGate, consoleAddress, opensConsole, useUser } from './session';
 import { SignedOut } from './SignedOut';
 import { LinkClicks } from '../common/LinkClicks';
 
@@ -31,6 +31,7 @@ const page = (load: () => Promise<PageModule>, place = false): Pick<RouteObject,
 const home = () => import('./pages/home/HomePage');
 const projects = () => import('./pages/projects/ProjectsPage');
 const project = () => import('./pages/project/ProjectPage');
+const assets = () => import('./pages/assets/AssetsPage'); // a project's Assets: its own page, never a canvas
 const analytics = () => import('./pages/analytics/AnalyticsPage');
 // The canvas and its agent are two files, asked for together: the agent is not in the canvas's file, nor on any other page.
 export const agentModule = () => import('./features/agent/AgentTabs');
@@ -40,14 +41,21 @@ const library = () => import('./pages/library/LibraryPage');
 const skills = () => import('./pages/skills/SkillsPage');
 const settings = () => import('./pages/settings/SettingsPage');
 const guide = () => import('./pages/guide/GuidePage');
+const join = () => import('./pages/join/JoinPage');
+const team = () => import('./pages/team/TeamPage');
+const organization = () => import('./pages/organization/OrganizationPage');
+const plan = () => import('./pages/plan/PlanPage');
+// The settings pages' one side menu (Organization, Account), around each of them; fetched with the first one opened.
+const settingsMenu = () => import('./pages/settings/SettingsMenu');
+const video = () => import('./pages/video/VideoPage');
 
 /** Where the admin console used to be (/admin), in an old link: it is a site of its own now. */
 function AdminMoved() {
   const user = useUser();
   useEffect(() => {
-    if (user.console) location.replace(consoleAddress(user));
+    if (opensConsole(user)) location.replace(consoleAddress(user));
   }, [user]);
-  return user.console ? null : <Navigate to={LANDING} replace />;
+  return opensConsole(user) ? null : <Navigate to={LANDING} replace />;
 }
 
 function Root() {
@@ -71,10 +79,22 @@ export const routes: RouteObject[] = [
       { path: 'skills', ...page(skills) },
       { path: 'guide', ...page(guide) },
       { path: 'create', ...page(create) },
-      { path: 'settings', ...page(settings) },
+      {
+        path: 'settings',
+        ...page(settingsMenu),
+        children: [
+          { index: true, ...page(settings) },
+          { path: 'team', ...page(team) },
+          { path: 'organization', ...page(organization) },
+          { path: 'plan', ...page(plan) },
+        ],
+      },
+      { path: 'join', ...page(join) },
+      { path: 'project/:ref/assets', ...page(assets, true) },
       { path: 'project/*', ...page(project, true) },
       { path: 'analytics/*', ...page(analytics, true) },
       { path: 'canvas/*', ...page(canvas, true) },
+      { path: 'v/:id', ...page(video) }, // one shared video (watch.py): its own page, fetched when opened
       { path: 'admin', element: <AdminMoved /> },
       // The component catalogue, in development only: the production build has neither the route nor the page.
       ...(import.meta.env.DEV ? [{ path: 'dev/components', ...page(() => import('./pages/dev/ComponentsPage')) }] : []),

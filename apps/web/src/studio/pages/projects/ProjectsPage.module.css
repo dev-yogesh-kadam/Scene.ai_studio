@@ -1,20 +1,17 @@
-.empty.first {
+/* No project yet: the empty state, centred, larger (States.tsx). */
+.first {
   align-items: center;
   text-align: center;
   padding: 12vh 16px;
 }
-.empty.first::before {
-  width: 164px;
-  height: 102px;
-  margin-bottom: 8px;
-}
-.empty.first h2 {
-  font: 650 24px/1.2 var(--display);
+.first h2 {
+  margin: 0 0 6px;
+  font: var(--t-title1);
   font-stretch: var(--wide);
   letter-spacing: -0.02em;
   color: var(--text);
 }
-.empty.first p {
+.first p {
   max-width: 40ch;
-  margin-top: -8px;
+  margin: 0 auto;
 }

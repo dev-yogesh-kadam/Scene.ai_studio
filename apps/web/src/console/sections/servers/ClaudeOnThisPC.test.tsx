@@ -45,8 +45,8 @@ const LOCAL = {
   keyless: true,
 };
 const DATA: ProvidersData = {
-  kinds: { claude_local: 'Claude on this PC', anthropic: 'Anthropic', scene_provider_v1: 'Scene provider' },
-  self_hosted: ['scene_provider_v1'],
+  kinds: { claude_local: 'Claude on this PC', anthropic: 'Anthropic', model_server: 'Model server' },
+  self_hosted: ['model_server'],
   keyless: ['claude_local'],
   providers: [
     LOCAL,
@@ -163,15 +163,21 @@ describe('Claude on this PC', () => {
     expect(screen.queryByRole('button', { name: 'Check' })).not.toBeInTheDocument();
   });
 
-  it('in the Providers: a choice of The agent uses, one card with no key field, and not in Add key', async () => {
+  it('in the Providers: the list of Claude accounts in place of The agent uses and the one card, and not in Add key', async () => {
     const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const said = String(input).endsWith('/claude-connection/accounts')
+          ? { accounts: [], owners: [], parallel: 6, running: 0, subscriptions_off: false }
+          : { capabilities: [] };
+        return new Response(JSON.stringify(said), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }),
+    );
     render(<ProvidersPart data={DATA} claude={SIGNED_IN} refresh={async () => undefined} />);
-    const picker = screen.getByLabelText('The agent uses');
-    expect(within(picker).getByRole('option', { name: 'Claude on this PC (Claude on this PC)' })).toBeInTheDocument();
-    const card = screen.getByTestId('claude-on-this-pc');
-    expect(within(card).queryByRole('textbox')).not.toBeInTheDocument();
-    expect(within(card).queryByLabelText('Key')).not.toBeInTheDocument();
-    expect(within(card).queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+    expect(await screen.findByTestId('claude-accounts')).toBeInTheDocument();
+    expect(screen.queryByLabelText('The agent uses')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('claude-on-this-pc')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add key' }));
     const providers = within(screen.getByTestId('add-key')).getByLabelText('Provider');
     expect(within(providers).queryByRole('option', { name: /Claude on this PC/ })).not.toBeInTheDocument();

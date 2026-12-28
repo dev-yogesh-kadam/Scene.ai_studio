@@ -1,5 +1,4 @@
-"""The console's roles an admin makes for the team (staff.py), and Bulk generation on the canvas (api/bulk.py): one prompt
-sent to many workflows at once, free, for admins only."""
+"""The console's roles an admin makes for the team (staff.py)."""
 
 import json
 
@@ -35,65 +34,3 @@ def test_an_admin_makes_a_role_and_gives_it_to_someone(client):
     desk.put("/api/admin/users/{}".format(bob["id"]), json={"role": "user"})
     assert desk.delete("/api/admin/roles/qa_testers").status_code == 200
     assert "qa_testers" not in [r["id"] for r in desk.get("/api/admin/roles").json()["roles"]]
-
-
-def test_bulk_generation_queues_one_free_job_per_workflow_on_the_canvas(client):
-    register(client)   # the admin
-    film = client.post("/api/projects", json={"name": "Film"}).json()["id"]
-    listed = {w["id"]: w for w in client.get("/api/bulk/workflows?kind=image").json()["workflows"]}
-    assert "image/@seedream_5" in listed and listed["image/@nano_banana_pro"]["needs_pictures"] == 0
-    before = client.get("/api/auth/me").json()["credits"]
-    done = client.post("/api/bulk", data={"kind": "image", "prompt": "a red fox in snow", "quality": "draft", "project_id": str(film),
-                                          "workflows": json.dumps(["image/@seedream_5", "image/@nano_banana_pro"])})
-    assert done.status_code == 200, done.text
-    assert done.json()["queued"] == 2
-    jobs = client.app.state.db.all("SELECT cost, project_id, settings FROM jobs")
-    assert len(jobs) == 2 and all(j["cost"] == 0 and j["project_id"] == film for j in jobs)        # free, on this canvas
-    assert all("quality" not in json.loads(j["settings"])["options"] for j in jobs)   # a quality only goes to a model that has one
-    assert client.get("/api/auth/me").json()["credits"] == before
-    assert client.post("/api/bulk", data={"kind": "image", "prompt": "x", "workflows": "[]"}).status_code == 400
-
-
-def test_a_bulk_run_is_a_grid_of_prompts_by_workflows_on_one_seed(client):
-    register(client)
-    film = client.post("/api/projects", json={"name": "Film"}).json()["id"]
-    wfs = ["image/@seedream_5", "image/@nano_banana_pro"]
-    client.app.state.jobs.pause(True)   # nothing renders: the grid is looked at as it was queued
-    done = client.post("/api/bulk", data={"kind": "image", "prompts": json.dumps(["a red fox", "a blue whale"]), "workflows": json.dumps(wfs),
-                                          "takes": "2", "same_seed": "1", "project_id": str(film)}).json()
-    assert done["queued"] == 8 and done["run"].startswith("bulk-")
-    grid = client.get("/api/bulk/runs/" + done["run"]).json()
-    assert grid["prompts"] == ["a red fox", "a blue whale"] and [w["id"] for w in grid["workflows"]] == wfs and grid["takes"] == 2
-    seeds = {(c["take"], c["seed"]) for c in grid["cells"]}
-    assert len(seeds) == 2 and all(seed for _, seed in seeds)   # one seed per take, shared by every cell of it
-    assert client.get("/api/bulk/runs").json()["runs"][0]["cells"] == 8
-    assert client.delete("/api/bulk/runs/" + done["run"]).json()["stopped"] == 8
-    cell = client.get("/api/bulk/runs/" + done["run"]).json()["cells"][0]
-    again = client.post("/api/bulk/runs/{}/again".format(done["run"]), json={"job": cell["job"]}).json()["job"]
-    cells = client.get("/api/bulk/runs/" + done["run"]).json()["cells"]
-    assert len(cells) == 8 and any(c["job"] == again and c["status"] == "queued" and c["seed"] == cell["seed"] for c in cells)
-    assert client.get("/api/bulk/runs/bulk-0000000000").status_code == 404
-    client.app.state.jobs.pause(False)
-
-
-def test_a_starred_cell_is_its_items_rating(client):
-    """The star on the compare board is the item's own rating (1), so it is the same in every browser."""
-    me = register(client)
-    client.app.state.jobs.pause(True)
-    done = client.post("/api/bulk", data={"kind": "image", "prompts": json.dumps(["a red fox"]),
-                                          "workflows": json.dumps(["image/@nano_banana_pro"])}).json()
-    job = client.get("/api/bulk/runs/" + done["run"]).json()["cells"][0]["job"]
-    item = client.app.state.db.run(
-        "INSERT INTO generations (user_id, job_id, workflow, kind, name, filename, settings, context, created) "
-        "VALUES (?, ?, 'image/x', 'image', 'Fox', 'fox.png', '{}', '{}', 1)", (me["id"], job))
-    assert client.get("/api/bulk/runs/" + done["run"]).json()["cells"][0]["items"][0]["rating"] == 0
-    client.put("/api/library/{}".format(item), json={"rating": 1})
-    assert client.get("/api/bulk/runs/" + done["run"]).json()["cells"][0]["items"][0]["rating"] == 1
-    client.app.state.jobs.pause(False)
-
-
-def test_bulk_generation_is_for_admins_only(client):
-    register(client)
-    register(client, **BOB)   # signed in as Bob now, who is not an admin
-    assert client.get("/api/bulk/workflows?kind=image").status_code == 403
-    assert client.post("/api/bulk", data={"kind": "image", "prompt": "x", "workflows": json.dumps(["image/@seedream_5"])}).status_code == 403

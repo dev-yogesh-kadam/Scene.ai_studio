@@ -1,0 +1,219 @@
+/* Plan and credits (/settings/plan): what its grouped lists (Grouped.module.css) hold beyond a label and a value, and
+   the plans' cards. Studio's tokens only, so both themes follow. */
+
+/* Current plan (Task 29 Fix 7): the plan on the left, the balance and this month's use beside it; one under the other
+   when there is no room for both. */
+.orgName {
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.current,
+.myLimits {
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+}
+
+.current {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+}
+
+.currentPlan {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.currentName {
+  margin: 0 0 var(--sp-1);
+  color: var(--text);
+  font: var(--t-title2);
+  overflow-wrap: anywhere;
+}
+
+.currentLine {
+  margin: 0;
+  color: var(--text);
+  font: var(--t-body);
+}
+
+.currentMuted {
+  margin: 0;
+  color: var(--muted);
+  font: var(--t-callout);
+}
+
+.currentNumbers {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-3);
+  margin: 0;
+  min-width: 0;
+}
+
+.currentNumbers dt {
+  color: var(--muted);
+  font: var(--t-callout);
+}
+
+.currentNumbers dd {
+  margin: 0;
+  color: var(--text);
+  font: var(--t-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.balance {
+  font-variant-numeric: tabular-nums;
+}
+
+.balance b {
+  color: var(--accent);
+  font: var(--t-title2);
+}
+
+.alert {
+  margin: var(--sp-2) var(--sp-3) 0;
+  font: var(--t-callout);
+}
+
+.plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+}
+
+.popular {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* the plan the organization has: marked in words ("Current plan") and by its border */
+.isCurrent {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 1px var(--ok);
+}
+
+.planHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.planHead h3 {
+  flex: 1;
+  margin: 0;
+  color: var(--text);
+  font: var(--t-title3);
+  overflow-wrap: anywhere;
+}
+
+.mark {
+  padding: calc(var(--sp-1) / 2) var(--sp-2);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: var(--t-caption);
+  font-weight: 600;
+}
+
+.currentMark {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.price {
+  display: grid;
+  gap: calc(var(--sp-1) / 2);
+}
+
+.price b {
+  color: var(--text);
+  font: var(--t-title1);
+  font-stretch: var(--wide);
+  letter-spacing: -0.02em;
+}
+
+.credits {
+  display: grid;
+  gap: calc(var(--sp-1) / 2);
+  color: var(--muted);
+  font: var(--t-body);
+}
+
+.credits b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.bonus {
+  color: var(--ok);
+  font: var(--t-callout);
+}
+
+.givenAs {
+  margin: 0;
+  color: var(--muted);
+  font: var(--t-callout);
+}
+
+.description {
+  margin: 0;
+  color: var(--muted);
+  font: var(--t-body);
+}
+
+/* Contact sales: one line, and what it says for a few seconds under it */
+.sales {
+  position: relative;
+}
+
+.said {
+  min-height: 16px;
+  margin: var(--sp-2) var(--sp-3) 0;
+  color: var(--text);
+  font: var(--t-callout);
+}
+
+/* empty, it stays a live region but takes no room */
+.said:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Task 29: my own limits as bars, the same as the balance panel's */
+.myLimits {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.myLimitsHead {
+  margin: 0;
+  color: var(--muted);
+  font: var(--t-callout);
+}

@@ -1,4 +1,4 @@
-// ESLint for the client apps: apps/web (studio + console), apps/mobile (phone site) and packages/shared.
+// ESLint for the client apps: apps/web (studio + console), packages/shared.
 // The classic frontend/ is not linted: it is frozen to bug fixes and goes away after the switch to apps/web.
 
 import js from '@eslint/js';
@@ -12,8 +12,6 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
-      '**/.expo/**',
-      'apps/mobile/expo-env.d.ts',
       'apps/web/public/**', // theme.js is a classic script, copied from the classic frontend as it is
       'apps/web/test-results/**',
       'apps/web/playwright-report/**',
@@ -100,24 +98,5 @@ export default tseslint.config(
         },
       ],
     },
-  },
-  // The phone site, linted for the first time when it moved here. React Native's ways stay allowed: images are
-  // require()d, Reanimated's shared values are assigned (`offset.value = ...`, which the React Compiler rules read as
-  // mutating a prop), and list callbacks name arguments they don't use. Its effects that set state on mount are
-  // behaviour this move does not change. The rules of hooks and exhaustive deps stay on.
-  {
-    files: ['apps/mobile/**/*.{ts,tsx}'],
-    rules: {
-      '@typescript-eslint/no-require-imports': 'off',
-      '@typescript-eslint/no-unused-vars': ['error', { args: 'none', varsIgnorePattern: '^_', caughtErrors: 'none' }],
-      'react-hooks/immutability': 'off',
-      'react-hooks/set-state-in-effect': 'off',
-      'react-hooks/purity': 'off',
-    },
-  },
-  // Tests run under Jest (phone site) or Vitest (web)
-  {
-    files: ['apps/mobile/__tests__/**', 'apps/mobile/jest.*.js'],
-    languageOptions: { globals: { ...globals.jest, ...globals.node } },
   },
 );

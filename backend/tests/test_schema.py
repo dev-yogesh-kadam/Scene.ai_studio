@@ -99,7 +99,8 @@ def test_the_tests_database_is_at_the_newest_migration():
 def test_servers_of_kinds_no_longer_used_are_taken_out_before_their_check(scratch):
     """A database that still has a model API of before (the agent is Claude's only since 31 Oct 2026) migrates: 0008
     takes it out, as the app's start did, then checks that only known kinds come in. 0019 takes the ComfyUI servers
-    out, and the ComfyUI providers with their keys and models, and the settings that switched to them."""
+    out, and the ComfyUI providers with their keys and models, and the settings that switched to them; 0022 the Scene
+    providers (Studio_automation) and On this PC, with their keys and models."""
     schema.upgrade(scratch, "0007")
     with psycopg.connect(scratch, autocommit=True) as conn:
         conn.execute("SELECT set_config('app.user_id', 'all', false)")
@@ -112,7 +113,7 @@ def test_servers_of_kinds_no_longer_used_are_taken_out_before_their_check(scratc
         conn.execute("INSERT INTO providers (kind, name) VALUES ('comfyui', 'ComfyUI'), ('scene_provider_v1', 'Generation server')")
         conn.execute("INSERT INTO settings (key, value) VALUES ('provider_router', 'on'), ('comfy_url', 'http://zoro:8188'), "
                      "('allow_signup', '1')")
-    schema.upgrade(scratch)
+    schema.upgrade(scratch, "0021")
     with psycopg.connect(scratch, autocommit=True) as conn:
         conn.execute("SELECT set_config('app.user_id', 'all', false)")
         assert [r[0] for r in conn.execute("SELECT kind FROM endpoints ORDER BY id")] == ["langfuse"]
@@ -121,6 +122,22 @@ def test_servers_of_kinds_no_longer_used_are_taken_out_before_their_check(scratc
         assert [r[0] for r in conn.execute("SELECT key FROM settings ORDER BY key")] == ["allow_signup"]
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute("INSERT INTO providers (kind, name) VALUES ('comfyui', 'ComfyUI')")
+        made = conn.execute("INSERT INTO providers (kind, name) VALUES ('local_tools', 'On this PC') RETURNING id").fetchone()[0]
+        key = conn.execute("INSERT INTO provider_keys (provider_id, label, secret) VALUES (%s, 'This PC', '') RETURNING id", (made,)).fetchone()[0]
+        conn.execute("INSERT INTO provider_models (provider_id, key_id, model_id, capability) VALUES (%s, %s, 'transcribe', 'transcribe')", (made, key))
+        conn.execute("INSERT INTO providers (kind, name) VALUES ('anthropic', 'Anthropic')")
+    schema.upgrade(scratch)
+    with psycopg.connect(scratch, autocommit=True) as conn:
+        conn.execute("SELECT set_config('app.user_id', 'all', false)")
+        # 0023 adds ComfyUI back, with its one key with no secret; 0029 OpenRouter's card and 0031 ElevenLabs', with no key
+        kinds = [r[0] for r in conn.execute("SELECT kind FROM providers ORDER BY id")]
+        assert set(kinds) == {"anthropic", "claude_local", "comfyui", "openrouter", "elevenlabs"} and kinds.count("comfyui") == 1
+        # ComfyUI's one key with no secret; 0028 makes the account Claude Code here is signed in with the first subscription
+        assert sorted(r[0] for r in conn.execute("SELECT label FROM provider_keys")) == ["Main account", "No key"]
+        assert conn.execute("SELECT COUNT(*) FROM provider_models").fetchone()[0] == 0
+        for kind in ("scene_provider_v1", "local_tools"):
+            with pytest.raises(psycopg.errors.CheckViolation):
+                conn.execute("INSERT INTO providers (kind, name) VALUES (%s, 'x')", (kind,))
 
 
 def test_0020_deletes_the_old_memory_and_keys_it_by_module(scratch):
@@ -144,8 +161,9 @@ def test_0020_deletes_the_old_memory_and_keys_it_by_module(scratch):
 
 # Tables with a user_id that have no row rule, on purpose for now (docs/database.md lists the ruled ones): read only by
 # admins (agent_calls, moderation), shared across users (project_members), or always filtered by user_id in its SQL
-# (claude_sessions). A new user table is ruled, or added here with its reason.
-UNRULED = {"agent_calls", "claude_sessions", "moderation", "project_members"}
+# (claude_sessions), or readable only when widened after a server check, like invites (organization_members, 0039:
+# a stricter rule than own_rows). A new user table is ruled, or added here with its reason.
+UNRULED = {"agent_calls", "claude_sessions", "moderation", "organization_members", "project_members"}
 
 
 def test_every_table_of_a_users_rows_has_its_row_rule(database):

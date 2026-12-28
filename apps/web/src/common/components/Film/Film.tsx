@@ -3,6 +3,7 @@
 // drifts over a running frame.
 
 import { useEffect, useRef } from 'react';
+import { useCalm } from '../../hooks/useAppearance';
 import s from './Film.module.css';
 
 import { cx } from '../../cx';
@@ -36,18 +37,19 @@ const ROUTE =
   'M8 116 C55 116 98 100 128 76 C150 58 156 32 146 18 C136 4 116 8 116 27 C116 46 150 60 190 72 C228 82 262 78 292 54';
 const TAIL = 55; // how much of the route the smoke covers behind the plane
 const FLIGHT = 6000; // ms for one flight
+const STILL_AT = 0.42; // where it stands with calm motion: in the loop-the-loop, its tail of smoke behind it
 
 export function Flight({ className }: { className?: string }) {
   const trail = useRef<SVGPathElement>(null);
   const plane = useRef<SVGGElement>(null);
+  const calm = useCalm(); // calm motion (Task 27, G4): the plane stands still on its route, no loop
   useEffect(() => {
-    const offset = Math.random() * FLIGHT; // frames side by side are not in step
-    let frame = requestAnimationFrame(function tick(now) {
+    /** The plane and its smoke at t (0 to 1) of a flight. */
+    const draw = (t: number) => {
       const path = trail.current;
       const body = plane.current;
-      const len = path?.getTotalLength() ?? 0;
+      const len = path?.getTotalLength?.() ?? 0;
       if (path && body && len) {
-        const t = ((now + offset) % FLIGHT) / FLIGHT;
         const at = Math.max(0.5, (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2) * (len + TAIL)); // eased
         const a = path.getPointAtLength(Math.min(at, len));
         const b = path.getPointAtLength(Math.max(0, Math.min(at, len) - 1.5));
@@ -59,10 +61,18 @@ export function Flight({ className }: { className?: string }) {
         path.style.strokeDasharray = `${Math.min(TAIL, at)} ${len * 2}`;
         path.style.strokeDashoffset = String(-Math.max(0, at - TAIL));
       }
+    };
+    if (calm) {
+      draw(STILL_AT);
+      return;
+    }
+    const offset = Math.random() * FLIGHT; // frames side by side are not in step
+    let frame = requestAnimationFrame(function tick(now) {
+      draw(((now + offset) % FLIGHT) / FLIGHT);
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [calm]);
   return (
     <svg viewBox="0 0 300 125" className={cx(s.flight, className)} aria-hidden="true">
       <path ref={trail} d={ROUTE} className={s['flight-trail']} />

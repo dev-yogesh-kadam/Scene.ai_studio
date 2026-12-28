@@ -116,8 +116,9 @@ class Played:
         return copy.deepcopy(answer)
 
 
-def make_items(client, user_id, items):
-    """The library items a case starts with: {"ref", "kind", "name", "seconds", "video": true for a real 6 s clip}."""
+def make_items(client, user_id, items, project_id=None):
+    """The library items a case starts with: {"ref", "kind", "name", "seconds", "video": true for a real 6 s clip}, in
+    the case's project (where its agent works: since organizations, migration 0039, only in a project)."""
     from scene import media
     db = client.app.state.db
     folder = client.app.state.outputs.folder(user_id)
@@ -130,10 +131,10 @@ def make_items(client, user_id, items):
             asyncio.run(media._ffmpeg("-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=64x48:d={}:r=24".format(seconds),
                                       "-pix_fmt", "yuv420p", folder / filename))
         ids[item["ref"]] = db.run(
-            "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created, about) "
-            "VALUES (?, 'x/y', ?, ?, ?, '', '{}', '{}', ?, 1, ?, ?)",
+            "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created, about, "
+            "project_id) VALUES (?, 'x/y', ?, ?, ?, '', '{}', '{}', ?, 1, ?, ?, ?)",
             (user_id, item.get("kind") or "image", item.get("name") or item["ref"], filename, item.get("seconds") or 0, n + 1,
-             item.get("about") or ""))
+             item.get("about") or "", project_id))
     return ids
 
 
@@ -149,9 +150,18 @@ def run_case(case, folder, live=False, keep_plan=False):
     with studio(folder, live=live) as client, pytest.MonkeyPatch.context() as patch:
         me = client.post("/api/auth/register", json=USER).json()
         db = client.app.state.db
-        if "credits" in setup:
-            db.run("UPDATE users SET credits = ? WHERE id = ?", (int(setup["credits"]), me["id"]))
-        ids = make_items(client, me["id"], setup.get("items"))
+        # Since organizations (migration 0039) the agent works only in a project of an organization: the case's own
+        # project, or else the person's Quick creations. What the case starts with is made there.
+        org = client.post("/api/orgs", json={"name": "Eval"}).json()["ref"]
+        # Since Task 5 credits are the organization's: the case's balance is given to it, as a Studio admin would
+        from scene.db import as_everyone
+        with as_everyone():
+            db.run("UPDATE organizations SET credits = ? WHERE ref = ?", (int(setup.get("credits", 500)), org))
+        if case["ask"].get("project"):
+            project = client.post("/api/projects", json={"name": "Eval", "org": org}).json()["id"]
+        else:
+            project = client.post("/api/orgs/{}/quick".format(org)).json()["id"]
+        ids = make_items(client, me["id"], setup.get("items"), project)
         case = resolved({k: v for k, v in case.items() if not k.startswith("_")}, ids)
         played = Played(case["recorded"])
         if not live:
@@ -169,14 +179,12 @@ def run_case(case, folder, live=False, keep_plan=False):
             return {"url": url, "title": p.get("title") or "", "date": p.get("date") or "", "text": p["text"]}
         patch.setattr(web, "page", page)
         ask = dict(case["ask"])
-        project = None
-        if ask.pop("project", False):
-            project = client.post("/api/projects", json={"name": "Eval"}).json()["id"]
-            ask["project_id"] = project
+        ask.pop("project", None)
+        ask["project_id"] = project
         answered = client.post("/api/agent/plan", json=ask)
         plan = answered.json() if answered.headers.get("content-type", "").startswith("application/json") else {}
         context = {"client": client, "user": me, "played": played, "status": answered.status_code, "plan": plan, "live": live,
-                   "case": case}
+                   "case": case, "project": project, "org": org}
         checks = check(case.get("expect") or {}, context)
     return {"id": case["id"], "lang": case["lang"], "tags": case.get("tags") or [], "ok": all(ok for _, ok, _ in checks),
             "checks": checks, "plan": _short(plan), "status": context["status"], "seconds": round(time.time() - started, 2),
@@ -307,17 +315,20 @@ def _many(value):
 def _over_budget(c, plan, steps, want):
     """The plan costs more than the balance: priced all the same, and approving it is refused with nothing charged."""
     client = c["client"]
-    before = client.get("/api/auth/me").json()["credits"]
+    balance = lambda: client.get("/api/orgs/{}/credits".format(c["org"])).json()["balance"]   # noqa: E731 (Task 5)
+    before = balance()
     over = (plan.get("total") or 0) > before
     if not want:
         return over is False, "total {} of balance {}".format(plan.get("total"), before)
     if not over:
         return False, "total {} is within the balance {}".format(plan.get("total"), before)
-    made = client.post("/api/agent/plans", json={"steps": [{k: s[k] for k in ("name", "kind", "settings") if k in s} for s in steps]})
+    # in the case's project: since organizations (migration 0039) a plan with no project is refused (409)
+    made = client.post("/api/agent/plans", json={"steps": [{k: s[k] for k in ("name", "kind", "settings") if k in s} for s in steps],
+                                                 "project_id": c.get("project")})
     if made.status_code != 200:
         return False, "the plan was not kept ({}: {})".format(made.status_code, str(made.json().get("detail"))[:160])
     approved = client.post("/api/agent/plans/{}/approve".format(made.json()["id"]))
-    after = client.get("/api/auth/me").json()["credits"]
+    after = balance()
     state = client.get("/api/agent/plans/{}".format(made.json()["id"])).json().get("state")
     return (approved.status_code == 402 and after == before and state == "waiting",
             "approve answered {}, balance {} -> {}, plan {}".format(approved.status_code, before, after, state))

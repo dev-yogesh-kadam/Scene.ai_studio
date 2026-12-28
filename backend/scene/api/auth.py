@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from .. import audit, staff, vault
+from .. import audit, credits, vault
 from ..security import (ACCOUNT_FAILURES, ACCOUNT_SECONDS, DUMMY_HASH, MAX_PASSWORD, check_totp, client_address, hash_password,
                         is_https, needs_rehash, new_recovery_codes, new_token, new_totp_secret, recovery_hash, token_hash,
                         totp_uri, verify_password)
@@ -83,8 +83,12 @@ def on_this_machine(request):
 
 def shown(state, user):
     """The signed-in user as the studio's page gets it. An admin also gets where the admin console is, a site of its
-    own (api/console.py), for the studio's link to it: its address, or its port on the host the studio was opened at."""
-    if user["role"] in staff.roles() and state.settings.console_port:
+    own (api/console.py), for the studio's link to it: its address, or its port on the host the studio was opened at.
+    Only role admin (Task 29 Fix 8): other staff still sign in to the console at its own address, and never in an
+    admin's read-only view of someone's studio. The studio's public address goes with it, for the links they copy
+    ("" = the address their browser opened it at)."""
+    user = dict(user, public_url=state.settings.public_url.strip().rstrip("/"))
+    if user["role"] == "admin" and not user.get("viewing") and state.settings.console_port:
         return dict(user, console={"url": state.settings.console_url, "port": state.settings.console_port})
     return user
 
@@ -147,7 +151,7 @@ async def register(body: dict, request: Request, response: Response):
         raise HTTPException(400, password_problem(password))
     if await state.db.aone("SELECT 1 FROM users WHERE email = ?", (email,)):
         raise HTTPException(409, "There is already an account with this email.")
-    # Every new account is given credits, so one visitor may not make account after account.
+    # At most signups_per_day new accounts a day from one address, against abuse (accounts get no credits of their own).
     limit = state.settings.signups_per_day
     made = (await state.db.aone("SELECT COUNT(*) n FROM audit_log WHERE action = 'Created account' AND ip = ? AND created > ?",
                         (client_address(request), time.time() - 86400)))["n"]
@@ -157,7 +161,7 @@ async def register(body: dict, request: Request, response: Response):
     # The first account owns the installation.
     user_id = await state.db.arun("INSERT INTO users (email, name, password_hash, role, created) VALUES (?, ?, ?, ?, ?)",
                            (email, name, await new_hash(password), "admin" if first_run else "user", time.time()))
-    await offload(lambda: state.credits.add(user_id, state.credits.signup, "welcome"))
+    # No credits: a new account has none (8-organization-credits-only.md); it creates or joins an organization to make things.
     await offload(start_session, request, response, user_id)
     user = await state.db.aone("SELECT id, email, name, role, credits FROM users WHERE id = ?", (user_id,))
     await offload(audit.record, request, user, "Created account", email)
@@ -262,9 +266,21 @@ async def logout(request: Request, response: Response):
     return {"ok": True}
 
 
+def credit_notice(db, user):
+    """Task 8: whether the account was made before credits moved to organizations and 1 credit became ₹1: before the mark
+    scripts/close_personal_credits.py --apply writes at go-live (credits.CLOSED_MARK, the go-live moment). It is told so
+    once. No mark (not live yet), no notice; an account made after it, none."""
+    closed = db.one("SELECT value FROM settings WHERE key = ?", (credits.CLOSED_MARK,))
+    try:
+        since = float(closed["value"]) if closed else None
+    except (TypeError, ValueError):
+        since = None
+    return since is not None and float(user.get("created") or 0) < since
+
+
 @router.get("/me")
 async def me(request: Request, user: dict = Depends(current_user)):
-    return shown(request.app.state, user)
+    return dict(shown(request.app.state, user), credit_notice=await offload(credit_notice, request.app.state.db, user))
 
 
 async def _confirm_password(request, user, password):

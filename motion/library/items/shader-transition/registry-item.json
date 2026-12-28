@@ -1,0 +1,25 @@
+{
+  "name": "shader-transition",
+  "type": "hyperframes:block",
+  "title": "Shader Transition",
+  "description": "A shader transition between two of the user's pictures: warp morph, domain-warp dissolve, whip pan, flash through white, light leak, ripples, swirl, iris, glitch, chromatic split, cinematic zoom, burn, heat haze or lens. Put it at the cut between two shots, with each shot's frame at the cut.",
+  "tags": ["transition", "shader", "webgl", "cut", "dissolve", "morph", "wipe"],
+  "dimensions": { "width": 1920, "height": 1080 },
+  "duration": 3,
+  "license": "Shaders: HyperFrames' registry v0.9.22 (github.com/heygen-com/hyperframes), Apache-2.0. Page: the studio's own.",
+  "variables": [
+    {"id": "from", "type": "image", "accept": "picture", "label": "First picture (before the cut)", "default": ""},
+    {"id": "to", "type": "image", "accept": "picture", "label": "Second picture (after the cut)", "default": ""},
+    {"id": "shader", "type": "enum", "label": "Transition", "default": "cross-warp-morph",
+     "options": ["cross-warp-morph", "domain-warp-dissolve", "whip-pan", "flash-through-white", "light-leak", "ripple-waves",
+                 "swirl-vortex", "sdf-iris", "glitch", "chromatic-radial-split", "cinematic-zoom", "ridged-burn",
+                 "thermal-distortion", "gravitational-lens"]},
+    {"id": "seconds", "type": "number", "label": "Length of the transition (s)", "default": 2, "min": 0.3, "max": 3},
+    {"id": "fit", "type": "enum", "label": "Picture fit", "default": "cover", "options": ["cover", "contain"]},
+    {"id": "background", "type": "color", "label": "Ground behind a contained picture", "default": "#0b0d12"}
+  ],
+  "files": [
+    {"path": "shader-transition.html", "target": "compositions/shader-transition/shader-transition.html", "type": "hyperframes:composition"},
+    {"path": "shaders.js", "target": "compositions/shader-transition/shaders.js", "type": "hyperframes:asset"}
+  ]
+}

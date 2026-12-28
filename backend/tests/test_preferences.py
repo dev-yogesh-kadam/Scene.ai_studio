@@ -6,6 +6,12 @@ from test_api import ADMIN, register
 from test_plans import USER, step, studio  # noqa: F401  (the fixture)
 
 
+
+import pytest
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
 def test_agent_preferences_start_as_before_and_keep_what_is_set(client):
     register(client)
     first = client.get("/api/agent/preferences").json()
@@ -38,12 +44,13 @@ def test_preferences_follow_the_user_not_the_browser(client):
     assert client.post("/api/auth/login", json={"email": ADMIN["email"], "password": ADMIN["password"]}).status_code == 200
     assert client.get("/api/agent/preferences").json()["permission"] == "all"
     assert client.get("/api/preferences").json() == {"workflows": {"image": "image/flux"}, "kind": "image", "project": 4,
-                                                     "skills": ["script-to-video"], "seen": []}
+                                                     "skills": ["script-to-video"], "seen": [], "hover_play": True}
 
 
 def test_studio_preferences_are_checked(client):
     register(client)
-    assert client.get("/api/preferences").json() == {"workflows": {}, "kind": None, "project": None, "skills": [], "seen": []}
+    assert client.get("/api/preferences").json() == {"workflows": {}, "kind": None, "project": None, "skills": [], "seen": [],
+                                                     "hover_play": True}
     client.put("/api/preferences", json={"seen": ["canvas-tip"]})
     assert client.put("/api/preferences", json={"seen": ["canvas-tip", "other"]}).json()["seen"] == ["canvas-tip", "other"]
     assert client.put("/api/preferences", json={"project": "four"}).status_code == 400
@@ -66,3 +73,14 @@ def test_a_plan_approved_by_the_page_itself_is_held_to_the_permission(studio):
     assert studio.post("/api/agent/plans/{}/approve".format(plan["id"]), json={"auto": True}).status_code == 200
     # the user's own Approve (no "auto") is never refused for the permission
     assert studio.post("/api/agent/plans/{}/approve".format(video["id"])).status_code in (200, 402)
+
+
+def test_playing_frames_on_hover_is_on_until_turned_off_and_is_only_on_or_off(client):
+    register(client)
+    assert client.get("/api/preferences").json()["hover_play"] is True
+    assert client.put("/api/preferences", json={"hover_play": False}).json()["hover_play"] is False
+    assert client.get("/api/preferences").json()["hover_play"] is False
+    for wrong in ("no", 0, None, [True]):
+        assert client.put("/api/preferences", json={"hover_play": wrong}).status_code == 400
+    assert client.get("/api/preferences").json()["hover_play"] is False   # unchanged
+    assert client.put("/api/preferences", json={"hover_play": True}).json()["hover_play"] is True

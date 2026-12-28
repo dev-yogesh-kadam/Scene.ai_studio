@@ -29,7 +29,7 @@ def test_structured_fields_are_real_json_types():
     # ...but not film's op: a session from before render_html and ffmpeg were tools still sends op "html" or "ffmpeg",
     # which the SDK would refuse with a bare "not one of [...]" before film could say what to call instead
     film_op = tools["film"][1]["properties"]["op"]
-    assert "enum" not in film_op and set(agent_tools.FILM_OPS) == set(edits.FILM) - {"html", "ffmpeg"}
+    assert "enum" not in film_op and set(agent_tools.FILM_OPS) == set(edits.FILM) - {"html", "ffmpeg", "capture"}   # capture: site_capture
     assert all(op in film_op["description"] for op in agent_tools.FILM_OPS) and "trim" in agent_tools.FILM_OPS
 
 
@@ -38,6 +38,16 @@ def test_the_written_ops_are_tools_of_their_own():
     assert {"html", "width", "height", "duration", "fps", "format", "media", "project"} <= set(render["properties"])
     assert set(ffmpeg["required"]) == {"argv", "inputs", "outputs", "reason"}
     assert ffmpeg["properties"]["argv"]["type"] == "array"
+
+
+def test_a_finished_cut_from_ffmpeg_can_carry_its_name_and_its_board():
+    """Task 29 Fix 4: the agent's own ffmpeg command names its result and the board it goes on, as a plan step can; a
+    finished cut is then "Final Diwali cut v2" on Final video, not a working file called "ffmpeg command"."""
+    from scene.api.film_ops import FFMPEG_FIELDS
+    ffmpeg = agent_tools.TOOLS["ffmpeg"][1]["properties"]
+    assert ffmpeg["name"]["type"] == "string" and ffmpeg["board"]["type"] == "string"
+    assert "Final video" in ffmpeg["board"]["description"]
+    assert {"name", "board"} <= set(FFMPEG_FIELDS)
 
 
 def test_the_rules_keep_only_what_spans_tools():

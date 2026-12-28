@@ -92,7 +92,7 @@ export function Palette({ mine, onClose }: { mine: Section[]; onClose: () => voi
       })),
       ...found.workflows
         .filter(() => can('workflows'))
-        .map((w) => ({ kind: 'Workflow', label: w.title, note: w.id, run: () => go('workflows', { show: '' }) })),
+        .map((w) => ({ kind: 'Model', label: w.title, note: w.id, run: () => go('workflows', { show: '' }) })),
     ]);
   };
 
@@ -113,7 +113,7 @@ export function Palette({ mine, onClose }: { mine: Section[]; onClose: () => voi
           ref={box}
           type="search"
           className={css('palette-input')}
-          placeholder="Search people, jobs, projects, workflows, sections…"
+          placeholder="Search people, jobs, projects, models, sections…"
           aria-label="Search"
           value={text}
           onChange={(e) => {

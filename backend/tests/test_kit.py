@@ -11,6 +11,10 @@ from test_agent_conversation import model
 from test_agent_shots import hosted
 from test_api import register
 
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 
 
@@ -140,13 +144,11 @@ def test_the_agent_keeps_and_names_entries_itself(client, monkeypatch):
            {"tool": "finish", "reply": "Renamed.", "steps": []})
     client.post("/api/agent/plan", json={"instruction": "her name is Maya Rao", "project_id": project})
     assert [e["name"] for e in kit.entries(client.app.state.db, me["id"], project)] == ["Maya Rao"]
-    # outside a project there is no NeuralCore: the agent is told so, and nothing is kept
+    # outside a project the agent doesn't work at all since 0039 (refused before the model is asked): nothing is kept
     seen = hosted(monkeypatch, client, {"tool": "book_save", "item": sheet, "text": "Lone", "op": "character"},
                   {"tool": "finish", "reply": "No project.", "steps": []})
-    client.post("/api/agent/plan", json={"instruction": "keep it as Lone"})
-    told = [m["content"] for m in seen[-1] if m["role"] == "user"]
-    assert any("There is no NeuralCore here" in t for t in told)
-    assert not client.app.state.db.one("SELECT 1 FROM assets WHERE name = 'Lone'")
+    assert client.post("/api/agent/plan", json={"instruction": "keep it as Lone", "project_id": 0}).status_code == 409
+    assert not seen and not client.app.state.db.one("SELECT 1 FROM assets WHERE name = 'Lone'")
 
 
 def test_a_long_run_keeps_pictures_nobody_named_and_the_agent_is_told_to_ask(client, monkeypatch):

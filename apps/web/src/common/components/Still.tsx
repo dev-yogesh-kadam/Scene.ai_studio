@@ -21,7 +21,7 @@ export const thumbUrl = (url: string) => (HAS_POSTER.test(url) ? url.replace(/\/
 type Props = { url: string; kind: string; name?: string; width?: number; height?: number };
 
 export function Still({ url, kind, name = '', width, height }: Props) {
-  if (kind === 'audio' || kind === 'text') {
+  if (kind === 'audio' || kind === 'text' || kind === 'model') {
     return <Mark kind={kind} name={name} />;
   }
   return (
@@ -37,7 +37,7 @@ export function Still({ url, kind, name = '', width, height }: Props) {
 function Mark({ kind, name }: { kind: string; name: string }) {
   return (
     <div className={css('sound')}>
-      <Icon name={kind === 'audio' ? 'audio' : 'book'} />
+      <Icon name={kind === 'audio' ? 'audio' : kind === 'model' ? 'gem' : 'book'} />
       <span>{name}</span>
     </div>
   );

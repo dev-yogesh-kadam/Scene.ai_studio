@@ -2,11 +2,13 @@
 // one's settings and references, the price, and Generate. The form is kept while another action or the list is shown;
 // another kind loads another list of workflows.
 
+import { priceProblem } from '../credits/credits';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { asReference } from '@scene/shared/api/library';
 import { castFor } from '@scene/shared/api/make';
 import { api } from '../../../common/api';
+import { currentOrgRef } from '../../orgs';
 import { ask } from '../../../common/components/Dialog';
 import type { Item } from '../../../common/media/item';
 import { JOBS } from '../../live';
@@ -236,6 +238,7 @@ export function useActionForm({ project, startFrom }: { project: number | null; 
       seed_mode: 'random',
       clips: 1,
       project_id: project,
+      org: currentOrgRef() || undefined, // with no project: Quick creations in the organization shown now
       parent: source && source.itemId ? source.itemId : null, // an upscale joins the row of the video it is made from
       refs: sent,
       source_seconds: (source && source.seconds) || undefined,
@@ -251,7 +254,7 @@ export function useActionForm({ project, startFrom }: { project: number | null; 
       api<Quote>('/api/estimate', { method: 'POST', json: JSON.parse(priced) as unknown }).then(
         (found) => {
           setQuote(found);
-          setNote(found.credits > found.balance ? `You have ${found.balance} cr. This needs ${found.credits} cr.` : '');
+          setNote(priceProblem(found));
         },
         (e: Error) => {
           setQuote(null);
@@ -262,7 +265,7 @@ export function useActionForm({ project, startFrom }: { project: number | null; 
     return () => clearTimeout(timer);
   }, [priced, credits]);
 
-  const lacking = !!quote && quote.credits > quote.balance;
+  const lacking = !!quote && !!priceProblem(quote);
   const blocked = !form.wf || !!needed || lacking || sending;
 
   const generate = async () => {

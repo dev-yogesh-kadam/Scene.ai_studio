@@ -1,7 +1,4 @@
-// Writes the design tokens (tokens.json, the one source) out for each app: the web's CSS variables and the phone site's
-// theme values. Both written files say not to edit them. With --check it writes nothing and fails when one of them is
-// not what tokens.json makes (someone edited it by hand, or forgot to run this).
-//
+// Generate the Studio theme. Use --check to detect stale CSS.
 //   npm run tokens                  (at the root)
 //   node packages/shared/tokens/build.mjs --check
 
@@ -36,21 +33,8 @@ ${vars(tokens.web.light, 'light')}
 }
 `;
 
-const literal = (value) => JSON.stringify(value, null, 2);
-const phone = `// ${WARNING}
-
-export const dark = ${literal(tokens.phone.dark)};
-
-export const light: typeof dark = ${literal(tokens.phone.light)};
-
-export const spacing = ${literal(tokens.phone.spacing)} as const;
-
-export const radius = ${literal(tokens.phone.radius)} as const;
-`;
-
 const outputs = [
   ['apps/web/src/common/styles/tokens.css', css, 'css'],
-  ['packages/shared/src/tokens/phone.ts', phone, 'typescript'],
 ];
 
 const config = await prettier.resolveConfig(join(repo, 'package.json'));

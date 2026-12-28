@@ -1,0 +1,61 @@
+/* The keyboard sheet (size l, the one window layout): under its title row, the Canvas / Chat switch and what it says,
+   then the groups in two columns. */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.groups {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 32px;
+}
+@media (max-width: 640px) {
+  .groups {
+    grid-template-columns: 1fr;
+  }
+}
+.groups h3 {
+  margin: 14px 0 4px;
+  color: var(--muted);
+  font: 600 11px/1.4 var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.groups dl {
+  margin: 0;
+}
+.groups dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 33px;
+  border-bottom: 1px solid var(--line);
+}
+.groups dt {
+  font-size: 13px;
+}
+.groups dd {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+}
+.groups kbd {
+  min-width: 20px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--muted);
+  font: 500 12px/1.4 var(--mono);
+  text-align: center;
+}

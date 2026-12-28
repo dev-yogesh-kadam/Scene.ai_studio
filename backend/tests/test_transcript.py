@@ -7,9 +7,14 @@ import json
 
 import pytest
 
+from orgs_help import into_quick, quick_id
 from scene import media, runs, transcript
 from test_agent_shots import hosted
 from test_api import after, register
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 SRT = """1
 00:00:01,000 --> 00:00:03,500
@@ -74,8 +79,9 @@ def test_many_leaves_at_once_and_a_folder_reference(client):
 
 
 def test_a_transcript_is_uploaded_read_into_the_run_and_timed(client, monkeypatch):
-    register(client)
-    made = client.post("/api/library/upload", files={"file": ("episode.srt", io.BytesIO(SRT.encode()), "text/plain")}).json()
+    me = register(client)
+    made = client.post("/api/library/upload", files={"file": ("episode.srt", io.BytesIO(SRT.encode()), "text/plain")},
+                       data={"project_id": str(quick_id(client))}).json()   # where the module's agent works (in_quick)
     assert made["kind"] == "text"
     assert client.post("/api/library/upload", files={"file": ("x.srt", io.BytesIO(b"\x00\x01binary"), "text/plain")}).status_code == 400
     assert client.post(f"/api/library/{made['id']}/reference").status_code == 400      # a text is no reference (and no crash)
@@ -91,9 +97,9 @@ def test_a_transcript_is_uploaded_read_into_the_run_and_timed(client, monkeypatc
     assert any('"written": 3' in t and '"NARRATOR"' in t for t in told)
     assert any("Written: 4 leaves under /motion/plan/units" in t for t in told)
     assert any('"timed": 4' in t and '"frames": 192' in t for t in told)
-    lines = client.get("/api/runs/pm-1/state", params={"path": "/motion/transcript/lines/2"}).json()["value"]
+    lines = module_state(client, me["id"], "/motion/transcript/lines/2")["value"]
     assert lines == {"start": 4.25, "end": 5.1, "speaker": "Maya", "text": "Run!"}
-    timing = client.get("/api/runs/pm-1/state", params={"path": "/motion/timing/u003"}).json()["value"]
+    timing = module_state(client, me["id"], "/motion/timing/u003")["value"]
     assert timing == {"f_in": round(4.25 * 24), "f_out": 144}
 
 
@@ -116,3 +122,13 @@ def test_the_speech_scan_takes_its_lines_from_the_run_and_keeps_its_spans_there(
     assert span[0] == pytest.approx(3.0, abs=0.03) and span[1] == pytest.approx(4.5, abs=0.03)
     assert client.get("/api/runs/pm-1/state", params={"path": "/motion/transcript/speech/1"}).json().get("missing")   # the narrator: no span
     assert client.post("/api/edit/film", json={"op": "speech", "audio": voice, "lines": lines, "save_to": "/x"}).status_code == 400   # no run
+
+
+def module_state(client, user_id, path):
+    """A leaf of the module memory of the person's Quick creations, read as NeuralCore's Memory view reads it (GET
+    /api/core/memory with the project and the tab): since 0039 the agent works in a project, whose memory its state
+    tools write. {"value"} as /api/runs/<run>/state answered for a tab's run before; {"missing": True} when not there."""
+    found = client.get("/api/core/memory", params={"project": quick_id(client), "run": "pm-1"})
+    assert found.status_code == 200, found.text
+    leaf = next((l for l in found.json()["leaves"] if l["path"] == path), None)
+    return {"value": leaf["value"]} if leaf else {"missing": True}

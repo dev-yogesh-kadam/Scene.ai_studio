@@ -1,6 +1,7 @@
 """Prices by what was chosen: a resolution and a quality each multiply the price (credits.FACTORS), set for the studio
 in the console and, where one needs it, for a single workflow."""
 
+from orgs_help import org_balance  # Task 5: credits are an organization's
 import json
 import time
 
@@ -52,10 +53,10 @@ def test_a_job_is_charged_at_its_chosen_price_and_factors_are_suggested_from_ren
     register(client)
     desk = console(client)
     desk.put("/api/admin/queue", json={"paused": True})
-    before = client.get("/api/auth/me").json()["credits"]
+    before = org_balance(client)
     job = post_job(client, options={"resolution": "480p"}).json()
     assert job["credits"] == quote(client, options={"resolution": "480p"})["credits"] == 60   # 20/s x 5 s x 0.6
-    assert client.get("/api/auth/me").json()["credits"] == before - job["credits"]
+    assert org_balance(client) == before - job["credits"]
     db, now = client.app.state.db, time.time()
     for resolution, quality, took in ((720, "high", 100), (720, "high", 140), (1080, "high", 360), (720, "low", 72)):
         db.run("INSERT INTO jobs (id, user_id, name, workflow, kind, settings, summary, status, created, started, finished, seconds_requested) "

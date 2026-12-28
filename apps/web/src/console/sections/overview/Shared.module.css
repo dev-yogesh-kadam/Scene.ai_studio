@@ -24,6 +24,6 @@
   font-weight: 600;
 }
 .feed-row :global(.btn):global(.small) {
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
 }

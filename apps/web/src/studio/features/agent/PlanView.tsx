@@ -3,6 +3,7 @@
 // down, a folded "Cancelled".
 
 import { CreditMark, Icon } from '../../../common/components/Icon/Icon';
+import { creditsText, shownCredits } from '../../../common/format';
 import { cx } from '../../../common/cx';
 import { approve, revise, storyboard } from './actions';
 import type { AgentChat } from './chat';
@@ -39,6 +40,8 @@ function ApproveBar({ chat, run }: { chat: AgentChat; run: Run }) {
   const short = run.total > chat.credits;
   const note = run.ui.note || '';
   const several = run.steps.filter((x) => !x.skipped).length > 1;
+  // a change on the card is being built and priced: Generate waits for its price, never approving an old one
+  const changing = run.steps.some((x) => x.updating);
   return (
     <div className={s['agent-approve']}>
       <input
@@ -46,8 +49,8 @@ function ApproveBar({ chat, run }: { chat: AgentChat; run: Run }) {
         className={s['approve-note']}
         placeholder={
           short
-            ? `Needs ${run.total} credits, you have ${chat.credits}. Or say what to change…`
-            : 'Type something else…'
+            ? `Needs ${creditsText(run.total)}, you have ${shownCredits(chat.credits)}. Or say what to change…`
+            : 'Or say what to change…'
         }
         aria-label="What to change in this plan"
         value={note}
@@ -55,7 +58,7 @@ function ApproveBar({ chat, run }: { chat: AgentChat; run: Run }) {
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            revise(chat, run);
+            void revise(chat, run);
           }
         }}
       />
@@ -81,19 +84,20 @@ function ApproveBar({ chat, run }: { chat: AgentChat; run: Run }) {
         <button
           className={cx('btn small primary', !note && 'hidden')}
           disabled={chat.busy || chat.working}
-          onClick={() => revise(chat, run)}
+          onClick={() => void revise(chat, run)}
         >
           Send change
         </button>
         <button
           className={cx('btn small', s['approval-go'], !!note && 'hidden')}
-          disabled={chat.working || short || run.steps.every((x) => x.skipped)}
-          title={`You have ${chat.credits} credits`}
+          disabled={chat.working || short || changing || run.steps.every((x) => x.skipped)}
+          aria-busy={changing || undefined}
+          title={changing ? 'Working out the new price…' : `The organization has ${creditsText(chat.credits)}`}
           onClick={() => void approve(chat, run)}
         >
           {several ? 'Generate all' : 'Generate'}
           <span className={s['approval-price']}>
-            · {String(run.total)}
+            · {shownCredits(run.total)}
             <CreditMark label="credits" />
           </span>
         </button>
@@ -121,6 +125,11 @@ export function ApprovalCard({ chat, run }: { chat: AgentChat; run: Run }) {
           <Icon name="down" />
         </span>
       </button>
+      {!folded && run.unapproved && (
+        <p className="notice small" role="note">
+          This uses a skill that isn't approved yet.
+        </p>
+      )}
       {!folded && run.contentNote && (
         <p className="notice small" role="note">
           {run.contentNote}

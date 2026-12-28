@@ -44,6 +44,8 @@ async def _ffmpeg(*args, check=True, cwd=None, limit=FFMPEG_LIMIT):
         _, stderr = await asyncio.wait_for(process.communicate(), limit)
     except asyncio.CancelledError:   # the job this was for was cancelled: don't leave ffmpeg running
         process.kill()
+        with contextlib.suppress(BaseException):   # waited for, so its files are let go before the job cleans up
+            await asyncio.wait_for(asyncio.shield(process.wait()), 10)
         raise
     except asyncio.TimeoutError:
         process.kill()
@@ -67,14 +69,57 @@ def ffmpeg_said(text, most=1500):
     return "\n".join(first + (["…"] if first and tail else []) + tail)[:most]
 
 
+ROTATION = re.compile(r"display ?matrix:\s*rotation of\s*(-?[\d.]+)|\brotate\s*:\s*(-?\d+)", re.IGNORECASE)
+STREAM = re.compile(r"^\s*Stream #\S+", re.MULTILINE)
+
+
+def _streams(text):
+    """ffmpeg's report cut into its streams: [the stream's line and the lines under it (its metadata, side data)]."""
+    starts = [m.start() for m in STREAM.finditer(text)]
+    return [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
+
+
 async def probe(path):
-    """Length in seconds, frame size (0 if unknown) and whether the file has an audio stream."""
-    text = await _ffmpeg("-i", path, check=False)
+    """Length in seconds, frame size as stored (0 if unknown), whether the file has an audio stream, and, all read from
+    the first video stream itself (its line, and its own metadata and side data): "rotation" (degrees a phone's clip is
+    turned when it plays: its display matrix or rotate tag), "sar" (its pixels' shape), "display_width" and
+    "display_height" (the size it plays at: pixels made square, then turned, as ffmpeg decodes it), and
+    "audio_codecs" (every sound stream's codec: "aac", "vorbis", ...) with "audio_codec" the first."""
+    return _probed(await _ffmpeg("-i", path, check=False))
+
+
+def probe_now(path, limit=30):
+    """probe(), and "fps" (frame_rate's), from sync code (a request's checks before a job is queued, on a worker
+    thread): ffmpeg is waited for here, at most `limit` seconds."""
+    import subprocess
+    try:
+        said = subprocess.run([ffmpeg_path(), "-hide_banner", "-nostdin", "-i", str(path)], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise MediaError("ffmpeg could not read the file in {} seconds.".format(limit))
+    text = said.stderr.decode("utf-8", "replace")
+    found = re.search(r"Stream #\S+.*Video:.*?(\d+(?:\.\d+)?) fps", text)
+    return dict(_probed(text), fps=float(found.group(1)) if found else float(FPS))
+
+
+def _probed(text):
+    """What probe() reads from what ffmpeg said of a file."""
     match = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", text)
     seconds = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + float(match.group(3)) if match else 0.0
-    size = re.search(r"Stream #\S+.*Video:.*?\b(\d{2,5})x(\d{2,5})\b", text)
-    return {"seconds": seconds, "audio": bool(re.search(r"Stream #\S+.*Audio:", text)),
-            "width": int(size.group(1)) if size else 0, "height": int(size.group(2)) if size else 0}
+    streams = _streams(text)
+    video = next((s for s in streams if re.match(r"\s*Stream #\S+.*Video:", s)), "")
+    size = re.search(r"Video:.*?\b(\d{2,5})x(\d{2,5})\b", video.split("\n", 1)[0])
+    width, height = (int(size.group(1)), int(size.group(2))) if size else (0, 0)
+    sar_found = re.search(r"\[SAR (\d+):(\d+)", video.split("\n", 1)[0])
+    sar = int(sar_found.group(1)) / int(sar_found.group(2)) if sar_found and int(sar_found.group(2)) and int(sar_found.group(1)) else 1.0
+    turned = ROTATION.search(video)
+    rotation = float(turned.group(1) or turned.group(2)) if turned else 0.0
+    square_w = int(round(width * sar)) if sar != 1.0 else width   # anamorphic: as wide as it plays
+    sideways = round(abs(rotation)) % 180 == 90
+    codecs = [m.group(1).lower() for s in streams for m in [re.match(r"\s*Stream #\S+.*Audio:\s*([\w-]+)", s)] if m]
+    return {"seconds": seconds, "audio": bool(codecs), "width": width, "height": height, "rotation": rotation, "sar": round(sar, 4),
+            "display_width": height if sideways else square_w, "display_height": square_w if sideways else height,
+            "audio_codecs": codecs, "audio_codec": codecs[0] if codecs else ""}
 
 
 async def last_frame(video, target):

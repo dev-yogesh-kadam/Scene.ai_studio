@@ -5,9 +5,10 @@
 
 import { Spring, project as carry, rubberband } from '../../../common/motion/spring';
 import { FRAME, LABEL, MAX_ZOOM, MIN_ZOOM, SLATE, bounds, clamp } from './geometry';
+import { TINY } from './hover';
 
 export type Cam = { x: number; y: number; k: number };
-export type Box = { x: number; y: number; h: number };
+export type Box = { x: number; y: number; h: number; w?: number }; // w: a text's or a stroke's own width
 type Edges = { minX: number; maxX: number; w: number; minY: number; maxY: number; h: number };
 
 export class Camera {
@@ -57,6 +58,7 @@ export class Camera {
       this.stage.style.setProperty('--grid-x', x + 'px');
       this.stage.style.setProperty('--grid-y', y + 'px');
       this.stage.toggleAttribute('data-far', k < 0.5); // far away: just the pictures, no slates or grid
+      this.stage.toggleAttribute('data-tiny', k < TINY); // a frame under about 80 px: no buttons, no hover play
     }
     for (const fn of [...this.listeners]) fn();
   }
@@ -144,15 +146,17 @@ export class Camera {
     this.zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, k);
   }
 
-  /** animate: glide there (Fit, the 1 key); otherwise jump, as when the page opens or the panel is resized. */
-  fit(animate = false) {
-    if (!this.boxes.length) {
+  /** animate: glide there (Fit, the 1 key); otherwise jump, as when the page opens or the panel is resized. `only`:
+   *  fit these frames instead of all of them (zoom to the selection). */
+  fit(animate = false, only?: Box[]) {
+    const boxes = only?.length ? only : this.boxes;
+    if (!boxes.length) {
       this.stop();
       this.cam = { x: 96, y: 96, k: 1 };
       this.apply();
       return;
     }
-    const all = bounds(this.boxes);
+    const all = bounds(boxes);
     all.x -= LABEL; // the names of the shots are part of the picture
     const rect = this.rect();
     const room = { w: rect.width - 160 - this.covered, h: rect.height - 160 };
@@ -183,7 +187,7 @@ export class Camera {
     return this.boxes.some(
       (b) =>
         x + b.x * k < rect.width - this.covered - 40 &&
-        x + (b.x + FRAME) * k > 40 &&
+        x + (b.x + (b.w ?? FRAME)) * k > 40 &&
         y + b.y * k < rect.height - 40 &&
         y + (b.y + b.h + SLATE) * k > 70,
     );
@@ -206,17 +210,17 @@ export class Camera {
 
 /** Follows the pointer until it is let go (on the window, so a fast drag that leaves the element still counts). No
  *  words are selected meanwhile: a drag that passes over the panel or the bars would otherwise select all of them. */
-export function track(onMove: (e: PointerEvent) => void, onEnd: () => void) {
+export function track(onMove: (e: PointerEvent) => void, onEnd: (e: PointerEvent) => void) {
   const root = document.documentElement;
   const select = root.style.userSelect;
   root.style.userSelect = 'none';
   window.getSelection()?.removeAllRanges();
-  const end = () => {
+  const end = (e: PointerEvent) => {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', end);
     window.removeEventListener('pointercancel', end);
     root.style.userSelect = select;
-    onEnd();
+    onEnd(e); // the release: where, and with which keys held
   };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', end);

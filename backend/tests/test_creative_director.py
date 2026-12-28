@@ -1,12 +1,19 @@
 """The creative director (docs/creative-director.md): the big job, its brief, its concept, its stills first and the
 second opinion the studio asks for itself."""
 
+from orgs_help import org_balance  # Task 5: credits are an organization's
 from scene import agent, core, guardrails
 from test_agent_conversation import STEP
 from test_agent_memory import film
 from test_agent_shots import hosted
 from test_api import register
 
+
+
+import pytest
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 def told(seen):
     return [m["content"] for m in seen[-1] if m["role"] == "user"]
@@ -139,6 +146,19 @@ def test_every_craft_note_has_its_header_and_is_short_and_dense():
     ids = {n["id"] for n in found}
     assert {"social-hooks", "ad-structures", "shot-grammar", "screen-direction", "camera-moves", "lighting", "colour", "pacing",
             "genres", "product-shots", "character-consistency", "type-and-motion", "platform-specs", "model-limits"} <= ids
+
+
+def test_with_no_brief_line_and_no_brief_in_memory_a_big_job_asks_for_the_brief_first(client, monkeypatch):
+    """The twin of the test above: no "Brief:" line in the direction and nothing at /brief, so the model is sent back
+    to ask for the brief first (agent.BRIEF_FIRST)."""
+    register(client)
+
+    async def opinion(*args, **kwargs):
+        raise agent.AgentError("busy")
+    monkeypatch.setattr(client.app.state.agent, "second_opinion", opinion)
+    seen = hosted(monkeypatch, client, {"tool": "finish", "reply": "Five.", "steps": shots(5), "concept": "One idea."})
+    client.post("/api/agent/plan", json={"instruction": "a reel", "direction": "Students; Reels; warm."})
+    assert any(t.startswith(agent.BRIEF_FIRST.split("(")[0]) or "no brief yet" in t for t in told(seen))
 
 
 def test_craft_search_ranks_the_notes_by_their_words_and_tags():
@@ -436,11 +456,11 @@ def test_the_automatic_review_is_never_charged_to_the_user_and_can_be_switched_o
         return {"critique": "Tighter.", "model": "claude/opus", "tokens": used}
     monkeypatch.setattr(client.app.state.agent, "second_opinion", opinion)
     assert client.app.state.credits.message_cost("claude/opus", used) > 0
-    before = client.get("/api/auth/me").json()["credits"]
+    before = org_balance(client)
     hosted(monkeypatch, client, {"tool": "finish", "reply": "Five.", "steps": shots(5), "concept": "One idea."})
     plan = client.post("/api/agent/plan", json={"instruction": "an ad for my cafe", "project_id": project}).json()
     assert asked == [(agent.AUTO_OPINION, {"charged": False, "run": ""})]
-    assert client.get("/api/auth/me").json()["credits"] == before and plan["llm"]["credits"] == 0
+    assert org_balance(client) == before and plan["llm"]["credits"] == 0
     # switched off in the console's Guardrails: no review at all
     guardrails.save(client.app.state.db, {"choices": {"creative_auto_review": "off"}})
     plan = client.post("/api/agent/plan", json={"instruction": "an ad for my cafe", "project_id": project}).json()

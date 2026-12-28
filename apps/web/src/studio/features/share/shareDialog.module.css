@@ -1,15 +1,30 @@
-.share-dialog {
-  width: min(94vw, 560px);
+/* The project's Share dialog (shareDialog.tsx) and a video's (videoShareDialog.tsx): the width and the title row are
+   the one window layout's (Dialog.module.css). */
+.share-link {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
 }
-.share-head {
+.share-link-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
 }
-.share-head h2 {
-  font-size: 21px;
-  margin: 0;
+.share-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.share-link-field {
+  width: 100%;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
 }
 .share-adder {
   display: grid;
@@ -51,11 +66,8 @@
 }
 .share-sub {
   margin: 26px 0 10px;
-  font-size: 13px;
-  font-weight: 600;
+  font: var(--t-callout); /* a label: sentence case, muted (D3) */
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 .share-people {
   display: grid;
@@ -88,4 +100,94 @@
   font-size: 12px;
   border: 1px solid var(--line);
   color: var(--muted);
+}
+/* Requests for access (Requests in shareDialog.tsx). */
+.share-requests {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.share-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+}
+.share-request-who {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
+}
+.share-request-note {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  color: var(--text);
+  font-size: 13px;
+}
+.share-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+/* People already worked with, suggested as a name is typed; and adding from a CSV file. */
+.share-suggestions {
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+}
+.share-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.share-suggestion:hover,
+.share-suggestion:focus-visible {
+  background: var(--hover);
+}
+.share-suggestion span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.share-csv {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.share-csv label {
+  cursor: pointer;
+}
+.share-csv-problems {
+  display: grid;
+  gap: 2px;
+  color: var(--bad);
+}
+.share-noaccount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 4px 0;
 }

@@ -15,7 +15,12 @@ import type { ConversationProps } from './useConversation';
 import { useConversation } from './useConversation';
 import s from './Conversation.module.css';
 
-export type PanelHandle = { attach: (item: Item) => void; focus: () => void };
+export type PanelHandle = {
+  attach: (item: Item) => void;
+  focus: () => void;
+  setText: (text: string) => void;
+  save: () => Promise<void>; // the conversation kept on the studio now (a fork copies the kept one)
+};
 
 type Props = ConversationProps & {
   hidden: boolean;
@@ -35,8 +40,10 @@ export const AgentPanel = forwardRef<PanelHandle, Props>(function AgentPanel(
     () => ({
       attach: (item) => composer.current?.attach(item),
       focus: () => composer.current?.focus(),
+      setText: (text) => composer.current?.setText(text),
+      save: async () => void (await chat.save()),
     }),
-    [],
+    [chat],
   );
   const newest = chat.runs[chat.runs.length - 1];
   const run = chat.pending ? null : docked(chat);

@@ -1,0 +1,211 @@
+/* Organization settings (/settings/organization): what its grouped lists (Grouped.module.css) hold beyond a label and
+   a value. Studio's tokens only, so both themes follow. */
+
+/* In no organization: one line and the button that makes one */
+.none {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-3);
+  margin-top: var(--sp-5);
+}
+
+/* A person, an open invite or a request: a line of a list that can take more than one line. */
+.person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-height: 40px;
+  padding: var(--sp-2) var(--sp-3);
+  box-sizing: border-box;
+}
+
+/* who: the name, and the address under it */
+.who {
+  display: grid;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.email {
+  color: var(--muted);
+  font: var(--t-callout);
+  overflow-wrap: anywhere;
+}
+
+.role {
+  color: var(--muted);
+}
+
+/* the links just made: shown once, under the form */
+.made {
+  display: grid;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0 0;
+}
+
+/* Credits and limits (Task 5) */
+.balance {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.balance b {
+  color: var(--accent);
+  font: var(--t-title2);
+}
+
+.alert {
+  margin: var(--sp-2) var(--sp-3) 0;
+  font: var(--t-callout);
+}
+
+.ask {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-s);
+  border: 1px solid var(--line-strong);
+  background: var(--material);
+}
+
+/* a person's use, and the form of their own limit, on a line of its own under the name */
+.use {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-basis: 100%;
+}
+
+.ruleForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: end;
+  flex-basis: 100%;
+}
+
+.rule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.rule legend {
+  padding: 0;
+  margin-bottom: var(--sp-1);
+  color: var(--muted);
+  font: var(--t-callout);
+}
+
+.rule select,
+.rule input {
+  width: auto;
+}
+
+/* (inside a line of the list, so these win over base.css's input[type='text']) */
+.person .rule select,
+.person .rule input,
+.person .limit select,
+.person .limit input {
+  padding-top: var(--sp-1);
+  padding-bottom: var(--sp-1);
+}
+
+/* a box with its label over it (the answer to a request) */
+.limit {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+/* Requests for more and usage (Task 6) */
+.asks {
+  display: flex;
+  flex: 1 1 200px;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-1);
+  min-width: 0;
+}
+
+.count {
+  min-width: 20px;
+  padding: 1px var(--sp-2);
+  border-radius: 999px;
+  background: var(--brand); /* the accent fill: white on it is 4.7:1 */
+  color: var(--on-accent);
+  font: var(--t-callout);
+  font-weight: 600;
+  text-align: center;
+}
+
+.note {
+  flex-basis: 100%;
+  color: var(--text);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.warning {
+  flex-basis: 100%;
+  color: var(--bad);
+  font: var(--t-callout);
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.usage {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--t-body);
+}
+
+.usage th,
+.usage td {
+  padding: var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage tr > :first-child {
+  padding-left: var(--sp-3);
+}
+
+.usage tr > :last-child {
+  padding-right: var(--sp-3);
+}
+
+.usage tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.usage th:first-child {
+  min-width: 9em;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.usage thead th {
+  color: var(--muted);
+  font: var(--t-callout);
+}
+
+@media (max-width: 600px) {
+  .usage th,
+  .usage td {
+    padding-left: var(--sp-1);
+    padding-right: var(--sp-1);
+  }
+
+  .usage thead th {
+    white-space: normal;
+  }
+}

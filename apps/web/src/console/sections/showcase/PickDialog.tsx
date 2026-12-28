@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { api } from '../../../common/api';
-import { Modal } from '../../../common/components/Dialog';
+import { DialogHead, Modal } from '../../../common/components/Dialog';
 import { Segmented } from '../../../common/components/Segmented';
 import { Still } from '../../../common/components/Still';
 import { openViewer } from '../../../common/media/Viewer';
@@ -56,8 +56,8 @@ export function PickDialog({
   };
   const found = query.data?.items;
   return (
-    <Modal className={css('showcase-dialog')} onClose={() => onClose(changed.current)}>
-      <h2>Add to the Home page</h2>
+    <Modal size="l" onClose={() => onClose(changed.current)}>
+      <DialogHead title="Add to the Home page" />
       <div className={css('toolbar')}>
         <Segmented choices={KINDS} current={kind} onPick={setKind} />
         <SearchBox placeholder="Search name, prompt or user" value={q} onChange={setQ} />

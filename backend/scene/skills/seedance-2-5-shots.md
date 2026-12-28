@@ -1,6 +1,6 @@
 id: seedance-2-5-shots
-title: Seedance 2.5 Shot Writer
-version: 1
+title: Craft Seedance 2.5 Prompter
+version: 2
 desc: Written scene → a Seedance 2.5 video, assets tagged and settings set
 description: Use when a video must be generated on Seedance 2.5 (`seedance_2_5`): a written scene is given, or the user asks for a Seedance 2.5 generation. Owns the video_create_edit call: which assets go in, how they are tagged and bound in the prompt, and the call settings. Not for other video models. Never triggers on its own: load only when the user or another skill explicitly calls for it.
 craft: true
@@ -16,12 +16,12 @@ the scene — only how it is wired, tagged, and sent.
 0 Inputs → 1 Over the limit → 2 Call mode → 3 Wire + tag → 4 Audio → 5 Continuity refs → 6 Prompt structure → 7 The call
 ```
 
-## Studio: Seedance 2.5 here
-- `video_create_edit` on `seedance_2_5` is a "generate" step on `video/@seedance_2_5`, a workflow of its own made by a provider. Its form says what it takes; today: 4 to 30 seconds; 480p, 720p, 1080p; a first and a last frame; up to 30 reference pictures; up to 10 sounds; a Reference video and up to 9 more, at most 10 videos of 1.8 to 30 s each and 30.2 s together. Those are `video_create_edit`'s seedance_2_5 caps (§1). A model the studio does not list cannot be called: say which ones it has.
-- Tags: @ImageN is the Nth of the model's numbered reference pictures, given in "uses" in order with no gaps (ref_1, ref_2 …); `reference_image_urls` is that list, keyframes included at their tag position. @Video1 is its Reference video slot (`reference_video_url`, `source_video`: the clip to continue, edit, extend or follow); @Video2 … are its numbered reference video slots after it. @AudioN is its Nth reference audio slot. The workflow's "references" list names each slot.
+## Studio: Seedance 2.5 (and 2.6) here
+- `video_create_edit` on `seedance_2_5` is a "generate" step on `video/@seedance_2_5`, a workflow of its own made by a provider; Seedance 2.5 Flash (`video/@seedance_2_5_flash`), Seedance 2.6 (`video/@seedance_2_6`) and 2.6 Flash (`video/@seedance_2_6_flash`) take this skill too, when the user picked them (2.6 has no skill of its own). Its form says what it takes; today: 4 to 30 seconds; 480p, 720p, 1080p (2.5 Flash: 480p, 720p; 2.6: 720p, 1080p); either a first and a last frame OR up to 30 reference pictures, never both in one step; no reference video and no reference sound. A model the studio does not list cannot be called: say which ones it has.
+- Tags: @ImageN is the Nth of the model's numbered reference pictures, given in "uses" in order with no gaps (ref_1, ref_2 …; the first sent is @Image1). There is no @Video or @Audio here: never cite one. To open or close on a picture while using reference pictures, put it among them and write "Use @Image1 as the first frame." (guidance, not an exact frame); such a step has no "start_from" and no "after". The workflow's "references" list names each slot.
 - Sound: `generate_audio` is the model's Sound setting, off unless the step sets it: "choices" Sound "on" by §4 (whenever audio is wired or the prompt has dialogue or sound).
-- `voice_sample`: the speaker's NeuralCore voice entry ("Maya's voice") or the file the user attached, in a reference audio slot. A recorded line (`dialogue_clips`) is that line's own stretch of the recording: film slice at the line's times ("pad" 2 for a line under 2 s); a recording with music or noise under the voice is sliced from its separated voice (Separate voice, `audio/@separate_voice`, on this PC). A scene whose clips are left unwired (§1) is redubbed after the clip is made: a "generate" step on Lip sync (`video/@lip_sync`) with the clip and the scene's stretch of the recording in its Voice track.
-- `ffmpeg_job` is the ffmpeg tool; the trimmed clip it keeps goes in the Reference video slot. The studio refuses a step over the model's limits (pictures, sounds, how many reference videos, their seconds each and together) before it is charged, and says which.
+- No reference sound here: `voice_sample` and `dialogue_clips` are not wired. Spoken lines are written in the prompt (Sound on); a scene that must keep a recorded voice is redubbed after the clip is made: a "generate" step on Lip sync (`video/@lip_sync`) with the clip and the scene's stretch of the recording in its Voice track.
+- No reference video here: modes that need one (edit, extend, continue from @Video1, motion from a video) are not offered; say so and offer a new generation, or a first frame from the clip's last frame. The studio refuses a step over the model's limits (pictures, or frames together with pictures) before it is charged, and says which.
 - The call is the step: `model_name` its workflow, `prompt` its "prompt" (the seedance prompt guide given with the workflows agrees with §6 and sets its word limits), `duration` its "duration" in whole seconds, `aspect_ratio` its "orientation" or Shape, `resolution` its "resolution" setting in "choices" (none given: the model's lowest), `shot_number` its "shot_number".
 
 ## 0 — Inputs
@@ -42,7 +42,7 @@ source_video    clip + length + role (continue | extend | edit | reference | blo
 direction       forward | backward                        extend only
 keyframes       first / middle / last images
 grid            staging grid image + highest panel number, or a reference grid + one line per panel
-anchor          staging anchors in order: image + who stands where, in set terms
+anchor          staging anchors in order: image + who stands where, in set terms + from_shot (the shot its staging begins on)
 
 opening         positions, facing, gaze, props at frame one
 shots           per shot: framing, lens, angle, action, acting,
@@ -168,8 +168,10 @@ Decided by the reference video. One mode per call.
   lower panels are history. Render none of the grid's borders, numbers, or tiling.`
 - **Reference grid**: wire it as an image and bind it with its panel lines, word for word, its
   @ImageN tag in place of "this grid".
-- **Anchor**: wire each anchor first among the images and bind it: `@ImageN shows the place with everyone where they stand and its light: a reference for
-  space and positions, not a frame to copy; faces and looks come from the sheets.`
+- **Anchor**: wire each anchor first among the images, in order, never as a first frame, and bind
+  it: `@ImageN shows where everyone stands, the place and its light as Shot <from_shot> begins;
+  use only placement, layout, and lighting, not its camera or framing; faces and looks come from
+  the sheets. Later shots follow SHOTS, not this image.` Its positions go in OPENING.
   It stacks with every option here, Fresh start included.
 - **Fresh start**: sheets and plate only.
 

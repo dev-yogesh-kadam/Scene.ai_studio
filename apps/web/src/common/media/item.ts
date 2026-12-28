@@ -1,6 +1,6 @@
 // A made item of the library, as /api/library gives it, and the facts about it worth showing.
 
-import { duration } from '../format';
+import { duration, shownCredits } from '../format';
 
 export type Item = {
   id: number;
@@ -19,6 +19,8 @@ export type Item = {
   rating?: number | null;
   user_name?: string;
   user_email?: string;
+  /** Whether the signed-in person made it (the library list says; maker-only actions follow it). */
+  mine?: boolean;
   settings?: {
     prompt?: string;
     values?: Record<string, unknown>;
@@ -26,6 +28,10 @@ export type Item = {
     options?: Record<string, string>;
     details?: [string, unknown][];
     workflow_title?: string;
+    /** The model's plain name ("Seedance 2.5"), saved at submission since Task 16. */
+    model_name?: string;
+    /** The options that applied to the job, [label, choice label], saved at submission since Task 16. */
+    chosen?: [string, string][];
     [key: string]: unknown;
   };
   context?: {
@@ -36,6 +42,7 @@ export type Item = {
     orientation?: string;
     duration?: number;
     clips?: number;
+    audio?: boolean;
     [key: string]: unknown;
   };
   [key: string]: unknown;
@@ -66,45 +73,154 @@ export function promptOf(item: Item) {
 /** The seed it was made with, for "Reuse seed" (only work made with a seed has one). */
 export const seedOf = (item: Item) => (item.context && item.context.seed != null ? item.context.seed : null);
 
-/** The facts about a generation that are worth showing: [label, value] pairs, empty ones left out. */
-export function detailsOf(item: Item, { owner = false } = {}): [string, string][] {
+const RATIOS: [number, number][] = [
+  [16, 9],
+  [9, 16],
+  [1, 1],
+  [4, 3],
+  [3, 4],
+  [21, 9],
+  [4, 5],
+  [5, 4],
+  [3, 2],
+  [2, 3],
+];
+
+/** A picture's shape as people say it ("9:16"): the common shape it is within 2% of, else its width to a height of 1. */
+export function ratioOf(width?: number, height?: number) {
+  if (!width || !height) return '';
+  const shape = width / height;
+  const near = RATIOS.find(([w, h]) => Math.abs(shape / (w / h) - 1) < 0.02);
+  return near ? `${near[0]}:${near[1]}` : `${shape.toFixed(2).replace(/\.?0+$/, '')}:1`;
+}
+
+/** A resolution as people write it, once: 720, "720" and "720p" are "720p"; "2k" and "4K" are "2K" and "4K"; anything
+ *  else as it was given. Empty for nothing. */
+export function resolutionLabel(value: unknown): string {
+  if (value == null) return '';
+  const text = String(value).trim();
+  if (!text || /^(none|null|undefined|nan)$/i.test(text)) return '';
+  if (/^\d+$/.test(text)) return text + 'p';
+  if (/^\d+p$/i.test(text)) return text.toLowerCase();
+  if (/^\d+k$/i.test(text)) return text.toUpperCase();
+  return text;
+}
+
+// A note on where a model runs, which people don't need in its name: "Seedance 2.5 (generation server)".
+const PLACE_NOTE =
+  /\s*\((?:generation server|generation|server|openrouter|comfyui|comfy|zoro|elevenlabs|on this pc|studio automation|provider|local|cloud)\)\s*$/i;
+
+/** A model's name as people know it: "Seedance 2.5", without a note on where it runs. */
+export const plainModelName = (title: unknown) =>
+  typeof title === 'string' ? title.replace(PLACE_NOTE, '').trim() : '';
+
+// What an older job's summary may begin with when its model is not first: a resolution, a ratio or a length.
+const NOT_A_NAME = /^\d+p\b|^\d+:\d+|^\d+k$|\d+(\.\d+)? s$/i;
+
+/** The name of the model that made an item ("Seedance 2.5"), or '' when it is not known or no model made it (an upload,
+ *  an edit): never a workflow's name and never one made from an id. In a workflow of several models: the name saved
+ *  with the job since Task 16 (`model_name`), else the chosen one's label, which begins the job's summary (never the
+ *  workflow's title: that names the workflow, not the model chosen in it). A model of its own: its title. Mirrors
+ *  `model_name` in backend/scene/comfy/workflows.py. */
+export function modelOf(item: Pick<Item, 'workflow' | 'summary' | 'settings'>): string {
+  if (/^(upload|edit)\//.test(String(item.workflow || ''))) return '';
+  const s = item.settings || {};
+  if (s.options?.model) {
+    const saved = plainModelName(s.model_name);
+    if (saved) return saved;
+    const first = String(item.summary || '')
+      .split(' · ')[0]
+      .trim();
+    return first && !NOT_A_NAME.test(first) ? plainModelName(first) : '';
+  }
+  // a model of its own: its title (today's, after a rename: api/library.py current_titles)
+  return plainModelName(s.workflow_title) || plainModelName(s.model_name);
+}
+
+// Options of an older job that are not facts of this item: the model (its own row), its shape and resolution (the
+// Resolution row) and every numbered switch (resolution_3, shape_2: one per model of a workflow of several models).
+const NOT_SHOWN = /^(model|shape|aspect(_ratio)?|ratio|orientation|resolution|duration|seed)$|_\d+$/;
+// The chosen options' labels that the Resolution row already says when it knows the ratio.
+const SHAPE_LABELS = /^(shape|aspect ratio|ratio|orientation)$/i;
+const EMPTY = /^(none|null|undefined|nan)$/i;
+
+/** A value as the panel writes it: a yes or no as On or Off, nothing for nothing. */
+const said = (value: unknown) => {
+  if (value == null) return '';
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (typeof value === 'object') return '';
+  const text = String(value).trim();
+  return EMPTY.test(text) ? '' : text;
+};
+
+/** The facts about a generation that are worth showing: [label, value] pairs, each label once, empty ones left out. */
+export function detailsOf(item: Item, { owner = false, madeBy = '' } = {}): [string, string][] {
   const s = item.settings || {};
   const c = item.context || {};
-  const made = new Date(item.created * 1000);
+  const made = item.created > 0 ? new Date(item.created * 1000) : null; // a date we don't know is left out
   const refs = Object.values(s.refs || {})
-    .map((r) => r.name || r.comfy_name)
+    .map((r) => r && (r.name || r.comfy_name))
     .filter(Boolean);
+  // the options that applied to this job: saved at submission since Task 16 ([label, choice label]); an older job's
+  // own options, less those of the other models of its workflow
+  const chosen: [string, string][] = Array.isArray(s.chosen)
+    ? (s.chosen as unknown[])
+        .filter((pair): pair is [unknown, unknown] => Array.isArray(pair) && pair.length >= 2)
+        .map(([k, v]) => [said(k), said(v)])
+    : Object.entries(s.options || {})
+        .filter(([k]) => !NOT_SHOWN.test(k))
+        .map(([k, v]) => [title(k), said(v) && title(said(v))]);
+  const width = Number(c.width) || 0;
+  const height = Number(c.height) || 0;
+  const ratio = ratioOf(width, height);
+  const resolution =
+    resolutionLabel(c.resolution) || resolutionLabel(chosen.find(([k]) => /^resolution$/i.test(k))?.[1]);
+  const orientation = said(c.orientation);
+  const size = [
+    resolution,
+    width && height ? `${width} × ${height}` : '',
+    ratio || (!width && orientation ? title(orientation) : ''),
+  ].filter(Boolean);
+  const upload = String(item.workflow || '').startsWith('upload/'); // a file uploaded or brought in from a link: no model made it
+  const file =
+    String(item.filename || '')
+      .split(/[\\/]/)
+      .pop() || '';
   const rows: ([string, unknown] | false)[] = [
-    owner && ['Made by', `${item.user_name} · ${item.user_email}`],
-    ['Type', title(item.kind)],
-    ['Workflow', s.workflow_title || title(item.workflow.split('/')[1])],
-    ...Object.entries(s.options || {}).map(([k, v]): [string, string] => [title(k), title(v)]),
-    [
-      'Resolution',
-      c.width
-        ? `${c.width} × ${c.height}` + (c.resolution ? ` (${c.resolution}p ${c.orientation || ''})` : '')
-        : c.resolution
-          ? c.resolution + 'p'
-          : null,
-    ],
+    owner && ['Made by', [item.user_name, item.user_email].filter(Boolean).join(' · ')],
+    !owner && !!madeBy && ['Made by', madeBy], // a name, in a project with more than one person; never an email
+    ['Type', item.kind ? title(item.kind) : ''],
+    upload ? ['Source', 'Uploaded'] : ['Model', modelOf(item)],
+    ['Resolution', size.join(' · ')],
     [
       'Length',
       c.duration ? (c.clips && c.clips > 1 ? `${c.clips} clips of ${c.duration} s` : `${c.duration} s`) : null,
     ],
     ['Seed', c.seed != null ? String(c.seed) : null],
-    ...(s.details || []).map(([k, v]): [string, string] => [
-      k,
-      typeof v === 'boolean' ? (v ? 'On' : 'Off') : String(v),
-    ]),
+    ['Sound', typeof c.audio === 'boolean' ? (c.audio ? 'On' : 'Off') : null], // measured on the file
+    ...chosen.filter(([k]) => !/^(model|resolution)$/i.test(k) && !(ratio && SHAPE_LABELS.test(k))),
+    ...(Array.isArray(s.details) ? s.details : [])
+      .filter((pair) => Array.isArray(pair))
+      .map(([k, v]): [string, string] => [said(k), said(v)]),
     ['References', refs.join(', ')],
     ['Project', item.project_name],
-    ['Date', made.toLocaleDateString([], { dateStyle: 'long' })],
-    ['Time', made.toLocaleTimeString([], { timeStyle: 'short' })],
+    ['Date', made?.toLocaleDateString([], { dateStyle: 'long' })],
+    ['Time', made?.toLocaleTimeString([], { timeStyle: 'short' })],
     ['Render time', item.seconds ? duration(item.seconds) : null],
-    ['Credits', item.cost ? String(item.cost) : null],
-    ['File', `${item.filename} · ${fileSize(item.size)}`],
+    ['Credits', item.cost ? shownCredits(item.cost) : null],
+    ['File', file && (item.size ? `${file} · ${fileSize(item.size)}` : file)],
     ['Generation ID', String(item.id)],
     ['Job ID', item.job_id],
   ];
-  return rows.filter((row): row is [string, string] => !!row && row[1] != null && row[1] !== '') as [string, string][];
+  const seen = new Set<string>();
+  const shown: [string, string][] = [];
+  for (const row of rows) {
+    if (!row) continue;
+    const [label, value] = row;
+    const text = said(value);
+    if (!label || !text || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    shown.push([label, text]);
+  }
+  return shown;
 }

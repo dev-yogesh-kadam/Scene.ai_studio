@@ -7,9 +7,14 @@ import zipfile
 
 import pytest
 
+from orgs_help import quick_id
 from scene import media, runs
 from test_agent_shots import hosted
 from test_api import register
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 DOCUMENT = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
@@ -28,7 +33,8 @@ def docx(xml=DOCUMENT):
 
 
 def upload(client, name, data, mime="application/octet-stream"):
-    return client.post("/api/library/upload", files={"file": (name, data, mime)})
+    """Into the person's Quick creations, where this module's agent works (since 0039 it works only in a project)."""
+    return client.post("/api/library/upload", files={"file": (name, data, mime)}, data={"project_id": str(quick_id(client))})
 
 
 def test_a_word_document_is_kept_as_its_words(client):
@@ -68,7 +74,9 @@ def test_the_agent_reads_a_document_and_keeps_the_script(client, monkeypatch):
     client.post("/api/agent/plan", json={"instruction": "pocket motion", "run": "pm-1", "selection": [script["id"]]})
     told = [m["content"] for m in seen[-1] if m["role"] == "user"]
     assert any("MAYA: Direct your scene." in t for t in told)
-    kept = runs.read(client.app.state.db, me["id"], "pm-1", "/motion/inputs/script")["value"]
+    # since 0039 in a project: the module's memory (core.EPISODE) holds what the state tools write
+    from scene import core
+    kept = runs.read(client.app.state.db, me["id"], core.EPISODE.format(quick_id(client)), "/motion/inputs/script")["value"]
     assert kept.startswith("EXT. ROOFTOP – DUSK\n") and "CUT TO:" in kept
 
 
@@ -108,7 +116,7 @@ def test_the_check_is_told_what_each_attachment_is(client, monkeypatch, tmp_path
     assert "@1 scenetest1 (a sound, 5.0 s long)" in message
     assert "@2 sceneaites-doc (a text of 74 characters, which begins: “EXT. ROOFTOP – DUSK MAYA: Direct your scene." in message
     assert "@12 cast9" in message                                     # every attachment, not the first eight
-    assert [e["text"] for e in plan["activity"] if e["text"].startswith("Read the skill")] == ["Read the skill “Pocket Motion”"]   # no Reel skill beside it
+    assert [e["text"] for e in plan["activity"] if " · " in e["text"]] == ["Pocket Motion · you picked it"]   # no Reel skill beside it
 
 
 def test_what_the_check_calls_missing_but_is_attached_is_set_aside(client, monkeypatch, tmp_path):
@@ -153,8 +161,8 @@ def test_a_run_keeps_its_skill_after_the_message_that_named_it(client, monkeypat
     client.post("/api/agent/plan", json={"instruction": "/pocket-motion-seedance-v2 here is the episode", "run": "pm-1"})
     # "go": no command, and words that would pick another skill (vlog, camera) — the run carries on with its own
     plan = client.post("/api/agent/plan", json={"instruction": "Recommended, one clip per shot. go. Madelyn's vlog camera", "run": "pm-1"}).json()
-    read = [e["text"] for e in plan["activity"] if e["text"].startswith(("Read the skill", "Carried on"))]
-    assert read == ["Carried on with “Pocket Motion”, the skill of this run", "Read the skill “Pocket Motion”"]
+    read = [e["text"] for e in plan["activity"] if " · " in e["text"]]
+    assert read == ["Pocket Motion · carried on from before in this conversation"]
     assert "A rule of the run." in asked[-1]
     # the agent cannot change the skill its run follows
     from scene import runs
@@ -190,7 +198,7 @@ def test_a_run_keeps_its_files_for_the_messages_after(client, monkeypatch, tmp_p
     assert "scenetest1" in told and "sceneaites-doc" in told   # still there after "go"
     assert any("scenetest1" in e["text"] and "sceneaites-doc" in e["text"] for e in plan["activity"] if e["text"].startswith("Read what you attached"))
     from scene import runs
-    assert runs.kept_attached(client.app.state.db, 1, "pm-1", 0) == [sound["id"], script["id"]]
+    assert runs.kept_attached(client.app.state.db, 1, "pm-1", quick_id(client)) == [sound["id"], script["id"]]
 
 
 def test_a_run_keeps_the_skill_the_user_picked_and_its_files(client, monkeypatch, tmp_path):
@@ -215,11 +223,11 @@ def test_a_run_keeps_the_skill_the_user_picked_and_its_files(client, monkeypatch
     monkeypatch.setattr(agent_, "_service_of", lambda name: ({"name": "Test"}, name))
     # the skill's words alone ("episode") pick nothing
     client.post("/api/agent/plan", json={"instruction": "@1 the first minute of this episode", "selection": [sound["id"]], "run": "pm-8"})
-    assert runs.kept_skill(client.app.state.db, 1, "pm-8", 0) is None
+    assert runs.kept_skill(client.app.state.db, 1, "pm-8", quick_id(client)) is None
     client.post("/api/agent/plan", json={"instruction": "@1 /pocket-motion-seedance-v2 make the first minute of this episode",
                                          "selection": [sound["id"]], "run": "pm-9"})
-    assert runs.kept_skill(client.app.state.db, 1, "pm-9", 0) == "pocket-motion-seedance-v2"
-    assert runs.kept_attached(client.app.state.db, 1, "pm-9", 0) == [sound["id"]]
+    assert runs.kept_skill(client.app.state.db, 1, "pm-9", quick_id(client)) == "pocket-motion-seedance-v2"
+    assert runs.kept_attached(client.app.state.db, 1, "pm-9", quick_id(client)) == [sound["id"]]
     plan = client.post("/api/agent/plan", json={"instruction": "continue", "selection": [], "run": "pm-9"}).json()
-    assert any(e["text"].startswith("Carried on") for e in plan["activity"])
+    assert any(e["text"].endswith(" · carried on from before in this conversation") for e in plan["activity"])
     assert any("scenetest1" in e["text"] for e in plan["activity"] if e["text"].startswith("Read what you attached"))

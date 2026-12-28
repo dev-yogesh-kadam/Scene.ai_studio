@@ -15,6 +15,7 @@ import css1 from '../../../common/components/Shared3.module.css';
 import css2 from '../shared/Console.module.css';
 import css3 from './Showcase.module.css';
 import css4 from '../../../studio/pages/projects/ProjectsPage.module.css';
+import { Icon } from '../../../common/components/Icon/Icon';
 const css = classesOf(css0, css1, css2, css3, css4);
 
 function Sections({ data, save }: { data: Data; save: (sections: string[]) => void }) {
@@ -43,7 +44,7 @@ function Sections({ data, save }: { data: Data; save: (sections: string[]) => vo
               disabled={i === 0}
               onClick={() => save(moved(data.sections, i, -1))}
             >
-              ←
+              <Icon name="arrowleft" />
             </button>
             <span>
               {name}
@@ -56,7 +57,7 @@ function Sections({ data, save }: { data: Data; save: (sections: string[]) => vo
               disabled={i === data.sections.length - 1}
               onClick={() => save(moved(data.sections, i, 1))}
             >
-              →
+              <Icon name="arrowright" />
             </button>
             <button
               type="button"
@@ -68,7 +69,7 @@ function Sections({ data, save }: { data: Data; save: (sections: string[]) => vo
                 });
               }}
             >
-              ×
+              <Icon name="close" />
             </button>
           </span>
         ))}

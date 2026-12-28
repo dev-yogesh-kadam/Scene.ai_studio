@@ -1,17 +1,24 @@
 // A reply as paragraphs, lists, ```csv tables and other fenced blocks, with small pictures of the items it names.
 // Nothing the model wrote is ever put in the page as HTML: every word is a React text child.
 
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { Still } from '../../../common/components/Still';
 import { useRetryOnce } from '../../../common/components/retryOnce';
 import { cx } from '../../../common/cx';
+import { openPremiere } from '../../../common/media/PremiereExport';
+import { openLarge } from '../../../common/media/openLarge';
+import { openVideoShare } from '../share/openVideoShare';
 import { SoundPlayer } from './SoundPlayer';
 import type { Chip as Known, Chips } from './types';
+import { MEDIA_SHAPE_EVENT, keepShape, knownShape, mediaBox, type MediaShapeDetail } from './mediaSize';
 import s from './Markdown.module.css';
 
-export type OnPick = (table: string, id: number) => void;
+/** A name or a card in a reply picked. how: 'canvas' (Show on canvas) only shows its frame there, and says where it is
+ *  when it is not; without it, an item not on the canvas opens large instead. */
+export type OnPick = (table: string, id: number, how?: 'canvas') => void;
 
 const fileUrl = (table: string, id: number) => (table === 'item' ? `/api/library/${id}/file` : `/api/kit/${id}/file`);
 
@@ -102,11 +109,72 @@ function ChipPreview({
   );
 }
 
-/** A file the reply hands over ([[show:item:12]] on a line of its own): the file itself, its name, Download, Copy link
- *  (the studio's own link: it opens only for someone signed in who may see it) and Open. */
+/** A file the reply hands over ([[show:item:12]] on a line of its own): the file itself, its name, Download, Share (a
+ *  result: its page, /v/<id>, which opens only for people who may watch it, and the public link) or Copy link (a
+ *  NeuralCore entry: the studio's own link), Open large (Studio's viewer, from the moment the card had got to) and, for
+ *  an item, Show on canvas. A video or a picture is as wide as its own shape (mediaSize.ts), its buttons icons with
+ *  their names as tooltips; a sound is its player. */
 function MediaCard({ table, id, known, onPick }: { table: string; id: number; known: Known; onPick: OnPick }) {
-  const [copy, setCopy] = useState('Copy link');
+  const [said, setSaid] = useState(''); // "Copied" / "Could not copy" after Copy link, or why Open large could not open
   const url = fileUrl(table, id);
+  const looks = known.kind === 'video' || known.kind === 'image';
+  const [shape, setShape] = useState(() => knownShape(url));
+  const card = useRef<HTMLElement>(null);
+  const clip = useRef<HTMLVideoElement>(null);
+  const picture = useRef<HTMLImageElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const say = (text: string, ms = 1600) => {
+    // seen for a moment from when the answer comes, however long the browser took
+    setSaid(text);
+    setTimeout(() => setSaid((now) => (now === text ? '' : now)), ms);
+  };
+  // Open large: the card's player stops (never two sounds at once) and the viewer starts where it was; closed, the focus
+  // is back on this button, the chat where it was.
+  const openBig = () => {
+    if (table !== 'item') return onPick(table, id);
+    const video = clip.current;
+    const start = video?.currentTime ?? 0;
+    video?.pause();
+    void openLarge(id, {
+      start,
+      onClosed: () => opener.current?.focus({ preventScroll: true }),
+      actions: [
+        {
+          label: 'Show on canvas',
+          run: (close) => {
+            close();
+            onPick('item', id, 'canvas');
+          },
+        },
+      ],
+      onFail: (why) => say(why, 4000),
+    });
+  };
+  const before = useRef<number | null>(null); // the card's height before its shape arrived
+  const found = (w: number, h: number) => {
+    if (!w || !h || (shape && shape.w === w && shape.h === h)) return;
+    keepShape(url, w, h);
+    before.current = card.current?.offsetHeight ?? null;
+    setShape({ w, h });
+  };
+  // the new size is in place before it is painted: the conversation keeps its end, or the place being read
+  useLayoutEffect(() => {
+    const node = card.current;
+    if (!node || before.current === null) return;
+    const grew = node.offsetHeight - before.current;
+    before.current = null;
+    if (grew)
+      node.dispatchEvent(new CustomEvent<MediaShapeDetail>(MEDIA_SHAPE_EVENT, { bubbles: true, detail: { grew } }));
+  }, [shape]);
+  // a file the browser had already read before the card was drawn gives its size at once
+  useLayoutEffect(() => {
+    const video = clip.current;
+    const img = picture.current;
+    if (video && video.readyState >= 1) found(video.videoWidth, video.videoHeight);
+    else if (img?.complete) found(img.naturalWidth, img.naturalHeight);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the card is drawn
+  }, []);
+  const box = mediaBox(shape?.w, shape?.h);
   const view =
     known.kind === 'video' ? (
       <video
@@ -115,57 +183,132 @@ function MediaCard({ table, id, known, onPick }: { table: string; id: number; kn
         preload="metadata"
         playsInline
         poster={table === 'item' ? `/api/library/${id}/poster` : undefined}
+        ref={clip}
+        onLoadedMetadata={(e) => found(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
       />
     ) : known.kind === 'image' ? (
-      <img src={url} alt={known.name} loading="lazy" />
+      <img
+        src={url}
+        alt={known.name}
+        loading="lazy"
+        ref={picture}
+        onLoad={(e) => found(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+      />
     ) : known.kind === 'audio' ? (
       <SoundPlayer url={url} name={known.name} />
     ) : null;
+  const act = looks ? s['md-media-icon'] : s['md-media-act'];
+  const label = (text: string) => (looks ? null : text);
+  const copyLabel = said || 'Copy link';
   return (
-    <figure className={cx(s['md-media'], s[`md-media-${known.kind}`])}>
-      {view && <div className={s['md-media-view']}>{view}</div>}
+    <figure
+      ref={card}
+      className={cx(s['md-media'], s[`md-media-${known.kind}`], looks && s['md-media-sized'])}
+      style={looks ? ({ '--media-w': `${box.width}px` } as CSSProperties) : undefined}
+      data-shape={looks ? (box.known ? (box.narrow ? 'narrow' : 'known') : 'unknown') : undefined}
+    >
+      {view && (
+        <div
+          className={cx(s['md-media-view'], looks && !box.known && s['md-media-wait'])}
+          style={looks ? { aspectRatio: box.ratio } : undefined}
+        >
+          {view}
+        </div>
+      )}
       <figcaption>
         <span
-          className={cx(s['md-media-name'], table === 'item' && s['md-media-drag'])}
+          className={cx(
+            s['md-media-name'],
+            table === 'item' && s['md-media-drag'],
+            looks && said && s['md-media-hidden'],
+          )}
           title={table === 'item' ? `${known.name} · drag into the message to attach` : known.name}
           draggable={table === 'item'}
           data-drag-item={table === 'item' ? id : undefined}
         >
           {known.name}
         </span>
-        <a
-          className={s['md-media-act']}
-          href={table === 'item' ? `/api/library/${id}/file?download=1` : url}
-          download={table === 'item' ? undefined : known.name}
-          title="Download"
-        >
-          <Icon name="download" />
-          Download
-        </a>
-        <button
-          type="button"
-          className={s['md-media-act']}
-          title="Copy link"
-          onClick={() => {
-            navigator.clipboard.writeText(new URL(known.link || url, location.origin).href).then(
-              () => setCopy('Copied'),
-              () => setCopy('Could not copy'),
-            );
-            setTimeout(() => setCopy('Copy link'), 1600);
-          }}
-        >
-          <Icon name="copy" />
-          {copy}
-        </button>
-        <button
-          type="button"
-          className={s['md-media-act']}
-          title="Open in the studio"
-          onClick={() => onPick(table, id)}
-        >
-          <Icon name="expand" />
-          Open
-        </button>
+        {looks && (
+          <span role="status" className={cx(s['md-media-said'], said && said !== 'Copied' && s.bad)}>
+            {said}
+          </span>
+        )}
+        <span className={s['md-media-acts']}>
+          <a
+            className={act}
+            href={table === 'item' ? `/api/library/${id}/file?download=1` : url}
+            download={table === 'item' ? undefined : known.name}
+            title="Download"
+            aria-label="Download"
+          >
+            <Icon name="download" />
+            {label('Download')}
+          </a>
+          {table === 'item' && known.kind === 'video' && known.mine !== false && (
+            <button
+              type="button"
+              className={act}
+              title="Premiere XML: export for Adobe Premiere"
+              aria-label="Premiere XML: export for Adobe Premiere"
+              onClick={() => openPremiere(id, known.name)}
+            >
+              <Icon name="film" />
+              {label('Premiere XML')}
+            </button>
+          )}
+          {table === 'item' ? (
+            <button
+              type="button"
+              className={act}
+              title="Share"
+              aria-label="Share"
+              aria-haspopup="dialog"
+              onClick={() => openVideoShare({ id, name: known.name })}
+            >
+              <Icon name="share" />
+              {label('Share')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={cx(act, said === 'Copied' && s.done)}
+              title={copyLabel}
+              aria-label="Copy link"
+              onClick={() => {
+                navigator.clipboard.writeText(new URL(known.link || url, location.origin).href).then(
+                  () => say('Copied'),
+                  () => say('Could not copy'),
+                );
+              }}
+            >
+              <Icon name={said === 'Copied' ? 'check' : 'copy'} />
+              {label(copyLabel)}
+            </button>
+          )}
+          <button
+            ref={opener}
+            type="button"
+            className={act}
+            title="Open large"
+            aria-label="Open large"
+            onClick={openBig}
+          >
+            <Icon name="expand" />
+            {label('Open large')}
+          </button>
+          {table === 'item' && (
+            <button
+              type="button"
+              className={act}
+              title="Show on canvas"
+              aria-label="Show on canvas"
+              onClick={() => onPick('item', id, 'canvas')}
+            >
+              <Icon name="target" />
+              {label('Show on canvas')}
+            </button>
+          )}
+        </span>
       </figcaption>
     </figure>
   );
@@ -176,12 +319,54 @@ const LIST = /^\s*([-*•]|\d+[.)])\s+/;
 const FENCE = /```([\w-]*)[ \t]*\n([\s\S]*?)\n```/g; // ```csv is a table, any other a block of text to copy
 const LIBRARY_LINK = /^\/api\/(library|assets)\/(\d+)\/file$/;
 const TOKEN = /\[\[(?:show:)?(item|asset):(\d+)\]\]/g;
+/** A line that starts with a ready-made item the agent offers, and the words after it. */
+const OFFER = /^\s*(\[\[preview:[a-z0-9][a-z0-9-]{0,80}\]\])(.*)$/;
 
-/** One line of a reply: **bold**, *italic*, `code` and [[item:12]] / [[asset:3]]. */
+/** A ready-made motion item the agent offers ([[preview:<name>]]): its still, as it was rendered here, and its title. */
+function Preview({ name, title }: { name: string; title: string }) {
+  return (
+    <figure className={s['md-preview']}>
+      <img
+        src={`/api/motion/library/${encodeURIComponent(name)}/still`}
+        alt=""
+        loading="lazy"
+        width={240}
+        height={135}
+      />
+      <figcaption>{title}</figcaption>
+    </figure>
+  );
+}
+
+/** A link the Assets agent offers to a module ([[module:12]]: "Open Module 1") or to make one ([[module:new]]): only
+ *  ones the studio checked (project_assets.module_links). */
+function ModuleLink({ known }: { known: Known }) {
+  const navigate = useNavigate();
+  if (known.kind === 'module')
+    return (
+      <a className={cx('btn small', s['md-module'])} href={known.link}>
+        <Icon name="open" /> {known.name}
+      </a>
+    );
+  const make = async () => {
+    const { projectDialog } = await import('../projects/projectDialog');
+    const project = { id: Number(known.project), name: '' };
+    const made = await projectDialog({ parent: project, count: Number(known.count) || 0 });
+    if (made) void navigate(`/canvas/${(known.link || '').replace(/^\/project\//, '')}/module/${made.ref}`);
+  };
+  return (
+    <button type="button" className={cx('btn small', s['md-module'])} onClick={() => void make()}>
+      <Icon name="plus" /> {known.name}
+    </button>
+  );
+}
+
+/** One line of a reply: **bold**, *italic*, `code`, [[item:12]] / [[asset:3]], [[preview:bar-chart-race]] and
+ *  [[module:12]] / [[module:new]]. */
 function inline(text: string, chips: Chips, onPick: OnPick): ReactNode[] {
   const parts: ReactNode[] = [];
   const pattern =
-    /\[\[(?:show:)?(item|asset):(\d+)\]\]|\*\*([^*]+)\*\*|`([^`]+)`|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])/g;
+    /\[\[(?:show:)?(item|asset):(\d+)\]\]|\*\*([^*]+)\*\*|`([^`]+)`|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|\[\[preview:([a-z0-9][a-z0-9-]{0,80})\]\]|\[\[module:(\d+|new)\]\]/g;
   let last = 0;
   let found;
   while ((found = pattern.exec(text))) {
@@ -190,6 +375,12 @@ function inline(text: string, chips: Chips, onPick: OnPick): ReactNode[] {
       const known = chips[`${found[1]}:${found[2]}`];
       if (known)
         parts.push(<Chip key={found.index} table={found[1]} id={Number(found[2])} known={known} onPick={onPick} />);
+    } else if (found[6]) {
+      const known = chips[`preview:${found[6]}`]; // only a name the studio checked (agent.chips_in)
+      if (known) parts.push(<Preview key={found.index} name={found[6]} title={known.name} />);
+    } else if (found[7]) {
+      const known = chips[`module:${found[7]}`];
+      if (known) parts.push(<ModuleLink key={found.index} known={known} />);
     } else if (found[3]) parts.push(<b key={found.index}>{found[3]}</b>);
     else if (found[4]) parts.push(<code key={found.index}>{found[4]}</code>);
     else if (found[5]) parts.push(<i key={found.index}>{found[5]}</i>);
@@ -370,6 +561,18 @@ function prose(text: string, chips: Chips, onPick: OnPick, at: number) {
           out.push(ordered ? <ol key={k}>{items}</ol> : <ul key={k}>{items}</ul>);
         }
         list.items.push(<li key={list.items.length}>{inline(line.replace(LIST, ''), chips, onPick)}</li>);
+      } else if (OFFER.test(line)) {
+        // a ready-made item offered on a line of its own ([[preview:<name>]] and a few words): its still with the words
+        // beside it, not words wrapped around a picture
+        list = null;
+        paragraph = null;
+        const [, token, words] = OFFER.exec(line) ?? ['', '', ''];
+        out.push(
+          <div key={key()} className={s['md-offer']}>
+            {inline(token, chips, onPick)}
+            <span>{inline(words.trim(), chips, onPick)}</span>
+          </div>,
+        );
       } else if (line.trim()) {
         list = null;
         if (!paragraph) {

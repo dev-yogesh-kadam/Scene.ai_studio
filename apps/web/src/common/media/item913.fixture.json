@@ -1,0 +1,122 @@
+{
+  "id": 913,
+  "job_id": "5204055f7cf3",
+  "workflow": "video/generation_video",
+  "kind": "video",
+  "name": "Diya together",
+  "filename": "Project Nov 13 (36)/Module 1/Diya_together_20261113_151953.mp4",
+  "summary": "Seedance 2.5 · 720p · 9:16 · With sound · 6 s",
+  "settings": {
+    "keep": null,
+    "name": "Diya together",
+    "refs": {
+      "ref_1": {
+        "name": "Ivory saree model",
+        "comfy_name": "scene_ae193f9611_ae193f9611_Ivory_saree_model_20261113_150231.png"
+      },
+      "ref_2": {
+        "name": "Mustard saree model",
+        "comfy_name": "scene_6e35bf6198_6e35bf6198_Mustard_saree_model_20261113_150234.png"
+      },
+      "ref_3": {
+        "name": "Ivory zari saree",
+        "comfy_name": "scene_324447e14e_324447e14e_upload_20261113_145739_WhatsApp_Image_2026-11-13_at_2.55.58_PM.jpeg"
+      },
+      "ref_4": {
+        "name": "Mustard gold saree",
+        "comfy_name": "scene_9d57cf26aa_9d57cf26aa_upload_20261113_145740_WhatsApp_Image_2026-11-13_at_2.55.57_PM.jpeg"
+      }
+    },
+    "shot": {
+      "id": "4aef47ed",
+      "take": 1
+    },
+    "board": "Outputs",
+    "check": "two women only; each keeps her own saree",
+    "clips": 1,
+    "parent": null,
+    "prompt": "A family lights a diya together at dusk (prompt replaced for the fixture).",
+    "run_of": "mwerwkwxpidh",
+    "values": {
+      "1:value": "A family lights a diya together at dusk (prompt replaced for the fixture).",
+      "2:value": 6
+    },
+    "details": [],
+    "options": {
+      "model": "seedance_2_5",
+      "sound": "on",
+      "shape_1": "r9x16",
+      "shape_2": "r16x9",
+      "shape_3": "r16x9",
+      "shape_4": "r16x9",
+      "shape_5": "r16x9",
+      "resolution_1": "720p",
+      "resolution_2": "480p",
+      "resolution_3": "480p",
+      "resolution_4": "720p",
+      "resolution_5": "720p",
+      "resolution_6": "720p",
+      "resolution_7": "768p",
+      "resolution_8": "480p"
+    },
+    "workflow": "video/generation_video",
+    "seed_mode": "random",
+    "project_id": 36,
+    "resolution": null,
+    "clean_voice": false,
+    "orientation": null,
+    "review_refs": [
+      {
+        "slot": null,
+        "id": 1
+      },
+      {
+        "slot": null,
+        "id": 1
+      },
+      {
+        "slot": null,
+        "id": 1
+      },
+      {
+        "slot": null,
+        "id": 1
+      }
+    ],
+    "shot_number": 5,
+    "save_to_state": {
+      "run": "ep-36",
+      "path": "/videos/5",
+      "user": 1
+    },
+    "workflow_title": "Seedance 2.5 (generation server)",
+    "placement_group": "4aef47ed"
+  },
+  "context": {
+    "fps": 24.0,
+    "model": "seedance_2_5",
+    "sound": "on",
+    "width": 720,
+    "height": 1280,
+    "shape_1": "r9x16",
+    "shape_2": "r16x9",
+    "shape_3": "r16x9",
+    "shape_4": "r16x9",
+    "shape_5": "r16x9",
+    "duration": 6.0,
+    "resolution": "720p",
+    "resolution_1": "720p",
+    "resolution_2": "480p",
+    "resolution_3": "480p",
+    "resolution_4": "720p",
+    "resolution_5": "720p",
+    "resolution_6": "720p",
+    "resolution_7": "768p",
+    "resolution_8": "480p"
+  },
+  "seconds": 607.8,
+  "size": 4240174,
+  "created": "2026-11-13T15:19:53.724046+05:30",
+  "user_id": 1,
+  "project_id": 36
+}

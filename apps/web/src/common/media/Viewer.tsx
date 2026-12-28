@@ -3,12 +3,16 @@
 // the picture that was pressed and goes back into it (fly.ts).
 
 import { useEffect, useRef, useState } from 'react';
+import { openPremiere } from './PremiereExport';
+import { exportable, openExport } from './ExportFilm';
 import { api } from '../api';
-import { tell } from '../components/Dialog';
+import { DialogHead, tell } from '../components/Dialog';
 import { showOverlay } from '../components/OverlayHost';
 import { Icon } from '../components/Icon/Icon';
+import { popover, s as pop } from '../components/Popover';
 import { Still } from '../components/Still';
 import { flyFrom, pressedPicture, type Source } from './fly';
+import { openVideoShare } from '../../studio/features/share/openVideoShare';
 import { detailsOf, promptOf, type Item } from './item';
 import { classesOf } from '../cx';
 import css0 from '../components/Shared.module.css';
@@ -24,10 +28,17 @@ const css = classesOf(css0, css1, css2, css3, css4, css5, css6, css7, css8);
 
 export type ViewerAction = { label: string; danger?: boolean; run: (close: () => void) => void };
 
+// The viewer has one main action (Task 26, F7): "Use this take" leads, else the item's next step. Download and Share are
+// icons; these go into More, with the export for Premiere.
+const IN_MORE = new Set(['Re-run', 'Reuse seed']);
+
 /** The takes of the stack the item is on: oldest first, the id of the one in use, and how to put another in use. */
 export type Takes = { items: Item[]; chosen: number; choose: (item: Item) => void };
 
+export type ViewerOptions = Options;
 type Options = {
+  start?: number; // a video starts from this second (the chat card it was opened from had got there)
+  onClosed?: () => void; // after it closed, however (the focus goes back to what opened it)
   base?: string;
   owner?: boolean;
   actions?: ViewerAction[];
@@ -53,6 +64,7 @@ export function openViewer(item: Item, options: Options = {}) {
       onGone={() => {
         viewing = false;
         take();
+        options.onClosed?.();
       }}
       {...options}
     />,
@@ -68,6 +80,7 @@ function Viewer({
   actions = [],
   takes = null,
   onChanged,
+  start = 0,
 }: Options & { item: Item; source: Source | null; onGone: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const mediaBox = useRef<HTMLDivElement>(null);
@@ -114,10 +127,66 @@ function Viewer({
     return () => node.removeEventListener('close', onGone);
   }, [onGone, source]);
 
+  // Made by and Made from, for the studio's own items (the console's viewer has its own Made by)
+  const studio = base === '/api/library' && !owner;
+  const [fetched, setFetched] = useState<{ id: number; about: About } | null>(null);
+  const about = fetched?.id === shown.id ? fetched.about : null; // another take shows its own once it comes
+  useEffect(() => {
+    if (!studio) return;
+    let live = true;
+    const id = shown.id;
+    api<About>(`/api/library/${id}/about`).then(
+      (found) => live && setFetched({ id, about: found }),
+      () => {}, // nothing more to show
+    );
+    return () => {
+      live = false;
+    };
+  }, [studio, shown.id]);
+  const openSource = (source: MadeFrom) => {
+    if (source.table === 'asset') return void window.open(`/api/kit/${source.id}/file`, '_blank', 'noopener');
+    api<Item>(`/api/library/${source.id}`).then(setShown, () => {});
+  };
+
   const url = `${base}/${shown.id}/file`;
-  const glow = shown.kind === 'audio' ? '' : shown.kind === 'video' ? `${base}/${shown.id}/poster` : url;
+  const glow = shown.kind === 'audio' || shown.kind === 'model' ? '' : shown.kind === 'video' ? `${base}/${shown.id}/poster` : url;
   const promptText = promptOf(shown);
-  const use = takes && shown.id !== chosen;
+  // A source opened from "Made from" is only looked at: the item's own buttons (Re-run, Use this take, the thumbs)
+  // never act on it, and Back returns to the item.
+  const ownTake = shown.id === item.id || !!takes?.items.some((t) => t.id === shown.id);
+  const use = takes && ownTake && shown.id !== chosen;
+  // the item's own actions: Re-run and Reuse seed go into More; the first of the others leads when there is no take
+  // to choose, a dangerous one never does
+  const own = shown === item ? actions : [];
+  const buttons = [...own.filter((a) => !IN_MORE.has(a.label) && !a.danger), ...own.filter((a) => a.danger)];
+  const closeViewer = () => dialog.current?.close();
+  const more: { icon: 'download' | 'retry' | 'target'; label: string; run: () => void }[] = [
+    ...(base === '/api/library' && !owner && shown.kind === 'video'
+      ? [
+          {
+            icon: 'download' as const,
+            label: 'Export for Adobe Premiere',
+            run: () => openPremiere(shown.id, shown.name),
+          },
+        ]
+      : []),
+    ...(base === '/api/library' && !owner && exportable(shown)
+      ? [
+          {
+            icon: 'download' as const,
+            label: 'Export (4K, MOV, GIF, frames…)',
+            run: () => openExport(shown.id, shown.name),
+          },
+        ]
+      : []),
+    ...own
+      .filter((a) => IN_MORE.has(a.label))
+      .map((a) => ({
+        icon: a.label === 'Re-run' ? ('retry' as const) : ('target' as const),
+        label: a.label,
+        run: () => a.run(closeViewer),
+      })),
+  ];
 
   return (
     <dialog
@@ -159,7 +228,7 @@ function Viewer({
       />
       <div className={css('viewer-grid')}>
         <div ref={mediaBox} className={css('viewer-media' + (takes ? ' with-takes' : ''))}>
-          <Media key={shown.id} item={shown} url={url} />
+          <Media key={shown.id} item={shown} url={url} start={shown === item ? start : 0} />
           {takes && (
             <div className={css('viewer-takes')} role="listbox" aria-label="Takes">
               {takes.items.map((t, i) => (
@@ -188,10 +257,7 @@ function Viewer({
         </div>
         <aside className={css('viewer-panel')}>
           <div className={css('viewer-title')}>
-            <h2>{shown.name}</h2>
-            <button className="icon-btn" title="Close" aria-label="Close" onClick={leave}>
-              ×
-            </button>
+            <DialogHead title={shown.name} onClose={leave} />
           </div>
           <div className={css('viewer-scroll')}>
             {promptText && (
@@ -206,28 +272,26 @@ function Viewer({
             <div className={css('viewer-section')}>
               <h3>Details</h3>
               <dl className={css('facts')}>
-                {detailsOf(shown, { owner }).map(([k, v]) => (
+                {detailsOf(shown, { owner, madeBy: about?.made_by }).map(([k, v]) => (
                   <Fact key={k} label={k} value={v} />
                 ))}
               </dl>
             </div>
+            {about && about.made_from.length > 0 && (
+              <div className={css('viewer-section')}>
+                <h3>Made from</h3>
+                <div className={css('viewer-sources')}>
+                  {about.made_from.map((source) => (
+                    <SourcePicture key={source.table + source.id} source={source} onOpen={() => openSource(source)} />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
           <div className={css('viewer-actions')}>
-            <a
-              ref={download}
-              className="btn primary"
-              href={url + '?download=true'}
-              download={shown.filename}
-              title="Download (D)"
-            >
-              Download
-            </a>
-            {base === '/api/library' && !owner && shown.workflow && (
-              <Thumbs key={shown.id} item={shown} onChanged={onChanged} />
-            )}
             {use && (
               <button
-                className="btn"
+                className="btn primary"
                 title="Put this take on top and go on with it"
                 onClick={() => {
                   setChosen(shown.id);
@@ -237,16 +301,77 @@ function Viewer({
                 Use this take
               </button>
             )}
-            {shown === item &&
-              actions.map((a) => (
+            {buttons.map((a, i) => (
+              <button
+                key={a.label}
+                className={'btn' + (a.danger ? ' danger' : !use && i === 0 ? ' primary' : '')}
+                onClick={() => a.run(() => dialog.current?.close())}
+              >
+                {a.label}
+              </button>
+            ))}
+            {!ownTake && (
+              <button className="btn" type="button" onClick={() => setShown(item)}>
+                {`Back to ${item.name}`}
+              </button>
+            )}
+            <span className={css('viewer-tools')}>
+              {base === '/api/library' && !owner && shown.workflow && ownTake && (
+                <Thumbs key={shown.id} item={shown} onChanged={onChanged} />
+              )}
+              <a
+                ref={download}
+                className="icon-btn"
+                href={url + '?download=true'}
+                download={shown.filename}
+                title="Download (D)"
+                aria-label="Download"
+              >
+                <Icon name="download" />
+              </a>
+              {studio && shown.kind === 'video' && (
                 <button
-                  key={a.label}
-                  className={'btn' + (a.danger ? ' danger' : '')}
-                  onClick={() => a.run(() => dialog.current?.close())}
+                  className="icon-btn"
+                  type="button"
+                  title="Share"
+                  aria-label="Share"
+                  onClick={() => openVideoShare(shown)}
                 >
-                  {a.label}
+                  <Icon name="share" />
                 </button>
-              ))}
+              )}
+              {more.length > 0 && (
+                <button
+                  className="icon-btn"
+                  type="button"
+                  title="More"
+                  aria-label="More"
+                  aria-haspopup="menu"
+                  onClick={(e) =>
+                    popover(e.currentTarget, (close) =>
+                      more.map((row, i) => (
+                        <button
+                          key={row.label}
+                          type="button"
+                          role="menuitem"
+                          autoFocus={i === 0}
+                          className={pop['pop-item']}
+                          onClick={() => {
+                            close();
+                            row.run();
+                          }}
+                        >
+                          <Icon name={row.icon} />
+                          <span className="grow">{row.label}</span>
+                        </button>
+                      )),
+                    )
+                  }
+                >
+                  <Icon name="more" />
+                </button>
+              )}
+            </span>
           </div>
         </aside>
       </div>
@@ -267,6 +392,29 @@ function Viewer({
   );
 }
 
+type MadeFrom = { table: 'item' | 'asset'; id: number; name: string; kind: string };
+type About = { made_by: string; made_from: MadeFrom[]; uploaded: boolean };
+
+/** A small picture of what the item was made from; one whose picture can't be had is left out, never shown broken. */
+function SourcePicture({ source, onOpen }: { source: MadeFrom; onOpen: () => void }) {
+  const [gone, setGone] = useState(false);
+  if (gone) return null;
+  const root = source.table === 'asset' ? '/api/kit/' : '/api/library/';
+  const picture = source.kind === 'video' ? `${root}${source.id}/poster` : `${root}${source.id}/file`;
+  return (
+    <button
+      type="button"
+      className={css('viewer-source')}
+      title={source.name}
+      aria-label={`Open ${source.name}`}
+      onClick={onOpen}
+    >
+      <img src={picture} alt="" loading="lazy" onError={() => setGone(true)} />
+      <span>{source.name}</span>
+    </button>
+  );
+}
+
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <>
@@ -276,16 +424,27 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Media({ item, url }: { item: Item; url: string }) {
-  if (item.kind === 'video') return <VideoMedia url={url} name={item.name} />;
+function Media({ item, url, start = 0 }: { item: Item; url: string; start?: number }) {
+  if (item.kind === 'video') return <VideoMedia url={url} name={item.name} start={start} />;
   if (item.kind === 'audio') return <audio src={url} controls autoPlay />;
   if (item.kind === 'text') return <TextFile url={url} />;
+  if (item.kind === 'model')
+    return (
+      <div className={css('viewer-missing')}>
+        <p>A 3D model (.glb). Ask the agent for a product turntable or another 3D shot with it.</p>
+        <p>
+          <a href={url} download>
+            Download the file
+          </a>
+        </p>
+      </div>
+    );
   return <img src={url} alt={item.name} />;
 }
 
 /** A video plays at once, with its controls. One the browser cannot play says so, with the file to open or keep,
  *  instead of a black box; one whose start was refused (autoplay) starts muted. */
-function VideoMedia({ url, name }: { url: string; name: string }) {
+function VideoMedia({ url, name, start = 0 }: { url: string; name: string; start?: number }) {
   const [failed, setFailed] = useState('');
   if (failed)
     return (
@@ -311,6 +470,10 @@ function VideoMedia({ url, name }: { url: string; name: string }) {
       playsInline
       preload="auto"
       aria-label={name}
+      onLoadedMetadata={(e) => {
+        const video = e.currentTarget;
+        if (start > 0 && start < (video.duration || Infinity)) video.currentTime = start; // where the card had got to
+      }}
       onCanPlay={(e) => {
         const video = e.currentTarget;
         if (video.paused)

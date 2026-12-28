@@ -2,14 +2,19 @@
 // it. The turns are the objects kept on the board and are changed in place, as they always were; every change says so
 // (`changed`), and the components draw from here (useConversation). Nothing here touches the page.
 
-import { compactDirection, setAgentPreferences } from '@scene/shared/api/agent';
+import { agentAccount, compactDirection, setAgentPreferences, type ClaudeAccountChoice } from '@scene/shared/api/agent';
 import { ApiError } from '@scene/shared/api/client';
 import { putBoard } from '@scene/shared/api/canvas';
 import type { IconName } from '../../../common/components/Icon/Icon';
 import type { Item } from '../../../common/media/item';
+import { shownCredits } from '../../../common/format';
+import { CREDIT_WORDS } from './oldCredits';
 import { userPrefs } from '../../userPrefs';
 import { KEPT, RECALLED, spentBy, takesOf } from './shots';
 import type { Job, Models, Pending, Run, ServerPlan, Spent, Typed } from './types';
+
+/** orOpen: an item that is not on the canvas opens large instead of a note saying where it is (a name in a reply). */
+export type FocusHow = { orOpen?: boolean };
 
 // Whether a plan runs as soon as it arrives or waits for Approve. The choice is the user's, kept on the server, which
 // holds the page's own approvals to it (userPrefs).
@@ -38,7 +43,7 @@ export type ChatEnv = {
   selection: () => Item[];
   onJobs: (ids: string[]) => void;
   onSaved: (saved: { spent: Spent; updated: number | null }) => void;
-  onFocus: (id: number) => void;
+  onFocus: (id: number, how?: FocusHow) => void; // show the item's frame on the canvas
   locate: (id: number) => { shot: string; take: number } | null;
   onUploaded: () => void;
   setBalance: (credits: number) => void; // what a message cost, as its answer says
@@ -74,15 +79,29 @@ export class AgentChat {
   plans = new Map<number, ServerPlan>();
   status = { text: 'checking…', hidden: false, error: false, title: '' }; // the model's name, or why it is offline
   models: Models = { list: [], current: null, prices: {}, byTokens: [], efforts: {}, shown: (name) => name };
+  // The Claude account this chat runs on (shown under the mode button), the ones its person may switch it to (none:
+  // no choice, and no names shown), and the one picked for the next message (sent with it; the studio keeps it).
+  account: ClaudeAccountChoice | null = null;
+  accounts: ClaudeAccountChoice[] = [];
+  accountPick: number | null = null;
+  // The API key a stopped message offered was chosen (Ask me first): sent with the next message, so the studio keeps the
+  // chat's own account to return to. Opens the model picker, from a message whose account ran out.
+  takeover = false;
+  openModels: (() => void) | null = null;
   version = 0;
   // Saving: `rev` is the copy's version, one more at every save, and the studio keeps only a newer one than it has, so
   // a copy left open elsewhere never writes over the conversation. Saves go one at a time, in order.
   rev = 0;
   readonly writer = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); // this page's copy
   saveProblem = ''; // the last save did not reach the studio: said under the message box until one does
-  private saving: Promise<void> | null = null;
+  private saving: Promise<boolean> | null = null;
   private saveAgain = false;
   box: Box | null = null;
+  readOnly = false; // another project member's conversation: shown, never saved, sent to or acted on
+  loading = false; // the saved conversation is being read (useConversation): no welcome yet
+  loadProblem = ''; // it could not be read: said, with Try again, never as a new conversation
+  retryLoad: (() => void) | null = null;
+  owner = ''; // whose it is, when readOnly (their email)
   follow = 0; // something new arrived: the log goes to its end when this changes
   private listeners = new Set<() => void>();
   private flash: ReturnType<typeof setTimeout> | undefined;
@@ -105,7 +124,7 @@ export class AgentChat {
       queued: () => {},
       onStale: () => {},
     };
-    this.send = (typed) => send(this, typed);
+    this.send = (typed) => (this.readOnly ? Promise.resolve() : send(this, typed));
     this.talk = session ? 'agent-' + session : 'agent';
   }
 
@@ -120,6 +139,37 @@ export class AgentChat {
   setCredits(credits: number) {
     this.credits = credits;
     this.changed();
+  }
+
+  /** The chat's account, as the studio keeps it (GET /api/agent/account). A failure leaves what was shown. */
+  async loadAccount() {
+    try {
+      const got = await agentAccount(this.env.session, this.env.project());
+      this.account = got.account;
+      this.accounts = got.accounts;
+      this.changed();
+    } catch {
+      // shown again on the next answer
+    }
+  }
+  /** Run this chat on another account from its next message on. */
+  pickAccount(id: number) {
+    this.accountPick = this.account?.id === id ? null : id;
+    this.changed();
+  }
+  /** What opens the model picker (the picker sets it while it is shown). */
+  setModelOpener(open: (() => void) | null) {
+    this.openModels = open;
+  }
+  /** Go on, on the API key a stopped message offered (its account ran out; Ask me first): the box holds the message. */
+  continueOn(id: number) {
+    this.accountPick = id;
+    this.takeover = true;
+    void this.send();
+  }
+  /** The account to show: the one picked for the next message, else the chat's. */
+  get accountShown(): ClaudeAccountChoice | null {
+    return this.accounts.find((a) => a.id === this.accountPick) ?? this.account;
   }
 
   /** Explain more: replies teach the craft. Kept per conversation. */
@@ -157,15 +207,19 @@ export class AgentChat {
   }
 
   /** Keep the conversation on the studio. Saves asked for while one is on its way become one more after it, with the
-   *  conversation as it is then; it never fails, but a save that cannot be made is said (saveProblem). */
-  save(): Promise<void> {
+   *  conversation as it is then; it never fails, but a save that cannot be made is said (saveProblem). Resolves to
+   *  whether the last of them was kept (a turn is marked kept on the studio only then, turns.ts). */
+  save(): Promise<boolean> {
+    if (this.readOnly) return Promise.resolve(false); // someone else's conversation, only read here
     this.saveAgain = true;
     if (!this.saving) {
       this.saving = (async () => {
+        let kept = false;
         while (this.saveAgain) {
           this.saveAgain = false;
-          await this.saveOnce();
+          kept = await this.saveOnce();
         }
+        return kept;
       })().finally(() => {
         this.saving = null;
       });
@@ -173,7 +227,7 @@ export class AgentChat {
     return this.saving;
   }
 
-  private async saveOnce() {
+  private async saveOnce(): Promise<boolean> {
     this.env.onSaved({ spent: spentBy(this.runs, this.jobs), updated: Date.now() });
     const drop = Math.max(0, this.runs.length - KEPT);
     const project = this.env.project() || null;
@@ -190,7 +244,7 @@ export class AgentChat {
       try {
         await putBoard(this.talk, project, data);
         this.problem('');
-        return;
+        return true;
       } catch (e) {
         const status = e instanceof ApiError ? e.status : 0;
         if (status === 409) {
@@ -199,7 +253,7 @@ export class AgentChat {
           this.problem('');
           this.say('This conversation changed in another window: showing the latest.');
           this.env.onStale();
-          return;
+          return false;
         }
         // The studio unreachable or busy for a moment: twice more, a little later. A refusal (too large) is not.
         if ((status === 0 || status >= 500) && attempt < 2) {
@@ -207,7 +261,7 @@ export class AgentChat {
           continue;
         }
         this.problem(`Not saved: ${(e as Error).message || 'the studio did not answer'}`);
-        return;
+        return false;
       }
     }
   }
@@ -283,7 +337,8 @@ export class AgentChat {
   }
   /** A line of the work done for a plan after it was approved: queued, waited, ready, checked. */
   work(run: Run, icon: string, text: string) {
-    (run.work = run.work || []).push({ icon, text, at: Date.now() });
+    // credit_words: its words say credits (Task 8), also on a turn saved before, whose own old lines are converted
+    (run.work = run.work || []).push({ icon, text, at: Date.now(), credit_words: CREDIT_WORDS });
   }
 
   permission() {
@@ -323,7 +378,7 @@ export class AgentChat {
   priceText(name: string | null) {
     const { prices, byTokens } = this.models;
     return name && prices[name]
-      ? `${prices[name]} cr a message`
+      ? `${shownCredits(prices[name])} cr a message`
       : name && byTokens.includes(name)
         ? 'Charged by tokens'
         : 'Free';
@@ -331,11 +386,17 @@ export class AgentChat {
   effortsOf(name: string | null) {
     return (name && this.models.efforts[name]) || { levels: [] as string[], default: null };
   }
-  /** How hard the model thinks: the levels it takes, kept per model. Low until the user picks another. */
+  /** How hard the model thinks: the levels it takes, kept per model. The model's own default (Medium for Opus 5.5)
+   * until the user picks another. */
   effortOf(name: string | null) {
-    const { levels } = this.effortsOf(name);
+    const { levels, default: recommended } = this.effortsOf(name);
     const picked = (name && userPrefs.agent().effort[name]) || '';
-    return levels.includes(picked) ? picked : levels.includes('low') ? 'low' : levels[0] || '';
+    if (levels.includes(picked)) return picked;
+    return recommended && levels.includes(recommended)
+      ? recommended
+      : levels.includes('medium')
+        ? 'medium'
+        : levels[0] || '';
   }
   setEffort(level: string) {
     if (this.models.current) userPrefs.setAgent({ effort: { [this.models.current]: level } });

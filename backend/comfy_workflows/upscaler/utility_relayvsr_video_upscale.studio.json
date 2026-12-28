@@ -1,0 +1,52 @@
+{
+ "title": "RelayVSR",
+ "description": "Makes a video 2 or 4 times larger and sharper in one fast pass. Its length, frame rate and sound stay as they are. Takes videos up to 20 seconds.",
+ "pick_when": "A quick upscale of a short video (up to 20 s): 2x for most clips, 4x for a small source.",
+ "capability": "upscale_video",
+ "license": "unverified",
+ "outputs": ["106"],
+ "labels": {
+  "1:file": "Video to upscale"
+ },
+ "required_refs": ["1:file"],
+ "hide": ["202", "108:6", "108:104", "108:105"],
+ "limits": {
+  "max_source_seconds": 20
+ },
+ "patch_nodes": {
+  "202": {
+   "class_type": "Video Slice",
+   "inputs": {"video": ["1", 0], "start_time": 0, "duration": 20, "strict_duration": false},
+   "_meta": {"title": "Trim Video (at most 20 s)"}
+  },
+  "108:2": {
+   "class_type": "GetVideoComponents",
+   "inputs": {"video": ["202", 0]},
+   "_meta": {"title": "Get Video Components"}
+  }
+ },
+ "options": [
+  {
+   "id": "scale",
+   "label": "Scale",
+   "default": "2x",
+   "top": true,
+   "choices": [
+    {"id": "2x", "label": "2x", "hint": "twice the width and height: 480p becomes 960p"},
+    {"id": "4x", "label": "4x", "hint": "four times: for a small source; slower and needs more memory"}
+   ]
+  }
+ ],
+ "rules": [
+  {"when": {"scale": "2x"}, "set": {"108:4.unet_name": "relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                                    "108:7.vae_name": "relayvsr_flash_vae_x2_fp32.safetensors"}},
+  {"when": {"scale": "4x"}, "set": {"108:4.unet_name": "relayvsr_x4_int8_convrot.safetensors",
+                                    "108:7.vae_name": "relayvsr_flash_vae_x4_fp32.safetensors"}}
+ ],
+ "typical_seconds": 360,
+ "hints": [
+  "Videos up to 20 seconds. Trim a longer one first, or upscale it in parts.",
+  "2x suits most clips; 4x is for a small source (480p or less) and takes about five times as long.",
+  "Timed on the studio's GPU for a 480p source: 2x about 20 s for 5 s of video and 75 s for 20 s; 4x about 1.5 min for 5 s and 6 min for 20 s. A larger source takes longer."
+ ]
+}

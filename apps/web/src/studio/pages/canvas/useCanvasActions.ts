@@ -14,16 +14,21 @@ import { stacked, type Key, type Layout, type Stack } from './geometry';
 import { canvasKeys } from './useCanvasLayout';
 import { toCreate } from '../../handoff';
 
-export type Note = { text: string; error: boolean; stay: boolean };
+/** action: a button in the note (Go to the module an item is in). */
+export type NoteAction = { label: string; run: () => void };
+export type Note = { text: string; error: boolean; stay: boolean; action?: NoteAction };
 
 /** The note at the bottom left: it goes after a moment (an error stays longer), unless it asks for something. */
 export function useNote() {
   const [note, setNoteState] = useState<Note>({ text: '', error: false, stay: false });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const say = useCallback((text: string, error = false, stay = false) => {
+  const say = useCallback((text: string, error = false, stay = false, action?: NoteAction) => {
     clearTimeout(timer.current);
-    setNoteState({ text, error, stay });
-    if (!stay && text) timer.current = setTimeout(() => setNoteState((n) => ({ ...n, text: '' })), error ? 6000 : 2500);
+    setNoteState({ text, error, stay, action });
+    // a note with a button stays long enough to be pressed
+    const ms = action ? 12000 : error ? 6000 : 2500;
+    if (!stay && text)
+      timer.current = setTimeout(() => setNoteState((n) => ({ ...n, text: '', action: undefined })), ms);
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
   return { note, say };

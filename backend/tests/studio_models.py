@@ -1,6 +1,5 @@
-"""The models every test studio is given (conftest.client): a Scene provider played by fake_v1.FakeV1 (no port is
-opened), with models shaped like Studio_automation's, so a test makes videos, pictures and sounds the way the studio
-does now, with no ComfyUI. Each is offered as a workflow "<folder>/@<id>" (providers/workflows.py):
+"""The models every test studio is given (conftest.client): a model provider played by fake_models.FakeModels
+(in-process, no port), so a test makes videos, pictures and sounds the way the studio does. Each is offered as a workflow "<folder>/@<id>" (providers/workflows.py):
 
     video/@seedance_2_5     a video: prompt, 4-30 s, 480p/720p/1080p, shape, sound, first and last frame, up to 9
                             reference pictures, a reference video it edits. Chains long videos (a first frame).
@@ -15,14 +14,13 @@ does now, with no ComfyUI. Each is offered as a workflow "<folder>/@<id>" (provi
     image/@upscale_image    a picture made larger: the picture, a factor.
 
 `install(app_state)` adds the provider and its key to the registry with these models and points the router at the
-fake; it returns the FakeV1, whose `calls` say what was asked and whose `jobs` what it made."""
+fake; it returns the FakeModels, whose `calls` say what was asked and whose `jobs` what it made."""
 
-from fake_v1 import FakeV1
+import fake_models
+from fake_models import KIND, FakeModels
 from scene.providers import registry
-from scene.providers.v1 import V1
 
-KEY = "sa_live_tests0001"
-BASE = "http://fake-v1"
+KEY = "fk_live_tests0001"
 
 
 def _file(kind, **extra):
@@ -76,7 +74,7 @@ def _tool(model_id, name, capability, properties, required, pricing=None, best_f
 
 
 def _clips(model, most, each, together):
-    """A model's limits on its reference videos, as Studio_automation says them (Seedance 2.5: 10 of 1.8-30 s, 30.2 s in all)."""
+    """A model's limits on its reference videos, as a provider says them (Seedance 2.5: 10 of 1.8-30 s, 30.2 s in all)."""
     model["limits"].update(max_reference_videos=most, reference_clips={"max_clips": most, "seconds_each": list(each),
                                                                          "seconds_together": together})
     return model
@@ -102,7 +100,7 @@ MODELS = [
     _tool("upscale_image", "Image upscale", "upscale_image", {"image": _file("image"), "factor": {"type": "number", "enum": [2, 4], "default": 2}},
           ["image"]),
 ]
-# What each model's output is, for the fake's answers (fake_v1.KINDS by capability).
+# What each model's output is, for the fake's answers (fake_models.KINDS by capability).
 OUTPUT_KINDS = {"text_to_video": ("video", "video/mp4", ".mp4"), "lip_sync": ("video", "video/mp4", ".mp4"),
                 "upscale_video": ("video", "video/mp4", ".mp4"), "image": ("image", "image/png", ".png"),
                 "upscale_image": ("image", "image/png", ".png"), "speech": ("audio", "audio/mpeg", ".mp3"),
@@ -111,16 +109,15 @@ OUTPUT_KINDS = {"text_to_video": ("video", "video/mp4", ".mp4"), "lip_sync": ("v
 
 def install(state, models=None):
     """Give the test studio its provider: a "Test provider" with one live key and `models` (MODELS), the router pointed
-    at the fake. Returns the FakeV1."""
-    import fake_v1
-    fake_v1.KINDS.update(OUTPUT_KINDS)
-    fake = FakeV1(models=list(models or MODELS), live=(KEY,))
+    at the fake. Returns the FakeModels."""
+    fake_models.KINDS.update(OUTPUT_KINDS)
+    fake = FakeModels(models=list(models or MODELS), live=(KEY,))
     db = state.db
-    provider_id = registry.add_provider(db, "scene_provider_v1", "Test provider", BASE)
+    provider_id = registry.add_provider(db, KIND, "Test provider")
     key_id = registry.add_key(db, provider_id, KEY, "tests", status="ok",
                               info={"key": {"mode": "live", "max_concurrent": 4}})
-    registry.save_models(db, provider_id, key_id, fake.models)
-    state.router.adapters[provider_id] = V1(BASE, http=fake.client())
+    registry.save_models(db, provider_id, key_id, fake.offered)
+    state.router.adapters[provider_id] = fake
     state.router.forget()
     if state.catalog.providers is not None:
         state.catalog.providers.read_at = 0.0   # read again on the next look

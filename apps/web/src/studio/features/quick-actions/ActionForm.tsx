@@ -1,6 +1,8 @@
 // The form of one Quick action: the model, what it does, its modes, the references, the prompt (and any other text a
 // presets file keeps in view), keeping the result in the NeuralCore, and at the foot the few settings and Generate.
 
+import { AskForMore, priceProblem, priceWords, quoteStop } from '../credits/credits';
+import { shownCredits } from '../../../common/format';
 import { useEffect, useRef } from 'react';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { Segmented } from '../../../common/components/Segmented';
@@ -140,7 +142,14 @@ export function ActionForm({ action, label, project, pick, focus, onBack }: Prop
             resetKey={action.kept}
           />
         )}
-        <p className={cx('error notice', s.notice)}>{action.note}</p>
+        <p className={cx('error notice', s.notice)}>
+          {action.note}{' '}
+          <AskForMore
+            stop={
+              action.quote && action.note && action.note === priceProblem(action.quote) ? quoteStop(action.quote) : null
+            }
+          />
+        </p>
       </div>
       <div className={s['quick-foot']}>
         <Pills action={action} />
@@ -151,7 +160,9 @@ export function ActionForm({ action, label, project, pick, focus, onBack }: Prop
           onClick={() => void action.generate()}
         >
           <span>{action.sending ? 'Sending…' : label}</span>
-          <span className="cost">{quote ? quote.credits + ' cr' : ''}</span>
+          <span className="cost" title={quote?.payer ? priceWords(quote) : undefined}>
+            {quote ? `${shownCredits(quote.credits)} cr` : ''}
+          </span>
         </button>
       </div>
     </div>

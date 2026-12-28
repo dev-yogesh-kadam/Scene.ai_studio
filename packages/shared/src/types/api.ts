@@ -15,7 +15,11 @@ export type Me = User & {
   mfa_enabled: number; // 0 or 1
   /** Set when an admin is looking at the studio as this user: read only. */
   viewing?: { by: string };
+  /** Task 8: an account made before credits moved to organizations and 1 credit became ₹1 sees a notice once. */
+  credit_notice?: boolean;
   console?: { url: string; port: number };
+  /** The studio's address on the internet, for the links people copy ("" = the browser's own). */
+  public_url?: string;
 };
 
 /** GET /api/auth/state (backend/scene/api/auth.py, auth_state): what the sign-in page needs before anyone is signed in.
@@ -202,6 +206,11 @@ export type ProjectRow = {
   role: 'owner' | 'manager' | 'creator' | 'viewer' | string;
   /** Whose project it is, when it was shared with you. */
   owner_name?: string;
+  /** The organization it belongs to (migration 0039); null for an older project, which makes nothing until moved. */
+  org?: { ref: string; name: string } | null;
+  older?: boolean;
+  /** The person's own Quick creations project of that organization (work started outside a project). */
+  quick?: boolean;
 };
 
 /** A module as GET /api/projects/{id} lists it; the project's own canvas comes first with main: true. */
@@ -254,18 +263,14 @@ export type ModuleView = {
   updated: number | null;
 };
 
-/** GET /api/skills (api/workspace.list_skills). */
+/** A studio skill as GET /api/skills gives it (api/workspace.list_skills): its name and description only. Its text,
+ * trigger words and hand-ons are the studio's own, read in the admin console (GET /api/admin/skills). */
 export type Skill = {
   id: string;
   title: string;
-  version: number;
+  version: number | string;
   desc: string;
-  /** The recipe, in Markdown. */
-  text: string;
-  words: string;
-  next: string[];
-  /** A craft skill: how to direct, cover, keep continuity (as opposed to a workflow recipe). */
-  craft: boolean;
+  mine?: boolean;
 };
 
 /** A plan of the agent's that waits for approval (GET /api/mobile/waiting). */

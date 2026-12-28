@@ -2,8 +2,8 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import type { Job } from '@scene/shared/types/api';
-import { api } from '../../../common/api';
 import { tell } from '../../../common/components/Dialog';
+import { cancelJob } from './cancel';
 import { creditsText, duration } from '../../../common/format';
 import { JOBS } from '../../live';
 import { classesOf } from '../../../common/cx';
@@ -28,7 +28,7 @@ export function JobList({ jobs, limit }: { jobs: Row[]; limit?: number }) {
   const shown = limit ? jobs.slice(0, limit) : jobs;
   if (!shown.length) return <div className={css('empty')}>Nothing in the queue.</div>;
   const remove = (job: Row) =>
-    api('/api/jobs/' + job.id, { method: 'DELETE' }).then(
+    cancelJob('/api/jobs/' + job.id).then(
       () => client.invalidateQueries({ queryKey: JOBS }),
       (e: Error) => tell(e.message),
     );

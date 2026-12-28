@@ -1,5 +1,5 @@
 // Screenshots of pages, for the "same look" checks (not part of the test suites). The build runs in a studio of its own
-// with the same account and, with a scenario, the same content made by the fake v1 provider. Shots taken before a change
+// with the same account and, with a scenario, the same content made by a model provider. Shots taken before a change
 // and after it are compared by look-compare.py.
 //
 //   node tests/look.mjs <out folder> <path>...      e.g. /projects  console:/users  /canvas/{ref}
@@ -12,7 +12,6 @@
 // LOOK_RUNS=talk            a conversation on the agent's board: talk, plan, ask, done
 import { writeFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
-import { addToStudio, startFakeV1 } from './support/fake-v1.mjs';
 import { client, startStudio } from './support/studio.mjs';
 
 const out = process.argv[2];
@@ -24,7 +23,8 @@ async function seed(studio) {
   const me = client(studio.base);
   await me.call('/api/auth/login', { method: 'POST', json: account });
   const project = (await me.call('/api/projects', { method: 'POST', json: { name: 'Look film' } })).data;
-  const workflow = (await me.call('/api/workflows')).data.workflows.find((w) => w.kind === 'image').id;
+  const workflow = (await me.call('/api/workflows')).data.workflows.find((w) => w.kind === 'image')?.id;
+  if (!workflow) throw new Error('The studio offers no image model to make the content with: set up a model provider.');
   const made = {};
   for (const [name, extra] of [
     ['First', {}],
@@ -130,13 +130,13 @@ function conversation(kind, made) {
 }
 
 const browser = await chromium.launch();
-const fake = process.env.LOOK_SCENARIO ? await startFakeV1({ port: 8399 }) : null;
+// No model provider is set up for the tests since Studio_automation was removed (2026-12-19): a scenario's content
+// comes from image jobs, so it waits for a fake of the next model provider.
 {
   const port = PORT;
   const studio = await startStudio({ port, consolePort: port + 9 });
   try {
     await client(studio.base).call('/api/auth/register', { method: 'POST', json: account });
-    if (fake) await addToStudio(studio, fake, account, client); // the first account: an admin
     const project = process.env.LOOK_SCENARIO ? await seed(studio) : null;
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     if (process.env.LOOK_TAB)
@@ -190,4 +190,3 @@ const fake = process.env.LOOK_SCENARIO ? await startFakeV1({ port: 8399 }) : nul
   }
 }
 await browser.close();
-await fake?.stop();

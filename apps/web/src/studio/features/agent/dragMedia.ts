@@ -40,7 +40,7 @@ function thumbnail(data: DataTransfer, src: string) {
   const frame = document.createElement('div');
   frame.style.cssText =
     `position:fixed;left:-1000px;top:-1000px;width:${THUMB}px;height:${THUMB}px;border-radius:12px;overflow:hidden;` +
-    'box-shadow:0 6px 20px rgba(0,0,0,.35);background:#222';
+    'box-shadow:var(--depth-raised);background:var(--media-ground)';
   const img = document.createElement('img');
   img.src = src;
   img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';

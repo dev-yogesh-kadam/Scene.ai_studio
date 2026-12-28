@@ -1,5 +1,5 @@
 """The generation queue, shared by all users, with live progress. Each waiting job of a model goes to a key the
-router picks (providers/router.py) as soon as one is free: a Scene provider's (Studio_automation) or On this PC's.
+router picks (providers/router.py) as soon as one is free.
 Edits and motion graphics, which are made on this machine, are jobs too and have a lane of their own (see edits.py).
 
 A job is either one call to a provider, or a chain: several clips where each one starts on the last frame of the clip
@@ -13,6 +13,8 @@ import copy
 import json
 import mimetypes
 import re
+import secrets
+import shutil
 import tempfile
 import time
 import uuid
@@ -20,15 +22,24 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import core, edits, errors, guardrails, health, langfuse_trace, media, memory, moderation, motion, placement, sequence, sharing, traces
+from . import claude, core, edits, errors, exports, guardrails, health, langfuse_trace, layers, media, memory, moderation, motion, placement, premiere, sequence, sharing, traces
 from .comfy import workflows
 from .agent import AgentError
-from .providers import base as provider_base, v1 as provider_v1, workflows as provider_workflows
-from .providers import router as provider_router
+from .providers import base as provider_base, contract as provider_contract, elevenlabs, openrouter, openrouter_images, workflows as provider_workflows
+from .providers import registry, router as provider_router
 from .providers.router import NoProvider
 from . import outputs as outputs_mod
 from .db import as_everyone, offload
+from . import payer as payer_lock
+from .credits import Payer
 from .references import REFERENCES, keep_reference, kept_reference
+from . import provider_links
+from . import render_machines
+
+# A paid film made longer after it was queued (Jobs._still_as_paid): the seconds it may grow by (a template's measured
+# film against its page's data-duration), and what is said.
+PAID_LENGTH_SLACK = 0.5
+LONGER_THAN_PAID = "The film became longer ({now:g} s) after it was queued ({paid:g} s), so it wasn't made. Make it again."
 
 VIDEO_TYPES = {".mp4", ".webm", ".mov", ".mkv", ".gif"}
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -36,15 +47,32 @@ AUDIO_TYPES = {".mp3", ".flac", ".wav", ".opus", ".ogg", ".m4a"}
 TEXT_TYPES = {".json", ".srt", ".txt"}   # a transcript, a list of times: filed as "text"
 STYLED_ENGINE = "gemini"   # the speech model's only voices that take style_instructions
 STYLE_REFUSED = "style_instructions_not_supported"   # the provider's code when a voice takes none
+# A transcript asked with speaker labels on a ComfyUI that cannot label speakers (pyannote not installed on Zoro, or its
+# gated model not downloaded): made again without them, every line SPEAKER_00, rather than failing.
+NO_SPEAKERS = re.compile(r"No module named '?pyannote|pyannote\S* .*(gated|token|401|403|not found)", re.IGNORECASE)
+SPEAKERS_OFF = ("Speaker labels were left out: ComfyUI on the generation server can't label speakers yet (pyannote is "
+                "not installed there), so every line is SPEAKER_00.")
+
+
+def diarizes(graph):
+    """Whether a ComfyUI graph asks a node for speaker labels (SceneTranscribe's diarize)."""
+    return isinstance(graph, dict) and any(isinstance(n, dict) and isinstance(n.get("inputs"), dict) and n["inputs"].get("diarize") is True
+                                           for n in graph.values())
+
+
+def without_speakers(graph):
+    """The graph with every node's speaker labels off."""
+    return {k: dict(n, inputs=dict(n["inputs"], diarize=False)) if isinstance(n, dict) and isinstance(n.get("inputs"), dict)
+            and n["inputs"].get("diarize") is True else n for k, n in graph.items()}
 NO_VOICE = ("No voice is chosen for this voiceover, and the provider has no voice to pick from. Pick one in its "
             "Voice id setting (the agent's voices tool lists them), or set a default voice on the generation server.")
 # A clip the provider's content filter flags (often passing on another try: Seedance 2.5 with sound and spoken lines,
 # 22 Nov 2026): the tries after the first, in order. "same" as it was, "no_sound" without its sound (its lines then go
 # on as a voiceover), "stand_in" on another model (FILTER_STAND_IN). After the last the job fails and says why.
 FILTER_LADDER = ("same", "same", "no_sound", "stand_in")
-FILTER_STAND_IN = {"seedance_2_5": ("seedance_2_0", "kling_4.0"), "seedance_2_5_flash": ("seedance_2_0", "kling_4.0"),
-                   "seedance_2_0": ("kling_4.0",), "seedance_2_0_fast": ("seedance_2_0", "kling_4.0"),
-                   "seedance_2_0_mini": ("seedance_2_0", "kling_4.0")}
+# Empty since 24 Dec 2026: every model it named (Seedance 2.5, 2.0 and their tiers, from an earlier provider) is now one
+# of OpenRouter's paid models (migration 0032), and a job never moves to or from a paid model on its own (_stand_in).
+FILTER_STAND_IN = {}
 FLAGGED = ("flagged by the content filter", "content_filter", "content filter")
 VOICES_LOOKED_AT = 20   # this module's latest voiceovers looked at for the voice they were made with
 CLIP_BREAK = re.compile(r"^\s*-{3,}\s*$", re.M)  # a line of dashes separates per-clip prompts
@@ -57,21 +85,58 @@ NOT_READY_WAIT = 20     # seconds before it is queued again
 NOT_READY_TRIES = 3   # times a job the provider was not ready for is queued again before it fails
 # A provider job cancelled once it was sent: the studio stops following it, the provider does not stop.
 PROVIDER_CANCELLED = ("Cancelled. The provider has no cancel: if the clip had started there, it still finishes it and "
-                      "charges for it. Your studio credits came back.")
+                      "charges for it. The credits came back to the organization that paid.")
 LOOK_AHEAD = 200     # waiting jobs the queue looks at each time (those past it wait for a later look)
+EDIT_LOOK = 20       # waiting edits the edit lane looks at for one the second render machine can make
+MACHINE_LOOK = 5     # seconds between two looks at the second render machine while a render waits for it
 RENDER_MOST = 4 * 3600   # seconds one call to a provider may take, waiting in its own queue too: past it, it is given up
 # A job of a workflow no provider offers as a model: one of ComfyUI's, which the studio no longer uses.
+EXPORT_KEPT = 900   # seconds a Premiere export waits for its one download (premiere.py)
 NOT_A_MODEL = ("{} was a ComfyUI workflow, which the studio no longer uses: make it again with one of the models "
                "(Create, or ask the agent).")
 # A provider job cancelled before it reached the provider (the provider said it is not charged).
-PROVIDER_CANCELLED_FREE = "Cancelled before the provider made it: nothing was charged there, and your studio credits came back."
+PROVIDER_CANCELLED_FREE = "Cancelled before the provider made it: nothing was charged there, and the credits came back to the organization that paid."
 OUTPUT_KINDS = {"video": "video", "image": "image", "audio": "audio", "text": "text"}
 # File endings of the outputs a provider may send with no name, by their mime (mimetypes knows no subtitles).
 OUTPUT_SUFFIXES = {"application/json": ".json", "application/x-subrip": ".srt", "text/srt": ".srt", "text/plain": ".txt",
                    "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav", "video/mp4": ".mp4"}
-CLEAN_VOICE = "separate_voice"   # the model that takes a voice out of music and effects (On this PC's, Studio_automation's)
-NO_CLEAN_VOICE = ("The voice can't be taken out of the music: voice separation is not set up on this PC. Make it without "
-                  "that, or set it up (docs/servers.md).")
+CLEAN_VOICE = "separate_voice"   # the model that takes a voice out of music and effects (any provider's)
+NO_CLEAN_VOICE = ("The voice can't be taken out of the music: no provider offers voice separation. Make it without "
+                  "that.")
+# A paid model's job (OpenRouter's) once it was sent: it is made and charged whatever the studio does, so a cancel asks
+# first and then only stops waiting (remove), and a restart follows it again (JobManager.__init__, _resume).
+STILL_CHARGED = "This clip is already being made and will still be charged. Stop waiting for it?"
+LET_GO = "Stopped waiting for it: the clip is still made and charged, and goes into the library when it is done."
+PAID_KEY_GONE = ("The key this job was sent with is gone or switched off, so it can't be followed. The provider may "
+                 "still make and charge it: its job id is in the console's Jobs.")
+
+
+def note_of(job):
+    """A job's provider note (the jobs.provider column) as a dict, whatever the database handed back."""
+    note = (job or {}).get("provider")
+    if isinstance(note, str):
+        try:
+            note = json.loads(note)
+        except ValueError:
+            note = None
+    return note if isinstance(note, dict) else {}
+
+
+def once_sent(job):
+    """Whether a job of a model made in one call (ElevenLabs': no idempotency key) was sent: its note's "once" mark.
+    After a restart it is never sent again: it may have been made and counted (providers/elevenlabs.MAY_HAVE_MADE)."""
+    note = note_of(job)
+    return bool(note.get("once") and note.get("sent"))
+
+
+def paid_sent(job):
+    """Whether a paid model's job was sent to its provider (or may have been): its note's "sent" mark."""
+    note = note_of(job)
+    return bool(note.get("paid") and note.get("sent"))
+
+
+class StillCharged(Exception):
+    """A cancel of a paid job that was sent: it is made and charged anyway (STILL_CHARGED), so it is asked first."""
 
 
 # The plan and step being queued now (plans.py): JobManager.add writes them into the job's own row.
@@ -153,12 +218,22 @@ class Closed(HTTPException):
         super().__init__(503, text)
 
 
+async def paid_lock(manager, job, adapter):
+    """The lock on paid APIs (payer.py), asked before each send to one: the job's saved organization switched on, its
+    person still in it, a price above 0. Refused: nothing is sent, and the job fails with its credits given back."""
+    if getattr(adapter, "paid_api", False) or getattr(adapter, "paid", False):
+        problem = await offload(payer_lock.job_problem, manager.db, job)
+        if problem:
+            raise JobError(problem)
+
+
 class JobManager:
     def __init__(self, db, catalog, credits, outputs, notify, tmp_dir, node_path="", assets_dir=None):
         self.db = db
         self.assets_dir = Path(assets_dir) if assets_dir else None   # where a result kept for reuse is copied as an asset
         self.node_path = node_path      # the Node.js program that renders motion graphics
         self.storage = None       # where the input files are kept (references.keep_reference; main.py sets it)
+        self.public_url = ""      # the studio's public address, for the providers' links (provider_links.py; main.py sets it)
         self.working = set()      # the jobs of models running now
         self.catalog = catalog
         self.credits = credits
@@ -166,10 +241,14 @@ class JobManager:
         self.tmp_dir = Path(tmp_dir)    # working files of chained videos and clean voices
         self.notify = notify      # notify(user_id, library_changed=False)
         self.live = {}            # job id -> progress of the running job (not stored)
+        self.premiere = {}        # one-time download token -> (owner, folder, file name, item ids, size) (edit/premiere)
+        self.premiere_done = {}   # job id -> what its export holds and where it is downloaded (until it is downloaded)
         self.agent = None         # the agent's model, which writes the captions some image models need (main.py sets it)
         self.langfuse = None      # each finished job, as a span of its turn's trace (langfuse_trace.Sender; main.py sets it)
         self.finished = []        # functions(job, status) told when a job ends (aftercare.install: the agent checks its shots)
         self.ahead = None         # () -> the queue place of a plan's next step being queued now, or None (plans.py)
+        self.edit_slots = {"here": None, "machine": None}   # the edit lane's jobs now: on this machine, on the second one
+        self.editing = set()      # their tasks (ended with the lane's worker)
         self.wake = asyncio.Event()
         self.woken = 0   # wakes counted: a worker that read the count before it looked misses none (_idle)
         try:   # the loop the workers wait on: add() and pause() may be called from a database thread (db.offload)
@@ -178,10 +257,21 @@ class JobManager:
             self.loop = None
         # Which provider and key make each job (providers/router.py; main.py sets it).
         self.router = None
-        # A job that was running when the app stopped can't be picked up again. Waiting jobs stay queued.
-        for job in db.all("SELECT id, user_id, cost FROM jobs WHERE status = 'running'"):
+        # A job that was running when the app stopped can't be picked up again. Waiting jobs stay queued. A paid
+        # model's job that was sent (or may have been) carries on at its provider and is charged there: it is queued
+        # again, its credits still held, and followed by the id it was saved with, or sent again with the same
+        # idempotency key and body to get that id back (_resume). ComfyUI's jobs fail as before.
+        # A paid model made in one call (OpenRouter's pictures: paid and "once") is never sent again: it fails, refunded.
+        for job in db.all("SELECT id, user_id, cost, provider FROM jobs WHERE status = 'running'"):
+            if paid_sent(job) and not once_sent(job):
+                db.run("UPDATE jobs SET status = 'queued', started = NULL, priority = CASE WHEN priority < 50 THEN 50 "
+                       "ELSE priority END WHERE id = ?", (job["id"],))
+                print("Job {}: was sent to a paid provider before the restart; it is followed again.".format(job["id"]))
+                continue
             db.run("UPDATE jobs SET status = 'failed', error = ?, finished = ? WHERE id = ?",
-                   ("The app was restarted before this job finished.", time.time(), job["id"]))
+                   ((openrouter_images.MAY_HAVE_MADE if paid_sent(job) else elevenlabs.MAY_HAVE_MADE) if once_sent(job)
+                    else "The app was restarted before this job finished.",
+                    time.time(), job["id"]))
             self._refund(job)
 
     # ------------------------------------------------------------ public
@@ -198,7 +288,7 @@ class JobManager:
                 busy[edits.is_edit(r["workflow"])] += 1
             else:
                 waiting[edits.is_edit(r["workflow"])].append(r["id"])
-        jobs = []
+        jobs, shut = [], {}
         # The latest 40, and however many more are waiting, running or just finished: the canvas holds each one's place
         # until what it made comes in, so a job left off this list would see its result land at the bottom instead.
         # (Three lookups joined, each on an index of its own: one OR over them read every job of the user.)
@@ -208,6 +298,8 @@ class JobManager:
                 "UNION SELECT id FROM jobs WHERE user_id = ? AND hidden = 0 AND finished > ? "
                 "UNION (SELECT id FROM jobs WHERE user_id = ? AND hidden = 0 ORDER BY created DESC LIMIT 40)) "
                 "ORDER BY created DESC", (user_id, user_id, now - JUST_FINISHED, user_id)):
+            if row["project_id"] and self._shut_out(user_id, row["project_id"], shut):
+                continue   # made in an organization they left: it finishes into the project, and is no longer theirs to follow
             live = self.live.get(row["id"], {})
             row["settings"] = json.loads(row["settings"])
             lane = edits.is_edit(row["workflow"])
@@ -217,29 +309,52 @@ class JobManager:
                        if row["id"] in waiting[lane] else None)
             if row["status"] == "failed":   # why, in words its owner reads (the canvas shows a failed job)
                 row["reason"] = errors.for_user(row["error"])
+            if row.get("provider") is not None:   # what the provider charged in dollars is for admins only
+                row["provider"] = {k: v for k, v in note_of(row).items() if k not in ("cost_usd", "idempotency")}
             del row["hidden"], row["user_id"]
             jobs.append(row)
         return jobs
 
+    def _org_gone(self, project_id):
+        """Whether the project (or module) is in an organization that is deleted. Run inside the job's own transaction:
+        the organization's row is share-locked until the job is in, so a delete (orgs.delete, FOR UPDATE) either comes
+        first and is seen here, or waits and then finds the job running (and refuses)."""
+        with as_everyone():
+            row = self.db.one("SELECT o.deleted FROM projects q JOIN projects t ON t.id = COALESCE(q.parent_id, q.id) "
+                              "JOIN organizations o ON o.id = t.org_id WHERE q.id = ? FOR SHARE OF o", (project_id,))
+        return bool(row and row["deleted"])
+
+    def _shut_out(self, user_id, project_id, seen):
+        """Whether the user is no longer let into this organization's project (asked once per project and snapshot)."""
+        if project_id not in seen:
+            from . import sharing
+            seen[project_id] = sharing.in_org_project(self.db, project_id) and sharing.role_in(self.db, user_id, project_id)[0] is None
+        return seen[project_id]
+
     def add(self, user_id, name, workflow_id, settings, summary, est_seconds, cost=0, project_id=None, seconds=None,
-            during_maintenance=False):
-        """`cost` has already been taken from the user: it is held for the job until it finishes or is refunded.
-        `seconds` is the length of the result that was asked for, which is what the price is based on.
-        Under maintenance it is refused, and what was taken for it is given back, unless it is `during_maintenance`
-        (an admin's test run, which is what maintenance is for)."""
+            during_maintenance=False, payer=None, note="", cap=True, priority=0):
+        """Queue a job and, when it costs something, charge it in the same transaction (Credits.charge, the one path):
+        the job and its charge are written together or not at all. `payer` (credits.Payer): who pays, decided by the
+        project; a job with a price and no payer is refused (nothing is charged to a person). `cap`: the person's limits
+        hold (False only for a Studio admin's run again). The credits are held for the job until it finishes or is
+        refunded (to the same payer). `seconds` is the length of the result asked for, which the price is based on.
+        Under maintenance it is refused, unless it is `during_maintenance` (an admin's test run, which is what
+        maintenance is for). priority: below 0 for background work (a batch's rows,
+        batch.ROW_PRIORITY), which every other waiting job goes ahead of."""
+        from .credits import _payer_needed
+        if cost and cost > 0:
+            _payer_needed(payer)   # before anything: no organization, no paid work (sharing.OLDER)
         closed = health.maintenance(self.db)
         if closed and not during_maintenance:
-            if cost:
-                self.credits.add(user_id, cost, "refund", note="Maintenance")
             raise Closed(closed["text"])
         stop = guardrails.stop_problem(self.db)   # the studio's stop (guardrails.py): no new work
         if stop:
-            if cost:
-                self.credits.add(user_id, cost, "refund", note="Studio stopped")
             raise HTTPException(503, stop)
+        from . import project_assets
+        refused = project_assets.job_problem(self.db, project_id, workflow_id, settings)   # a project's Assets makes assets only, no video
+        if refused:
+            raise HTTPException(409, refused)
         if moderation.refusal(self.db, user_id, settings):   # a prompt with words the studio does not make
-            if cost:
-                self.credits.add(user_id, cost, "refund", note="Prompt refused")
             raise HTTPException(400, "This prompt can't be made here. Change its words and try again.")
         # The turn it belongs to, for Langfuse: the one the agent planned it in (a plan's step carries it to its
         # approval), else the one queueing it now.
@@ -250,25 +365,49 @@ class JobManager:
             self.langfuse.item_score(settings["parent"], "retaken", 1, "retaken-{}".format(settings["parent"]))
         job_id = uuid.uuid4().hex[:12]
         plan, step = QUEUEING.get() or (None, None)   # a plan's step: recorded in the same write that queues it
-        self.db.run(
-            "INSERT INTO jobs (id, user_id, name, workflow, kind, settings, summary, status, est_seconds, cost, "
-            "credits_required, credits_reserved, seconds_requested, project_id, run, created, plan_id, plan_step) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (job_id, user_id, name, workflow_id, workflow_id.split("/", 1)[0], json.dumps(settings), summary,
-             est_seconds, cost, cost, cost, seconds, project_id, str(settings.get("run_of") or settings.get("run") or "")[:32], time.time(),
-             plan, step))
+        with self.db.transaction():
+            if cost and cost > 0:   # the payer's rows first (credits._lock), before anything here names them
+                self.credits.hold(payer)
+            # its organization deleted meanwhile: nothing more is made there (checked and filed in one transaction)
+            if project_id and self._org_gone(project_id):
+                raise HTTPException(409, "This project's organization was deleted.")
+            self.db.run(
+                "INSERT INTO jobs (id, user_id, name, workflow, kind, settings, summary, status, est_seconds, cost, "
+                "credits_required, credits_reserved, seconds_requested, project_id, run, created, plan_id, plan_step, org_id, priority) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (job_id, user_id, name, workflow_id, workflow_id.split("/", 1)[0], json.dumps(settings), summary,
+                 est_seconds, cost, cost, cost, seconds, project_id, str(settings.get("run_of") or settings.get("run") or "")[:32], time.time(),
+                 plan, step, payer.org_id if payer is not None else None, int(priority)))
+            if cost and cost > 0:   # the charge: limits, balance and event, with the job, in this one transaction
+                self.credits.charge(payer, cost, "generation", job_id=job_id, note=note, cap=cap)
+        if cost and cost > 0:
+            self.credits._changed(payer.org_id)   # once it is kept: its people's pages read the committed balance
         self._wake()
         self.notify(user_id)
         return job_id
 
-    def remove(self, user_id, job_id):
-        """Cancel a waiting or running job, or take a finished one off the list."""
-        job = self.db.one("SELECT id, user_id, status, cost FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id))
+    def remove(self, user_id, job_id, confirm=False):
+        """Cancel a waiting or running job, or take a finished one off the list. A paid model's job that was sent is
+        made and charged anyway: without `confirm` it raises StillCharged (STILL_CHARGED, for the person to answer);
+        with it, it stops waiting: the job leaves the list, is still followed, and its clip is filed in the library
+        when done. Its credits are not given back (it is charged), and the key's daily cap counts it."""
+        job = self.db.one("SELECT id, user_id, status, cost, provider FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id))
         if job is None:
             return False
+        if job["status"] in ("queued", "running") and paid_sent(job):
+            if not confirm:
+                raise StillCharged(STILL_CHARGED)
+            note = dict(note_of(job), let_go=True)
+            self.live.setdefault(job_id, {})["let_go"] = True
+            self.db.run("UPDATE jobs SET hidden = 1, provider = ? WHERE id = ?", (json.dumps(note), job_id))
+            self.notify(user_id)
+            return True
         if job["status"] == "queued":
-            self.db.run("UPDATE jobs SET status = 'cancelled', finished = ? WHERE id = ?", (time.time(), job_id))
-            self._refund(job)
+            # only while it is still waiting: a worker that took it meanwhile runs it (and settles it) instead
+            if self.db.change("UPDATE jobs SET status = 'cancelled', finished = ? WHERE id = ? AND status = 'queued'", (time.time(), job_id)):
+                self._refund(job)
+            else:
+                self.live.setdefault(job_id, {})["cancel"] = True
         elif job["status"] == "running":
             self.live.setdefault(job_id, {})["cancel"] = True  # the worker stops following it on its next look
         else:
@@ -278,18 +417,72 @@ class JobManager:
 
     async def run_forever(self, local=False):
         """Take the waiting jobs of one lane. There are two lanes, each with its own worker: the models' jobs, each given
-        a provider key as soon as one is free (_place_renders), and edits (`local`), one at a time, oldest first, which
-        are made on this machine and so never wait behind a model's job."""
+        a provider key as soon as one is free (_place_renders), and edits (`local`), one at a time on this machine,
+        oldest first, which never wait behind a model's job. While this machine's edit is running, an ordinary render
+        waiting behind it (a project film, a scene of one again, an export) may start with the second render machine
+        when it is switched on and free (render_machines.py: LUFI first, Zoro only when it answers and ComfyUI is idle
+        there); its render is made there, everything else of it here, and it falls back to this machine."""
         if not local:
             return await self._place_renders()
+        self._sweep_exports()
+        try:
+            await self._edit_lane()
+        finally:   # the worker stopped (the studio stops): so do the edits it started, as when it ran them itself
+            for task in list(self.editing):
+                task.cancel()
+
+    async def _edit_lane(self):
         while True:
             seen = self.woken   # before the look below: a wake after it is never lost
-            job = await self.db.aone("SELECT * FROM jobs WHERE status = 'queued' AND workflow LIKE 'edit/%' ORDER BY {} LIMIT 1".format(
-                QUEUE_ORDER))
-            if job is None:
+            taken = [j for j in self.edit_slots.values() if j is not None]
+            waiting = await self.db.aall("SELECT * FROM jobs WHERE status = 'queued' AND workflow LIKE 'edit/%' {}ORDER BY {} LIMIT {}".format(
+                "AND id NOT IN ({}) ".format(", ".join("?" * len(taken))) if taken else "", QUEUE_ORDER, EDIT_LOOK), tuple(taken))
+            if not waiting:
                 await self._idle(seen)
                 continue
-            await self._start(job, None, local=True)
+            if self.edit_slots["here"] is None:
+                self._edit_on(waiting[0], "here", None)
+                continue
+            if self.edit_slots["machine"] is None and await offload(render_machines.switched_on, self.db):
+                job = next((j for j in waiting if self._machine_may_make(j)), None)
+                if job is not None:
+                    machine = await render_machines.usable(self.db, self.router, lambda: self.edit_slots["here"] is not None)
+                    if machine is not None:
+                        self._edit_on(job, "machine", machine)
+                        continue
+                    await self._idle(seen, MACHINE_LOOK)   # it may be free in a moment (ComfyUI's queue, its health)
+                    continue
+            await self._idle(seen)
+
+    def _edit_on(self, job, slot, machine):
+        """Start an edit in one of the lane's slots, in a task of its own: on the second render machine (`machine`,
+        render_machines.MACHINE in that task alone) or on this one. The slot is free again, and the lane woken, when
+        it ends however it ends."""
+        self.edit_slots[slot] = job["id"]
+
+        async def run():
+            if machine is not None:
+                render_machines.MACHINE.set(machine)
+            try:
+                await self._start(job, None, local=True)
+            finally:
+                self.edit_slots[slot] = None
+                self._woke()
+        task = asyncio.ensure_future(run())
+        self.editing.add(task)
+        task.add_done_callback(self.editing.discard)
+
+    @staticmethod
+    def _machine_may_make(job):
+        """Whether an edit is an ordinary render the second machine can make: a project film (or a scene of one again)
+        as MP4, WebM or GIF, or an export that isn't PNG frames. (A WebGPU item is found later and renders here.)"""
+        try:
+            settings = json.loads(job["settings"]) if isinstance(job["settings"], str) else job["settings"]
+        except ValueError:
+            return False
+        if job["workflow"] == "edit/html":
+            return bool(settings.get("project_dir")) and not settings.get("frames") and settings.get("format") in ("mp4", "webm", "gif")
+        return job["workflow"] == exports.WORKFLOW and settings.get("format", "mp4") in render_machines.render_wire.FORMATS
 
     async def _place_renders(self):
         """The models' worker. Each look goes through the waiting jobs in queue order and starts every one that a key
@@ -384,12 +577,27 @@ class JobManager:
 
     async def _place_provider(self, job):
         """A provider's model: the key the router picks (providers/router.py), taken for this job at once. It waits
-        while every key that could is busy, resting or over its cap; it fails now when none ever could."""
+        while every key that could is busy, resting or over its cap; it fails now when none ever could. A paid job that
+        was sent before a restart goes back to the very key it was sent with (its idempotency key is that key's)."""
         model = provider_workflows.model_id_of(job["workflow"])
+        if paid_sent(job):
+            return await self._place_resumed(job, model)
         choice, problem = await offload(self.router.pick, model)
         if problem:
             return None, problem
         if choice is None:
+            return None, ""
+        self.router.take(choice, job["id"])
+        return {"name": choice["provider"]["name"], "choice": choice}, ""
+
+    async def _place_resumed(self, job, model):
+        """The key a paid job was sent with, taken again when it has room; PAID_KEY_GONE when it can't be used."""
+        key_id = note_of(job).get("key_id")
+        every = await offload(self.router.candidates, model)
+        choice = next((c for c in every if c["key"]["id"] == key_id), None)
+        if choice is None:
+            return None, PAID_KEY_GONE
+        if self.router.busy(key_id) >= self.router.allowed(choice["key"]):
             return None, ""
         self.router.take(choice, job["id"])
         return {"name": choice["provider"]["name"], "choice": choice}, ""
@@ -409,8 +617,14 @@ class JobManager:
         else:   # an edit: the machine it runs on, as the Pricing section names it (what it draws is costed by that name)
             found = await self.db.aone("SELECT name FROM servers WHERE renders = 0 AND active = 1 ORDER BY id LIMIT 1")
             name = found["name"] if found else ""
-        await self.db.arun("UPDATE jobs SET status = 'running', started = ?, server = ? WHERE id = ?",
-                    (job["started"], name, job["id"]))
+        # taken only while it still waits: one cancelled (and refunded) meanwhile is dropped, never run
+        if not await self.db.achange("UPDATE jobs SET status = 'running', started = ?, server = ? WHERE id = ? AND status = 'queued'",
+                                     (job["started"], name, job["id"])):
+            self.live.pop(job["id"], None)
+            if job.get("choice") is not None and self.router is not None:
+                self.router.release(job["choice"], job["id"])
+            self._woke()
+            return
         job["server"] = name
         await offload(self._notify_all_waiting, job["user_id"])
         if local:
@@ -550,16 +764,92 @@ class JobManager:
             print("The job could not be readied for Langfuse: {}".format(problem))
 
     def _refund(self, job):
-        """Give back what was held for a job that did not finish."""
-        self.credits.add(job["user_id"], job["cost"], "refund", job["id"])
-        self.db.run("UPDATE jobs SET credits_reserved = 0, credits_refunded = cost WHERE id = ?", (job["id"],))
+        """Give back what was held for a job that did not finish, once (whoever asks twice, the second finds it settled):
+        to the payer of its charge (its organization, even if the person left or the module was deleted since), on the
+        day and month of that charge (credits.refund). One transaction with the job's row."""
+        with self.db.transaction(), as_everyone():
+            row = self.db.one("UPDATE jobs SET credits_reserved = 0, credits_refunded = cost WHERE id = ? AND credits_refunded = 0 "
+                              "AND credits_consumed = 0 AND cost > 0 RETURNING cost, user_id, org_id, project_id, plan_id, created",
+                              (job["id"],))
+            if row is None:
+                return 0
+            charged = self.credits.original(job["id"], row["plan_id"])
+            top_id = None
+            if charged is not None:   # the module and project of the charge, even if the item moved or the module was deleted
+                org_id, project_id, at, top_id = charged["org_id"], charged["project_id"], charged["at"], charged["top_id"]
+            elif row["plan_id"]:   # a plan approved before this change: whoever its reservation was taken from
+                plan = self.db.one("SELECT org_id, approved, created FROM agent_plans WHERE id = ?", (row["plan_id"],))
+                org_id = plan["org_id"] if plan else None   # NULL: the person's own credits (closed again if closed)
+                project_id, at = row["project_id"], (plan and (plan["approved"] or plan["created"])) or row["created"]
+            else:   # queued before charges named their job: its own row says who paid, and when
+                org_id, project_id, at = row["org_id"], row["project_id"], row["created"]
+            given = self.credits.refund(org_id, row["user_id"], row["cost"], at, job_id=job["id"], project_id=project_id,
+                                        plan_id=row["plan_id"], top_id=top_id)
+        if org_id:
+            self.credits._changed(org_id)   # once it is kept
+        return given
 
     # ------------------------------------------------------------ one job
 
     async def _run_edit(self, job):
-        """An edit or a motion graphic, made on this machine. It reports no steps; a cancel stops it within a second."""
+        """An edit or a motion graphic, made on this machine. A long one reports its progress (edits.run's progress); a
+        cancel stops it within a second."""
+        if job["workflow"] in (premiere.WORKFLOW, exports.FRAMES):   # a ZIP for one download (PNG frames: exports.py)
+            return await self._run_premiere(job)
         live = self.live[job["id"]]
-        work = asyncio.ensure_future(edits.run(job, await offload(self.outputs.folder, job["user_id"]), self.db, self.node_path, self.tmp_dir))
+        await offload(self._still_as_paid, job)
+        # A motion project's film keeps the version of the project that made it (for its Premiere layers): its text
+        # files are copied as the render starts, and kept beside the film once it is filed
+        taken = None
+        if job["workflow"] == "edit/html" and job["settings"].get("project_dir") and not job["settings"].get("frames"):
+            try:
+                taken = await offload(layers.snapshot, job["settings"]["project_dir"], self.tmp_dir / "rendered-at-start" / job["id"])
+                if taken is not None:
+                    await offload(self._as_rendered, job, taken)
+            except (OSError, ValueError):
+                taken = None
+        try:
+            await self._edit_and_file(job, live, taken)
+        finally:
+            if taken:
+                shutil.rmtree(taken, ignore_errors=True)
+
+    @staticmethod
+    def _still_as_paid(job):
+        """A paid project film (charged by its length when it was queued: api/film.queue, batch.queue) is made only as
+        long as it was paid for: a project made longer while it waited (page_write, page_change) fails here, before
+        anything is drawn, and its credits are given back. MediaError with the words to say."""
+        settings = job["settings"]
+        if job["workflow"] != "edit/html" or not settings.get("project_dir") or settings.get("frames"):
+            return
+        if not (job.get("cost") or 0) > 0 or not job.get("seconds_requested"):
+            return
+        try:
+            seconds = motion.root_size(settings["project_dir"])[2]
+        except (OSError, ValueError):
+            return   # the render refuses a project with no readable length itself
+        if seconds > float(job["seconds_requested"]) + PAID_LENGTH_SLACK:
+            raise media.MediaError(LONGER_THAN_PAID.format(now=seconds, paid=float(job["seconds_requested"])))
+
+    def _as_rendered(self, job, taken):
+        """The copy kept beside a project film made the way it rendered: a batch row's values written in for good
+        (film_templates.bake) and the module's brand put in (brand.stage), so its Premiere layers carry them."""
+        from . import brand as brands, film_templates
+        if job["settings"].get("variables") is not None:
+            spec = film_templates.read_folder(job["settings"]["project_dir"])
+            film_templates.bake(taken, spec, job["settings"]["variables"])
+        if self.assets_dir is not None and job.get("project_id"):
+            found = brands.of_module(self.db, job["user_id"], job["project_id"], self.assets_dir)
+            if found:
+                brands.stage(taken, found)
+
+    async def _edit_and_file(self, job, live, taken):
+        def progress(step, steps, words):   # a long op's progress (the cutout's frames), shown with the job
+            live.update(step=step, steps=steps, node=words)
+            self.notify(job["user_id"])
+
+        work = asyncio.ensure_future(edits.run(job, await offload(self.outputs.folder, job["user_id"]), self.db, self.node_path, self.tmp_dir,
+                                               progress, assets_dir=self.assets_dir, outputs=self.outputs))
         while not work.done():
             await asyncio.wait([work], timeout=1)
             if live.get("cancel") and not work.done():
@@ -573,9 +863,109 @@ class JobManager:
         for target, kind, ctx in made:
             # An op that makes several files names each (a keyframe's time) and may keep each in the run (save_to).
             name, keep_path, keep = ctx.pop("_name", None), ctx.pop("_keep_at", None), ctx.pop("_keep", None)
+            # whether it has a sound track (the canvas's sound button): the edit's own probe says it; an edit that made
+            # its file without one (a motion page drawn to video) is probed here, once
+            if kind == "video" and not isinstance(ctx.get("audio"), bool):
+                ctx["audio"] = bool((await media.probe(target)).get("audio"))
             item_id = await offload(self._record, job, kind, target, ctx, name)
+            if item_id and kind == "video" and taken:
+                try:
+                    await offload(layers.keep_snapshot, await offload(self.outputs.folder, job["user_id"]), item_id, taken)
+                except OSError:   # the film is filed either way; its layers then use today's project
+                    pass
             if keep_path and item_id:
                 await offload(edits.keep_at, self.db, job, item_id, keep_path, keep)
+
+    async def _run_premiere(self, job):
+        """An export for Premiere (premiere.py), made here in the background with its steps shown: a ZIP kept for one
+        download, for its owner only, until it is downloaded, the next export or EXPORT_KEPT seconds. Costs nothing."""
+        live = self.live[job["id"]]
+        owner, settings = job["user_id"], job["settings"]
+        folder = (await offload(self.outputs.folder, owner)).resolve()
+        cache = {}
+
+        async def lookup(key):
+            if key not in cache:
+                with as_everyone():
+                    row = await self.db.aone("SELECT id, name, filename, workflow, kind, settings, context, project_id, "
+                                             "user_id FROM generations WHERE id = ? AND user_id = ?", (int(key), owner))
+                    if row and not await offload(sharing.item_role, self.db, owner, row):   # an organization they left
+                        row = None
+                if not row:
+                    raise premiere.ExportError(f"Item {key} is unavailable. Only the owner can export its source files.")
+                path = (folder / row["filename"]).resolve()
+                if not path.is_relative_to(folder) or not path.is_file():
+                    raise premiere.ExportError(f"The source file for {row['name']} is missing.")
+                if row["kind"] not in ("video", "audio", "image") or not re.fullmatch(r"\.[A-Za-z0-9]{1,8}", path.suffix):
+                    raise premiere.ExportError("A source is not a supported media file.")
+                cache[key] = dict(row, settings=json.loads(row["settings"]), context=json.loads(row["context"]), path=path)
+            return cache[key]
+
+        def progress(step, steps, words):
+            live.update(step=step, steps=steps, node=words)
+            self.notify(owner)
+
+        self.tmp_dir.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="scene-premiere-", dir=self.tmp_dir))
+        kept = self.tmp_dir / "premiere-layers" / str(owner)
+        kept.mkdir(parents=True, exist_ok=True)
+        frames = job["workflow"] == exports.FRAMES
+        if frames:   # PNG frames of a page film: made again from its page, packed in one ZIP (exports.py)
+            async def brand_of(row):
+                from . import brand as brands
+                if self.assets_dir is None or not row.get("project_id"):
+                    return None
+                return await offload(brands.of_module, self.db, owner, row["project_id"], self.assets_dir)
+            task = asyncio.ensure_future(exports.frames_job(work, int(settings["item"]), lookup, settings, progress, folder,
+                                                            self.node_path, brand_of))
+        else:
+            task = asyncio.ensure_future(premiere.build(work, int(settings["item"]), lookup, settings.get("mode", "layers"), progress,
+                                                        owner_folder=folder, node=self.node_path, cache=kept))
+        try:
+            while not task.done():
+                await asyncio.wait([task], timeout=1)
+                if live.get("cancel") and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    raise Cancelled()
+            result = task.result()
+        except premiere.ExportError as problem:
+            shutil.rmtree(work, ignore_errors=True)
+            raise JobError(str(problem))
+        except (KeyError, TypeError, ValueError, OverflowError, IndexError):
+            shutil.rmtree(work, ignore_errors=True)
+            raise JobError("The saved edit has incomplete timing information.")
+        except BaseException:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
+        target = cache[int(settings["item"])]
+        size = (work / (exports.ZIP if frames else "Premiere.zip")).stat().st_size
+        kind = "-frames.zip" if frames else "-Premiere.zip"   # each kind its own slot: frames never drop a Premiere ZIP
+        for token, entry in list(self.premiere.items()):   # the newest export of a person is kept, not older ones
+            if entry[0] == owner and str(entry[2]).endswith(kind):
+                self._forget_premiere(token)
+        token = secrets.token_urlsafe(24)
+        self.premiere[token] = (owner, work, re.sub(r"[^\w.-]+", "_", target["name"])[:80] + ("-frames.zip" if frames else "-Premiere.zip"),
+                                tuple(cache), size, job["id"])
+        self.premiere_done[job["id"]] = dict(result, size=size, url="/api/premiere/" + token, item=target["id"])
+        try:
+            asyncio.get_running_loop().call_later(EXPORT_KEPT, self._forget_premiere, token)
+        except RuntimeError:
+            pass
+        job["summary"] = "{} · ready, {:.1f} MB".format(job["summary"], size / 1024 ** 2)
+        await self.db.arun("UPDATE jobs SET summary = ? WHERE id = ?", (job["summary"], job["id"]))
+
+    def _sweep_exports(self):
+        """Export folders and render-start copies left by a studio that stopped: nothing refers to them now."""
+        for pattern in ("scene-premiere-*", "rendered-at-start"):
+            for left in self.tmp_dir.glob(pattern) if self.tmp_dir.is_dir() else []:
+                shutil.rmtree(left, ignore_errors=True)
+
+    def _forget_premiere(self, token):
+        entry = self.premiere.pop(token, None)
+        if entry:
+            self.premiere_done.pop(entry[5], None)
+            shutil.rmtree(entry[1], ignore_errors=True)
 
     async def _captions(self, job):
         """Write the structured caption this job needs (an image model such as Ideogram is trained on them), and those of
@@ -583,16 +973,31 @@ class JobManager:
         it run one after another with the image model loaded. A caption that cannot be written fails its own job only."""
         live = self.live[job["id"]]
         with as_everyone():
-            rows = await self.db.aall("SELECT id, user_id, settings FROM jobs WHERE status = 'queued' AND settings::text LIKE ?", ('%"caption": {%',))
-        todo = [(job["id"], job["settings"])] + [(r["id"], json.loads(r["settings"])) for r in rows if r["id"] != job["id"]]
+            rows = await self.db.aall("SELECT id, user_id, org_id, project_id, settings FROM jobs WHERE status = 'queued' AND settings::text LIKE ?", ('%"caption": {%',))
+            roles = {r["id"]: r["role"] for r in await self.db.aall(
+                "SELECT id, role FROM users WHERE id = ANY(?)", ([job["user_id"], *{r["user_id"] for r in rows}],))}
+        todo = [(job["id"], job["settings"], job["user_id"], job.get("org_id"), job.get("project_id"))] + [
+            (r["id"], json.loads(r["settings"]), r["user_id"], r["org_id"], r["project_id"]) for r in rows if r["id"] != job["id"]]
         live["node"] = "Writing the caption…"
         self.notify(job["user_id"])
         if self.agent is None:
             raise JobError("This model needs a structured caption, which the agent writes, and there is no agent here.")
-        for job_id, settings in todo:
+        payer_before = claude.PAYER.get()
+        try:
+            await self._caption_each(todo, roles, job)
+        finally:
+            claude.PAYER.set(payer_before)   # the worker's next job starts with no payer of this one's
+        live["node"] = ""
+
+    async def _caption_each(self, todo, roles, job):
+        for job_id, settings, owner, org_id, project_id in todo:
             rule = settings.get("caption")
             if not isinstance(rule, dict):
                 continue
+            # written for the job's own user: a Claude subscription only serves its owner (claude_accounts.for_work)
+            claude.CALLER.set({"id": owner, "role": roles.get(owner) or ""})
+            # ...and paid for by the job's saved payer, whose job was charged already (payer.py: no balance asked again)
+            claude.PAYER.set(Payer(org_id, owner, project_id, prepaid=True) if org_id else None)
             try:
                 caption = await self.agent.caption(rule["template"], str(settings.get("prompt") or ""), str(rule.get("ratio") or "auto"))
             except AgentError as error:
@@ -603,7 +1008,6 @@ class JobManager:
             settings.pop("caption", None)
             with as_everyone():
                 await self.db.arun("UPDATE jobs SET settings = ? WHERE id = ?", (json.dumps(settings), job_id))
-        live["node"] = ""
 
     async def _run(self, job):
         if edits.is_edit(job["workflow"]):
@@ -613,14 +1017,16 @@ class JobManager:
         return await self._run_provider(job, self.live[job["id"]])
 
     async def _run_provider(self, job, live):
-        """A provider's model (providers/workflows.py), made by its provider over the Scene Provider API v1 (or by the
-        tools on this PC, which answer the same way): the graph is built as any workflow's and its provider node is the
-        job's `input`; its files are uploaded, the job started with an Idempotency-Key of this job (a retry never pays
+        """A provider's model (providers/workflows.py), made by its provider (its adapter answers as contract.py
+        reads): the graph is built as any workflow's and its provider node is the job's `input`; its files are
+        uploaded, the job started with an idempotency key of this job (a retry never pays
         twice), followed until it ends, and its outputs fetched and filed. The router fails over to another key or
         provider only before the job has started there: once it started, a problem ends this job (and its credits come
         back). A long video of several clips is a chain (_run_provider_chain)."""
         wf = await self.catalog.load(job["workflow"])
         settings = await self._clean_voice_here(job, live, wf)
+        # a job queued before a default changed is made as it was priced (Task 9: MiniMax H3's quality)
+        workflows.pin_options(workflows.describe(wf), settings)
         clips = workflows.clip_count(workflows.describe(wf), settings)
         live["provider"] = True
         if clips > 1:
@@ -645,6 +1051,7 @@ class JobManager:
                 made.update(width=found["width"], height=found["height"])
             if kind == "video":
                 made["fps"] = await media.frame_rate(target)
+                made["audio"] = bool(found.get("audio"))   # whether it has a sound track: the canvas's sound button
             # Several files of one job (a voice and the music, a transcript and its subtitles): each named by what it is
             label = _label_of_output(out, suffix) if len(outputs) > 1 else ""
             await offload(self._record, job, kind, target, dict(made, output=label) if label else made,
@@ -661,20 +1068,31 @@ class JobManager:
         them (the [bracketed] cues in the text still direct the delivery).
         A clip the provider's content filter flags goes up the ladder (FILTER_LADDER): the same twice more (it often
         passes), then without its sound, then on a stand-in model (FILTER_STAND_IN); after that it fails and says so."""
-        plain, rung, sound_off, model = False, 0, False, None
+        plain, rung, sound_off, model, speakers_off = False, 0, False, None, False
         while True:
             try:
                 found = await self._provider_clip_once(job, live, wf, settings, clip, plain=plain, rung=rung,
-                                                       sound_off=sound_off, model=model)
+                                                       sound_off=sound_off, model=model, speakers_off=speakers_off)
             except (provider_base.ProviderError, provider_base.RequestProblem) as error:
                 if not plain and (STYLE_REFUSED in str(error) or getattr(error, "code", "") == STYLE_REFUSED):
                     print("Job {}: the voice takes no style instructions; asked again without them.".format(job["id"]))
                     plain = True
                     continue
+                if not speakers_off and provider_workflows.is_comfy(wf) and NO_SPEAKERS.search(str(error)):
+                    print("Job {}: ComfyUI can't label speakers ({}); asked again without them.".format(job["id"], str(error)[:200]))
+                    live["node"] = "Speaker labels aren't available on the server: transcribing without them"
+                    self.notify(job["user_id"])
+                    speakers_off = True
+                    continue
                 if not flagged(error):
                     raise
                 if live.get("cancel"):
                     raise Cancelled()
+                if (wf["profile"].get("provider") or {}).get("limits", {}).get("once"):
+                    raise   # made in one call (ElevenLabs): no second try, no other model
+                if (wf["profile"].get("provider") or {}).get("limits", {}).get("paid"):
+                    # every try of a paid model costs money: a blocked prompt or video fails once, in plain words
+                    raise provider_base.RequestProblem(openrouter.BLOCKED, code="content_filter") from error
                 step = await self._next_rung(job, wf, rung, sound_off, model, settings)
                 if step is None:
                     raise provider_base.RequestProblem(filter_gave_up(job.get("name"), rung, sound_off, model)) from error
@@ -685,6 +1103,8 @@ class JobManager:
                 continue
             if sound_off or model:   # what was given up to get it made, kept with it for the agent and the user
                 found[1]["content_filter"] = made_how(sound_off, model)
+            if speakers_off:
+                found[1]["speakers_off"] = SPEAKERS_OFF
             return found
 
     async def _next_rung(self, job, wf, rung, sound_off, model, settings):
@@ -735,12 +1155,15 @@ class JobManager:
     async def _stand_in(self, model_id, capability):
         """The first of FILTER_STAND_IN's models for this one that a key offers now, or None."""
         for other in FILTER_STAND_IN.get(model_id, ()):
+            if other in openrouter.MODELS:   # a paid model is never a stand-in: every clip on it costs real money
+                continue
             wid = provider_workflows.workflow_id(capability, other)
             try:
-                if wid and await self.catalog.load(wid):
-                    return other
+                found = await self.catalog.load(wid) if wid else None
             except Exception:   # not offered now: the next one
                 continue
+            if found and not (((found.get("profile") or {}).get("provider") or {}).get("limits") or {}).get("paid"):
+                return other
         return None
 
     def _voice_before(self, job, wf):
@@ -763,12 +1186,18 @@ class JobManager:
                 return voice
         return ""
 
-    async def _provider_clip_once(self, job, live, wf, settings, clip=None, plain=False, rung=0, sound_off=False, model=None):
+    async def _provider_clip_once(self, job, live, wf, settings, clip=None, plain=False, rung=0, sound_off=False, model=None,
+                                  speakers_off=False):
         """One try (see _provider_clip): rung, the try of the content filter's ladder (each a request of its own);
-        sound_off, the clip asked without its sound; model, a stand-in model asked instead of the job's own."""
+        sound_off, the clip asked without its sound; model, a stand-in model asked instead of the job's own;
+        speakers_off, a ComfyUI transcript asked without speaker labels."""
         provider = wf["profile"]["provider"]
         graph, ctx = workflows.build_prompt(wf, dict(settings, clips=1))
-        inputs = provider_workflows.provider_input(wf, graph)
+        comfy = provider_workflows.is_comfy(wf)
+        if comfy and speakers_off:
+            graph = without_speakers(graph)
+        # A ComfyUI workflow's job is the graph itself (providers/comfyui.py); a model's is its ProviderJob node's inputs.
+        inputs = {"graph": graph} if comfy else provider_workflows.provider_input(wf, graph)
         if "language_code" in inputs:   # "English", "en" -> en-IN: the provider takes a language and region
             inputs["language_code"] = provider_router.language_tag(inputs["language_code"])
             if not inputs["language_code"]:
@@ -789,7 +1218,7 @@ class JobManager:
         self.notify(job["user_id"])
 
         tries = int((job.get("settings") or {}).get("not_ready_tries") or 0) if isinstance(job.get("settings"), dict) else 0
-        key = provider_v1.idempotency_key(job["id"], clip, tries + (1000 if plain else 0) + 100 * rung)   # a re-try is a new request
+        key = provider_contract.idempotency_key(job["id"], clip, tries + (1000 if plain else 0) + (2000 if speakers_off else 0) + 100 * rung)   # a re-try is a new request
         if sound_off and "sound" in inputs:
             inputs["sound"] = False
         model_id = provider["model"]
@@ -797,16 +1226,72 @@ class JobManager:
             inputs = await self._inputs_for(model, provider.get("capability"), inputs)
             model_id = model
 
+        paid = bool((provider.get("limits") or {}).get("paid"))
+        # "once": made in one call with no idempotency key (ElevenLabs; OpenRouter's pictures, which are paid as well)
+        once = bool((provider.get("limits") or {}).get("once"))
+        saved = note_of(job) if paid else {}
+        resuming = bool(saved.get("sent")) and saved.get("idempotency") == key
+        # When the job was first sent: its links (provider_links) are made from it, so after a restart they are the same
+        # links and the job is sent again with the identical body.
+        links_at = saved.get("links_at") if resuming and isinstance(saved.get("links_at"), (int, float)) else int(time.time())
+        linked = []
+
         async def attempt(choice):
             adapter = await offload(self.router.adapter, choice["provider"])
-            sent = await self._provider_files(adapter, choice["secret"], inputs)
+            if not resuming:   # a new send to a paid API: only for the job's saved payer (sent again to get its id: not new)
+                await paid_lock(self, job, adapter)
+            if comfy:
+                sent = {"graph": await self._comfy_files(adapter, choice["secret"], inputs["graph"], settings)}
+            else:
+                sent = await self._provider_files(adapter, choice["secret"], inputs, model_id, job, links_at, linked)
+            if paid:
+                if live.get("cancel"):   # cancelled before it was sent: nothing is charged anywhere
+                    live["charged"] = False
+                    raise Cancelled()
+                # The "sent" mark, saved before the call: after a restart the job is followed again, not failed
+                mark = dict(choice.described(), paid=True, sent=True, idempotency=key, sent_at=time.time(), links_at=links_at,
+                            **({"links": list(linked)} if linked else {}))
+                if once:   # a picture: never sent again, and a restart fails it with a refund (__init__)
+                    mark["once"] = True
+                job["provider"] = mark
+                await self.db.arun("UPDATE jobs SET provider_key = ?, provider = ? WHERE id = ?",
+                                   (choice["key"]["id"] if choice["key"]["id"] > 0 else None, json.dumps(mark), job["id"]))
+                try:
+                    started = await adapter.start(choice["secret"], model_id, sent, metadata, key)
+                except (provider_base.KeyProblem, provider_base.ProviderProblem) as problem:
+                    if resuming:   # sent before: never to another key or provider (that could charge twice)
+                        raise provider_base.RequestProblem(openrouter.MAY_HAVE_STARTED, code="may_have_started") from problem
+                    raise
+                return adapter, started
+            if once:
+                # Made in one call with no idempotency key: marked sent before it, so a restart fails it, never sends it
+                mark = dict(choice.described(), once=True, sent=True, sent_at=time.time())
+                job["provider"] = mark
+                await self.db.arun("UPDATE jobs SET provider_key = ?, provider = ? WHERE id = ?",
+                                   (choice["key"]["id"] if choice["key"]["id"] > 0 else None, json.dumps(mark), job["id"]))
             started = await adapter.start(choice["secret"], model_id, sent, metadata, key)
             return adapter, started
 
-        (adapter, started), choice = await self.router.run(model_id, attempt, job_id=job["id"], first=None if model else job.get("choice"))
+        if resuming and saved.get("job") and job.get("choice") is not None:
+            # sent before the restart and its id saved: followed by that id on the same key, never sent again
+            choice = await offload(self.router.with_secret, job["choice"])
+            adapter = await offload(self.router.adapter, choice["provider"])
+            started = {"id": saved["job"], "request_id": saved.get("request_id") or "", "quote": saved.get("quote")}
+            print("Job {}: following the provider's job {} again after a restart.".format(job["id"], saved["job"]))
+        else:
+            (adapter, started), choice = await self.router.run(model_id, attempt, job_id=job["id"],
+                                                               first=None if model else job.get("choice"))
         job["choice"] = choice
         note = dict(choice.described(), job=started["id"], request_id=started.get("request_id") or "",
                     quote=started.get("quote"), test=bool(started.get("test")))
+        if linked or saved.get("links"):   # the files a provider fetched by link (provider_links), for admins
+            note.update(links=linked or saved.get("links"), links_at=links_at)
+        if paid:   # the id saved at once: a restart from here follows it
+            note.update(paid=True, sent=True, idempotency=key, sent_at=saved.get("sent_at") or time.time(), links_at=links_at,
+                        let_go=bool(saved.get("let_go") or live.get("let_go")))
+            live["paid_sent"] = True
+        if once:
+            note.update(once=True, sent=True)
         if clip:
             earlier = job.get("provider_note") or {}
             note["clips"] = list(earlier.get("clips") or []) + [{"clip": clip, "job": started["id"]}]
@@ -830,7 +1315,16 @@ class JobManager:
                 live["node"] = str(answer["message"])[:120]
             self.notify(job["user_id"])
 
-        answer = await adapter.follow(choice["secret"], started["id"], progress, lambda: bool(live.get("cancel")), RENDER_MOST)
+        # A paid job is followed to its end whatever happens here: a cancel after it was sent only stops waiting (remove)
+        answer = await adapter.follow(choice["secret"], started["id"], progress,
+                                      None if paid else (lambda: bool(live.get("cancel"))), RENDER_MOST)
+        if isinstance(answer.get("cost_usd"), (int, float)):   # what the provider charged, in US dollars (admins only)
+            note["cost_usd"] = answer["cost_usd"]
+        if isinstance(answer.get("character_cost"), (int, float)):   # ElevenLabs credits it counted (admins only)
+            note["character_cost"] = answer["character_cost"]
+            await offload(registry.spent_eleven, self.db, choice["key"]["id"], answer["character_cost"])
+        if paid and live.get("let_go"):   # the person stopped waiting while it was made (remove)
+            note["let_go"] = True
         cost = answer.get("cost") if not answer.get("studio_cancelled") else None   # cost_of'd by status()
         if clip:
             note["clips"][-1]["cost"] = cost
@@ -843,7 +1337,7 @@ class JobManager:
             live["charged"] = bool(answer.get("charged", True))
             raise Cancelled()
         if answer.get("status") == "failed":
-            raise provider_v1.job_problem(answer)
+            raise provider_contract.job_problem(answer)
         if answer.get("status") != "succeeded":
             raise provider_base.RequestProblem("The provider cancelled the job.")
         return (adapter, choice, started, answer), ctx
@@ -896,7 +1390,7 @@ class JobManager:
             target = folder / (stem + ".mp4")
             await media.join(parts, target)
         found = await media.probe(target)
-        made = dict(full_ctx, fps=await media.frame_rate(target))
+        made = dict(full_ctx, fps=await media.frame_rate(target), audio=bool(found.get("audio")))
         if found.get("width"):
             made.update(width=found["width"], height=found["height"])
         await offload(self._record, job, "video", target, made)
@@ -904,7 +1398,7 @@ class JobManager:
     async def _clean_voice_here(self, job, live, wf):
         """A provider's job (a lip sync) whose voice track has music, effects or other people under the voice, and asks
         for it to be taken out ("clean_voice"): the voice is separated first by whichever provider offers separate_voice
-        through the router (Studio_automation's key, or On this PC where it is set up), and its voice track becomes
+        through the router, and its voice track becomes
         the voice alone, kept as a reference file of its own. The job keeps its own settings, so making it again cleans
         the original track again. None offers it: the job fails with NO_CLEAN_VOICE."""
         settings = job["settings"]
@@ -934,7 +1428,7 @@ class JobManager:
                 raise provider_base.RequestProblem(NO_CLEAN_VOICE)
             if choice is not None:
                 break
-            # Busy because this very job holds the key (one Studio_automation key for the lip sync and the separation,
+            # Busy because this very job holds the key (one key for the lip sync and the separation,
             # one job at a time): the separation runs on it, before the lip sync, without counting it twice.
             first = next((c for c in await offload(self.router.candidates, CLEAN_VOICE) if own.get("id") is not None
                           and c["key"]["id"] == own["id"] and self.router.why_not(c) == "full"), None)
@@ -949,10 +1443,11 @@ class JobManager:
         data = await offload(self.storage.read_bytes, REFERENCES, name)
         metadata = await offload(self._who, job)
         tries = int((job.get("settings") or {}).get("not_ready_tries") or 0) if isinstance(job.get("settings"), dict) else 0
-        key = provider_v1.idempotency_key(job["id"], None, tries) + "-clean-voice"
+        key = provider_contract.idempotency_key(job["id"], None, tries) + "-clean-voice"
 
         async def attempt(armed):
             adapter = await offload(self.router.adapter, armed["provider"])
+            await paid_lock(self, job, adapter)
             sent = await adapter.upload(armed["secret"], name=name, data=data)
             return adapter, await adapter.start(armed["secret"], CLEAN_VOICE, {"audio": sent}, metadata, key)
 
@@ -961,8 +1456,7 @@ class JobManager:
         except provider_router.NoProvider:
             raise provider_base.RequestProblem(NO_CLEAN_VOICE)
         try:
-            here = choice["provider"]["kind"] == provider_router.LocalTools.kind
-            live["node"] = "Taking the voice out of the music ({})".format("on this PC" if here else choice["provider"]["name"])
+            live["node"] = "Taking the voice out of the music ({})".format(choice["provider"]["name"])
             self.notify(job["user_id"])
             print("Job {}: the voice taken out on {} (key {}), the provider's job {}.".format(
                 job["id"], choice["provider"]["name"], choice["key"]["label"], started["id"]))
@@ -971,7 +1465,7 @@ class JobManager:
                 live["charged"] = bool(answer.get("charged", True))
                 raise Cancelled()
             if answer.get("status") == "failed":
-                raise provider_v1.job_problem(answer)
+                raise provider_contract.job_problem(answer)
             if answer.get("status") != "succeeded":
                 raise provider_base.RequestProblem("The provider cancelled the voice separation.")
             outputs = [o for o in answer.get("outputs") or [] if isinstance(o, dict)]
@@ -989,9 +1483,13 @@ class JobManager:
             if holder is not None:
                 self.router.release(choice, holder)
 
-    async def _provider_files(self, adapter, secret, inputs):
+    async def _provider_files(self, adapter, secret, inputs, model_id=None, job=None, links_at=None, linked=None):
         """The job's `input` with each file ({"file": the studio's name}) uploaded to the provider and given as its
-        file id. The files are the studio's own copies (references.keep_reference)."""
+        file id. The files are the studio's own copies (references.keep_reference). A file the provider fetches only from
+        a public address (the adapter's link_mode "must": OpenRouter's videos and most voice tracks) is given as a
+        short-lived link to it instead (provider_links), its name added to `linked`; so is one the provider would rather
+        fetch ("prefer": the reference pictures and frames of OpenRouter's video models, which would make the request too
+        large) when the studio has a public https address."""
         async def one(value):
             if isinstance(value, list):
                 return [await one(v) for v in value]
@@ -1000,13 +1498,45 @@ class JobManager:
             name = value["file"]
             if not await offload(kept_reference, self.storage, name):
                 raise provider_base.RequestProblem("The file {} is missing: add it to the job again.".format(name))
+            mode = adapter.link_mode(model_id, value.get("kind")) if job is not None else None
+            if mode == "prefer" and not provider_links.public_base(self.public_url):
+                mode = None   # no public address: the file goes inside the request, as before
+            if mode:
+                if value.get("kind") == "image":   # a very large picture is linked as a smaller copy (the same every time)
+                    smaller = adapter.linked_copy(name, await offload(self.storage.read_bytes, REFERENCES, name))
+                    if smaller:
+                        name = await keep_reference(self.storage, re.sub(r"^scene_[0-9a-f]{10}_", "", name).rsplit(".", 1)[0] + ".jpg", smaller)
+                url = provider_links.link(self.public_url, job["id"], name, links_at, adapter.model_name(model_id))
+                if linked is not None and name not in linked:
+                    linked.append(name)
+                print("Job {}: a link to its file {} made for the provider, open while the job runs (at most {} h).".format(
+                    job["id"], name, provider_links.LIFE // 3600))
+                return url
             data = await offload(self.storage.read_bytes, REFERENCES, name)
             return await adapter.upload(secret, name=name, data=data)
         return {name: await one(value) for name, value in inputs.items()}
 
+    async def _comfy_files(self, adapter, secret, graph, settings):
+        """A ComfyUI graph with each of the job's reference files (the studio's names, in its loader nodes) uploaded to
+        the server and named as the server stored it."""
+        names = {str(ref["comfy_name"]) for ref in (settings.get("refs") or {}).values()
+                 if isinstance(ref, dict) and ref.get("comfy_name")}
+        sent, graph = {}, copy.deepcopy(graph)
+        for node in graph.values():
+            for key, value in (node.get("inputs") or {}).items():
+                if not isinstance(value, str) or value not in names:
+                    continue
+                if value not in sent:
+                    if not await offload(kept_reference, self.storage, value):
+                        raise provider_base.RequestProblem("The file {} is missing: add it to the job again.".format(value))
+                    data = await offload(self.storage.read_bytes, REFERENCES, value)
+                    sent[value] = await adapter.upload(secret, name=value, data=data)
+                node["inputs"][key] = sent[value]
+        return graph
+
     def _who(self, job):
         """The metadata sent with each call to a provider: who the job is for and where it was made, {"scene":
-        {"user", "project", "module", "job"}} (what it lacks left out). Studio_automation logs, limits and sorts its
+        {"user", "project", "module", "job"}} (what it lacks left out). A provider may log, limit and sort its
         jobs by it. A module is a project with a parent (its canvas); a job on a project's own canvas is in the
         project's main canvas, named as the canvas is."""
         scene = {"job": {"id": job["id"], "name": job.get("name") or ""}}
@@ -1060,6 +1590,14 @@ class JobManager:
             placement.place(self.db, job, item_id)
         # A step the agent planned as something to reuse ("keep": a character called Maya) goes into shared memory.
         keep = (job.get("settings") or {}).get("keep")
+        if item_id and self.assets_dir and job.get("project_id"):
+            from . import project_assets   # made in a project's Assets: every result is an asset there, in its group
+            try:
+                if project_assets.is_assets(self.db, job["project_id"]):
+                    project_assets.keep_result(self.db, self.assets_dir, job, item_id, target, kind)
+                    keep = None
+            except OSError:
+                keep = None   # the result is in the library either way
         if keep and item_id and self.assets_dir:
             try:
                 memory.keep_made(self.db, self.assets_dir / str(job["user_id"]), job["user_id"], item_id, target, kind, keep)

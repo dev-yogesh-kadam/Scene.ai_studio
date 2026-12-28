@@ -7,6 +7,7 @@ import { Spring, project, tracker } from '../common/motion/spring';
 import { classesOf } from '../common/cx';
 import css0 from './Toasts.module.css';
 import css1 from './sections/jobs/JobDrawer.module.css';
+import { Icon } from '../common/components/Icon/Icon';
 const css = classesOf(css0, css1);
 
 export type ToastNote = { id: number; level: string; text: string };
@@ -99,7 +100,7 @@ function Toast({ note, onOpen, onGone }: { note: ToastNote; onOpen: () => void; 
         <span>{note.text}</span>
       </button>
       <button className="icon-btn" aria-label="Close" onClick={() => away()}>
-        ×
+        <Icon name="close" />
       </button>
     </div>
   );

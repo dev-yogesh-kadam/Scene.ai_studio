@@ -23,7 +23,7 @@ export function site({ name, port, backend }: Site): UserConfig {
       assetsDir: '_app', // the folder the backend serves the build's hashed files from (main.py, BUILT_FOLDERS)
       assetsInlineLimit: 0, // no data: URLs: the page's policy allows fonts from this site only
       cssMinify: 'lightningcss',
-      chunkSizeWarningLimit: 600, // Three.js (the landing's 3D set, ~510 kB) is a chunk of its own, loaded only when idle
+      chunkSizeWarningLimit: 600,
 
       sourcemap: name === 'console', // the studio's port is the public one: no source maps there
       rolldownOptions: { input: `${name}.html` },

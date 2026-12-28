@@ -2,7 +2,7 @@
 
 The rule they keep: the model only proposes; the server checks and prices; nothing runs until Approve, and nothing
 costs more than was approved. Each guardrail is a small function here, called by a one-line hook where the work
-happens (credits.cap_problem, studio.price, plans.approve, claude.converse, the agent's route), so the limits are
+happens (credits.check, studio.price, plans.approve, claude.converse, the agent's route), so the limits are
 read and changed in one module and tested in tests/test_guardrails.py.
 
 What an admin sets lives in the `settings` table (read through db.setting, so a change reaches every process at once,
@@ -13,9 +13,12 @@ with no restart):
 - guard_plan_max: the most credits one plan may reserve at its approval. 0: no limit.
 - guard_run_max: the most credits the renders of one run (a long skill's run) may cost together. 0: no limit.
 - guard_job_seconds: the longest result one job may be priced for, in seconds (3600).
-- guard_sessions_per_user: the live Claude sessions one user may hold at once, of claude.LIVE (3).
+- guard_sessions_per_user: the live Claude sessions one user may hold at once (default 3, of claude.LIVE = 10).
 - guard_tool_calls: the most tool calls the agent may make while answering one message (200).
 - guard_turn_seconds: the longest one message to the agent's live session may take (3600).
+- guard_pictures_call, guard_pictures_message: the most pictures the agent is given to see in one tool's result (8),
+  and while answering one message (40) (sight.py: look's "see", a render's stills and sheets). Past them it is told
+  so in words, and given none.
 - creative_big_job_credits: a plan priced above this is a big job (agent.big_job): it gets the brief, the concept, the
   stills first and the automatic second opinion (600). 0: a big job by its number of shots alone.
 - content_check_mode: what the content check (content_check.py) does with a plan it flags: off, warn (a note on the
@@ -37,6 +40,8 @@ import time
 
 from fastapi import HTTPException
 
+from . import units
+
 # ---------------------------------------------------------------- the settings
 
 DEFAULTS = {
@@ -46,6 +51,8 @@ DEFAULTS = {
     "guard_sessions_per_user": 3,
     "guard_tool_calls": 200,
     "guard_turn_seconds": 3600,
+    "guard_pictures_call": 8,
+    "guard_pictures_message": 40,
     "creative_big_job_credits": 600,
 }
 # What each may be set to: (lowest, highest). 0 is "no limit" where the lowest is 0.
@@ -56,13 +63,17 @@ RANGES = {
     "guard_sessions_per_user": (1, 50),
     "guard_tool_calls": (5, 5_000),
     "guard_turn_seconds": (60, 86_400),
+    "guard_pictures_call": (1, 20),
+    "guard_pictures_message": (1, 200),
     "creative_big_job_credits": (0, 10_000_000),
 }
+CREDIT_LIMITS = ("guard_plan_max", "guard_run_max", "creative_big_job_credits")   # in stored units, said in credits (Task 8)
 # Seconds a tool may run before the agent is told it was stopped: the film operations wait up to FILM_WAIT (900 s) for
-# their job, and a tool that asks a model (page_build, second_opinion) waits up to claude_timeout (600 s).
+# their job, and a tool that asks a model (second_opinion) waits up to claude_timeout (600 s); page_build's writer up to
+# agent.BUILD_SECONDS (900 s), inside this default.
 TOOL_SECONDS = {"web_fetch": 90, "import_url": 300, "find_assets": 120, "look": 300, "check_shots": 300, "state_read": 60,
                 "state_write": 60, "state_check": 60, "memory": 60, "preset_search": 60, "craft_search": 60, "read_skill": 60, "read_text": 60,
-                "page_read": 60, "page_write": 60, "save_note": 60, "skill_draft": 60}
+                "page_read": 60, "page_write": 60, "motion_find": 60, "motion_use": 60, "save_note": 60, "skill_draft": 60}
 TOOL_SECONDS_DEFAULT = 960
 # How often an answer that can't be read (not JSON, not an object, not the answer's shape) is sent back to the model
 # before the message fails with "can't be read".
@@ -92,6 +103,21 @@ def limits(db):
     found = {key: limit(db, key) for key in DEFAULTS}
     _seen.update(found)
     return found
+
+
+def pictures_allowed(wanted, given, db):
+    """How many of `wanted` pictures one tool's result may carry, when `given` were given already in this message:
+    (allowed, the words for those left out, or ""). Within guard_pictures_call a call and guard_pictures_message a
+    message."""
+    per_call, per_message = limit(db, "guard_pictures_call"), limit(db, "guard_pictures_message")
+    allowed = max(0, min(wanted, per_call, per_message - given))
+    if allowed >= wanted:
+        return allowed, ""
+    if allowed == 0:
+        return 0, ("No pictures come with this result: this message has had its {} pictures already (the studio's limit). "
+                   "Judge from the ids and notes, or look again in the next message.".format(per_message))
+    return allowed, ("{} of {} pictures come with this result (the studio's limit is {} a result and {} a message); ask "
+                     "for the rest by name in another call.".format(allowed, wanted, per_call, per_message))
 
 
 def known(key):
@@ -140,11 +166,13 @@ def save(db, body, by=""):
             raise ValueError("{} is not a limit. The limits: {}.".format(key, ", ".join(RANGES)))
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError("{} must be a number.".format(key))
+        in_credits = key in CREDIT_LIMITS   # typed in credits (one decimal), kept in whole stored units (Task 8)
         if value != int(value):   # 2.5 sessions or credits is not a limit: refused, not cut to 2
-            raise ValueError("{} must be a whole number.".format(key))
+            raise ValueError("{} must be {}.".format(key, "a number of credits with at most one decimal" if in_credits else "a whole number"))
         low, high = RANGES[key]
         if not (value == 0 and low == 0) and not low <= value <= high:
-            raise ValueError("{} must be {} to {}{}.".format(key, low, high, " (0: no limit)" if low == 0 else ""))
+            raise ValueError("{} must be {} to {}{}.".format(key, units.shown(low) if in_credits else low, units.shown(high) if in_credits else high,
+                                                          " (0: no limit)" if low == 0 else ""))
         clean[key] = int(value)
     if "stop" in body and not isinstance(body["stop"], bool):
         raise ValueError("stop is true or false.")
@@ -207,26 +235,28 @@ def plan_step_problem(db, plan_id, user_id, amount):
     """Why a step of an approved plan can't draw `amount` credits, or None. A plan's step is paid from what was reserved
     at its approval (credits.PREPAID): a step that would cost more than is left was priced lower than it is (its
     length known only now, say) and the user never approved that price, so it is not made; the plan fails there and
-    what is left of the reservation goes back. Called for credits.cap_problem while a plan's step is queued."""
+    what is left of the reservation goes back. Called by credits.check and charge while a plan's step is queued."""
     if amount <= 0:
         return None
     row = db.one("SELECT reserved_left FROM agent_plans WHERE id = ? AND user_id = ?", (plan_id, user_id))
     left = row["reserved_left"] if row else 0
     if amount > left:
         return ("This step costs {} credits, more than the {} left of what was approved for its plan. "
-                "Resume the plan to see its price again and approve it.".format(amount, left))
+                "Resume the plan to see its price again and approve it.".format(units.shown(amount), units.shown(left)))
     return None
 
 
 def plan_problem(db, user, total):
     """Why a plan priced `total` may not be approved, or None: the studio is stopped, or it is over the most one plan
-    may cost (guard_plan_max). Admins have no plan limit, as they have no daily one."""
+    may cost (guard_plan_max). Studio admins have no plan limit here (a studio guard, kept as it was); their daily and
+    monthly limits inside an organization hold like anyone's (Task 5)."""
     stop = stop_problem(db)
     if stop:
         return stop
     most = limit(db, "guard_plan_max")
     if most and total > most and (user or {}).get("role") != "admin":
-        return "This plan costs {} credits; one plan may cost at most {}. Make it in parts, or ask an admin.".format(total, most)
+        return "This plan costs {} credits; one plan may cost at most {}. Make it in parts, or ask an admin.".format(
+            units.shown(total), units.shown(most))
     return None
 
 
@@ -241,7 +271,7 @@ def run_problem(db, user_id, run, amount):
     spent = int(row["n"] or 0) if row else 0
     if spent + amount > most:
         return ("This needs {} credits, and this run has used {} of the {} one run may use. "
-                "Start a new run, or ask an admin.".format(amount, spent, most))
+                "Start a new run, or ask an admin.".format(units.shown(amount), units.shown(spent), units.shown(most)))
     return None
 
 
@@ -299,8 +329,8 @@ def sessions_to_close(live, key, per_user, busy=lambda key, entry: entry.lock.lo
 
 def tool_call_problem(called, most):
     """Why one more tool call is refused while answering a message, or None. called: the tools called so far in it,
-    this one included (claude._Live.called)."""
-    if len(called) > most:
+    this one included (claude._Live.called), or how many they are (steps.Steps counts them)."""
+    if (called if isinstance(called, int) else len(called)) > most:
         return ("That call was not run: {} tool calls is the most while answering one message. Answer now with what you "
                 "have.".format(most))
     return None
@@ -310,17 +340,28 @@ def tool_seconds(name):
     return TOOL_SECONDS.get(name, TOOL_SECONDS_DEFAULT)
 
 
-async def run_tool(name, called, most, start):
+def timed_out(name):
+    """What the agent is told of a tool stopped at its time limit."""
+    return "{} took longer than {} s and was stopped. Try a smaller piece of work, or go on without it.".format(name, tool_seconds(name))
+
+
+async def run_tool(name, called, most, start, limited=False):
     """One tool call of the agent's, within the limits: refused past `most` calls in the message, stopped after
-    tool_seconds(name). start(): the tool's awaitable (a task, already in the message's context). Returns its text."""
+    tool_seconds(name). start(): the tool's awaitable (a task, already in the message's context). Returns its text, or a
+    result with pictures as it is (sight.Seen: its text and its pictures go back together). limited: the tool keeps
+    both limits itself (a step of steps.Steps.wrap, which also shows them in the chat), so they are not kept twice."""
+    if limited:
+        found = await start()
+        return found if hasattr(found, "pictures") else str(found)
     problem = tool_call_problem(called, most)
     if problem:
         return problem
     task = start()
     try:
-        return str(await asyncio.wait_for(task, tool_seconds(name)))
+        found = await asyncio.wait_for(task, tool_seconds(name))
+        return found if hasattr(found, "pictures") else str(found)
     except asyncio.TimeoutError:
-        return "{} took longer than {} s and was stopped. Try a smaller piece of work, or go on without it.".format(name, tool_seconds(name))
+        return timed_out(name)
 
 
 # Writers of the agent's memory (run_state.writer) whose values are text from outside the studio: a transcript read in,

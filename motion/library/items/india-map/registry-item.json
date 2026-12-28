@@ -1,0 +1,30 @@
+{
+  "name": "india-map",
+  "type": "hyperframes:block",
+  "title": "India Map",
+  "description": "India's states and union territories with the borders as the Government of India shows them (Survey of India): states filled, cities lit with labels, value bubbles and flows between cities",
+  "tags": ["map", "geography", "india", "data", "highlight", "bubbles", "flow", "cities"],
+  "dimensions": { "width": 1920, "height": 1080 },
+  "duration": 8,
+  "license": "Map data: Survey of India via github.com/ramSeraph/indian_admin_boundaries, CC0 1.0 (attribute datameet and Survey of India). Page: the studio's own.",
+  "studio": { "hidden": "Shown to the user first (Task 21, Part 1 item 7): offered only after the user's OK." },
+  "variables": [
+    {"id": "title", "type": "string", "label": "Title", "default": "Where we deliver"},
+    {"id": "subtitle", "type": "string", "label": "Subtitle", "default": "Cities live in 2026"},
+    {"id": "highlight", "type": "string", "label": "States to fill (comma separated)", "default": "Maharashtra, Karnataka"},
+    {"id": "cities", "type": "string", "label": "Cities to light (comma separated; Name@lat,lon for one not in the list)", "default": "Mumbai, Pune, Bengaluru, Delhi"},
+    {"id": "bubbles", "type": "string", "label": "Bubbles (one per line: City: value)", "default": ""},
+    {"id": "flows", "type": "string", "label": "Flows (one per line: From to To, or From → To)", "default": ""},
+    {"id": "valuePrefix", "type": "string", "label": "Value prefix", "default": ""},
+    {"id": "valueSuffix", "type": "string", "label": "Value suffix", "default": ""},
+    {"id": "accent", "type": "color", "label": "Accent", "default": "#ff8a3d"},
+    {"id": "land", "type": "color", "label": "Land", "default": "#253047"},
+    {"id": "lines", "type": "color", "label": "State lines", "default": "#3d4a66"},
+    {"id": "background", "type": "color", "label": "Background", "default": "#0e1420"},
+    {"id": "ink", "type": "color", "label": "Text", "default": "#f4f1ea"}
+  ],
+  "files": [
+    {"path": "india-map.html", "target": "compositions/india-map/india-map.html", "type": "hyperframes:composition"},
+    {"path": "india-states.js", "target": "compositions/india-map/india-states.js", "type": "hyperframes:asset"}
+  ]
+}

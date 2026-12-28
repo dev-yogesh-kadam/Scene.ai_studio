@@ -4,7 +4,7 @@ workflows: ^(video|image)/@(?!minimax_h3|seedance_|wan_3_0)
 length: 50 to 180 words
 limit: 400
 ---
-These models run on a provider (Studio_automation); each workflow's prompt_tips say what its own model
+These models run on a provider; each workflow's prompt_tips say what its own model
 takes (lengths, shapes, frames, references) and win over this guide. Write plain prose, the most important first:
 the subject and how it looks → what happens (a video: one action, in the order it happens; a picture: the moment) →
 the place → framing, angle and camera move → the light → the style and finish. Say what is there, never what is not.

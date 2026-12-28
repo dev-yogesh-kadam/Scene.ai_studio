@@ -11,7 +11,9 @@ from pathlib import Path, PurePosixPath
 
 # references: the files a job uses as inputs (references.keep_reference), kept here and sent to the provider that
 # makes the job when it starts, so an upload never depends on a provider answering.
-KINDS = ("outputs", "posters", "kit", "showcase", "references")
+# bug-reports: the pictures and clips users attach to a bug report (bug_reports.py), never in their library and never
+# behind a public link; they go 90 days after the report.
+KINDS = ("outputs", "posters", "kit", "showcase", "references", "bug-reports")
 
 
 class StorageError(ValueError):

@@ -2,14 +2,13 @@
 
 Scene.ai is a web studio for creating videos, images and music with AI. People sign in, describe what
 they want in a form or to an agent, and get the result in their library. The models come from **providers**, which
-users never see: a Scene provider over the Scene Provider API v1 (Studio_automation, which reaches the cloud models:
-Seedance, Kling, Wan, MiniMax, Nano Banana, GPT Image, Seedream, voiceover, music, sound effects, lip sync, upscales),
-and **On this PC**, the studio's own transcription and voice separation. Adding a provider key in the admin console
-is the only step to use its models (see [docs/servers.md](docs/servers.md), "Providers and keys").
+users never see, set up in the admin console (Servers & APIs → Providers). No model provider is built in now: the
+Scene providers (Studio_automation) and the tools On this PC were removed on 2026-12-19, so the studio offers no
+model until a new provider is added.
 
 ## Quick start
 
-You need Python 3.10 or newer and a provider key (a Scene provider's `sa_live_…` key). Three things are optional:
+You need Python 3.10 or newer. Two things are optional:
 
 - [Claude Code](https://claude.com/claude-code), signed in on this PC (run `claude`, then `/login`): the agent and
   "Improve prompt" use Anthropic's Claude models through it, and no other language model. The studio runs that
@@ -17,8 +16,6 @@ You need Python 3.10 or newer and a provider key (a Scene provider's `sa_live_�
   use the agent), or the same `claude` with an Anthropic API key added to the Anthropic provider. Pick one in the
   admin console, Servers & APIs → Providers, "The agent uses". See [docs/servers.md](docs/servers.md).
 - Node.js 22 or newer, for motion graphics. See [docs/motion.md](docs/motion.md).
-- `.venv-audio` (PyTorch, faster-whisper, Demucs), for transcription and voice separation on this PC. See
-  [docs/servers.md](docs/servers.md), "Tools on this PC".
 
 | System | Start |
 |---|---|
@@ -42,20 +39,13 @@ this computer alone; see `console_host` below.
 
 Stop the app with `Ctrl+C`.
 
-## On a phone
-
-Open the studio on a phone and it shows its phone site (`/m/`): projects, modules as storyboards, the agent, creating,
-the library and skills, sized for a small screen. Tablets and computers get the full studio. The phone site is built
-from `apps/mobile/` (`npm run build`; `scripts/start.bat` does it the first time). See [apps/mobile/README.md](apps/mobile/README.md).
-
 ## Project layout
 
 | Path | Contents |
 |---|---|
-| `backend/scene/` | The server (FastAPI). `api/` holds the routes, `providers/` the providers, their keys and the router, `jobs.py` is the queue. `backend/local_tools/` the tools run on this PC. |
+| `backend/scene/` | The server (FastAPI). `api/` holds the routes, `providers/` the providers, their keys and the router, `jobs.py` is the queue. |
 | `backend/tests/` | Tests. Run them with `pytest` from `backend/`. |
 | `apps/web/` | The web app in React + TypeScript (Vite): the studio and the admin console, two separate builds into `apps/web/dist/` (the start scripts build it when it is missing or older than its source). Tests in `apps/web/tests/` (Playwright, the smoke test, the fake Scene provider). |
-| `apps/mobile/` | The phone site (Expo), served at `/m/`. |
 | `packages/shared/` | TypeScript both apps use: the API client and its types, the NDJSON reader, the live connection, formatting. |
 | `workflows/` | Not read by the app: `archive/` keeps the ComfyUI workflows the studio once ran (until 18 November 2026), `reports/` the render PC's model lists of then. |
 | `motion/` | Motion graphics: the HyperFrames packages (`package.json`) and the templates. |
@@ -93,6 +83,7 @@ from `apps/mobile/` (`npm run build`; `scripts/start.bat` does it the first time
 | `agent_model` | the first of `claude_models` | The Claude model the agent uses unless the user picks another, for example `sonnet`. |
 | `claude_models` | `sonnet, opus, haiku` | The Claude models the agent offers, as Claude Code names them. |
 | `claude_fast_model` | `haiku` | The model for small jobs: captions, notes, checks. Empty uses the one in use. |
+| `claude_motion_model` | empty | The model that writes motion graphics pages. Empty uses the strongest offered (Opus), at high effort. The user pays for its tokens. |
 | `claude_timeout` | `600` | Seconds one call to Claude may take. |
 | `claude_context` | `1000000` | Tokens of context the Claude models have; a session is compacted at 90% of it. |
 | `claude_connection` | `this_pc` | How the studio reaches Claude Code: `this_pc` (Claude on this PC: the `claude` signed in here, a personal subscription, so sign-up is closed and the agent is for admins) or `api_key` (the same `claude` with `anthropic_api_key`). Set in the admin console's Servers & APIs → Providers, which wins over `config.json`. |
@@ -132,7 +123,7 @@ The client apps are npm workspaces (`apps/*`, `packages/*`), installed once at t
 npm install                 # once
 npm run typecheck           # TypeScript, every workspace
 npm run lint                # ESLint
-npm test                    # unit tests: the phone site (Jest), the web app and the shared package (Vitest)
+npm test                    # unit tests: the web app and the shared package (Vitest)
 npm run build -w apps/web   # the React studio and console, into apps/web/dist/
 npm run e2e                 # build, then Playwright (Chromium) against a studio of its own and a fake Scene provider
 npm run smoke               # the smoke test over HTTP, against a studio of its own and the fake provider

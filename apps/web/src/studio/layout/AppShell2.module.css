@@ -2,10 +2,6 @@
   .view.full {
     height: 100dvh;
   }
-  .app-menu-wrap {
-    top: 10px;
-    left: 10px;
-  }
 }
 .view.full {
   padding: 0;
@@ -14,25 +10,14 @@
   position: relative;
   overflow: hidden;
 }
-.top-btn:active {
-  scale: 0.97;
-}
-.app-menu {
-  transform-origin: top left;
-}
-.credit-badge {
-  font-weight: 500;
-}
-@media (prefers-contrast: more) {
-  .app-menu {
-    border-color: var(--text);
-  }
-}
 .view.entering {
-  animation: page-in 0.34s var(--ease-out) backwards;
+  animation: page-in var(--smooth-ms) var(--smooth) backwards; /* page content entering: --smooth */
 }
+/* the canvas only fades in: its board is where the camera put it from the first frame, so a press or a drag at once
+   lands where it is aimed; and with calm motion every page only fades in */
+.view.full.entering,
 :root[data-motion='calm'] .view.entering {
-  animation: page-fade 0.2s linear backwards;
+  animation: page-fade var(--quick-ms) var(--quick) backwards;
 }
 @keyframes page-in {
   from {

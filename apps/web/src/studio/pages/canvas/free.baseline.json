@@ -1,0 +1,425 @@
+{
+ "layout": {
+  "rows": [
+   {
+    "id": 4,
+    "name": "",
+    "keys": [
+     11,
+     12
+    ],
+    "shot": 1
+   },
+   {
+    "id": 1,
+    "name": "",
+    "keys": [
+     1,
+     2
+    ]
+   },
+   {
+    "id": 2,
+    "name": "Named",
+    "keys": [
+     3
+    ]
+   },
+   {
+    "id": 3,
+    "name": "",
+    "keys": [
+     4
+    ]
+   },
+   {
+    "id": 5,
+    "name": "",
+    "keys": [
+     "job:j1"
+    ]
+   }
+  ],
+  "count": 5,
+  "picks": {}
+ },
+ "spots": [
+  [
+   12,
+   {
+    "x": 0,
+    "y": 0,
+    "h": 135,
+    "depth": 0,
+    "stack": {
+     "key": "shot:1",
+     "members": [
+      12,
+      11
+     ],
+     "shot": 1
+    },
+    "takeNo": 2,
+    "spread": true,
+    "label": "Take 2 of 2"
+   }
+  ],
+  [
+   11,
+   {
+    "x": 288,
+    "y": 0,
+    "h": 135,
+    "depth": 0,
+    "stack": {
+     "key": "shot:1",
+     "members": [
+      12,
+      11
+     ],
+     "shot": 1
+    },
+    "takeNo": 1,
+    "spread": true,
+    "label": "Take 1 of 2"
+   }
+  ],
+  [
+   1,
+   {
+    "x": 0,
+    "y": 275,
+    "h": 135
+   }
+  ],
+  [
+   2,
+   {
+    "x": 288,
+    "y": 275,
+    "h": 135
+   }
+  ],
+  [
+   3,
+   {
+    "x": 0,
+    "y": 550,
+    "h": 135
+   }
+  ],
+  [
+   4,
+   {
+    "x": 0,
+    "y": 825,
+    "h": 427
+   }
+  ],
+  [
+   "job:j1",
+   {
+    "x": 0,
+    "y": 1392,
+    "h": 135
+   }
+  ],
+  [
+   30,
+   {
+    "x": -1684,
+    "y": 70,
+    "h": 135,
+    "board": true,
+    "output": true,
+    "stack": {
+     "key": "outputs:shot:2",
+     "members": [
+      31,
+      30
+     ],
+     "shot": 2
+    },
+    "depth": 0,
+    "spread": true,
+    "takeNo": 1,
+    "label": "Take 1 of 2"
+   }
+  ],
+  [
+   31,
+   {
+    "x": -1420,
+    "y": 70,
+    "h": 135,
+    "board": true,
+    "output": true,
+    "stack": {
+     "key": "outputs:shot:2",
+     "members": [
+      31,
+      30
+     ],
+     "shot": 2
+    },
+    "depth": 0,
+    "spread": true,
+    "takeNo": 2,
+    "label": "Take 2 of 2"
+   }
+  ],
+  [
+   21,
+   {
+    "x": -1092,
+    "y": 76,
+    "h": 135,
+    "depth": 0,
+    "stack": {
+     "key": "board:Characters:ada",
+     "members": [
+      21,
+      20
+     ]
+    },
+    "takeNo": 2,
+    "label": "",
+    "board": true
+   }
+  ],
+  [
+   20,
+   {
+    "x": -1086,
+    "y": 70,
+    "h": 135,
+    "depth": 1,
+    "stack": {
+     "key": "board:Characters:ada",
+     "members": [
+      21,
+      20
+     ]
+    },
+    "takeNo": 1,
+    "label": "",
+    "board": true
+   }
+  ],
+  [
+   "kit:5",
+   {
+    "x": -828,
+    "y": 70,
+    "h": 180,
+    "board": true,
+    "entry": {
+     "id": 5,
+     "name": "Ada",
+     "kind": "image",
+     "tag": "character",
+     "url": "/ada.png"
+    }
+   }
+  ],
+  [
+   "kit:6",
+   {
+    "x": -500,
+    "y": 70,
+    "h": 180,
+    "board": true,
+    "entry": {
+     "id": 6,
+     "name": "Hall",
+     "kind": "image",
+     "tag": "background",
+     "url": "/hall.png"
+    }
+   }
+  ]
+ ],
+ "bands": [
+  {
+   "row": {
+    "id": 4,
+    "name": "",
+    "keys": [
+     11,
+     12
+    ],
+    "shot": 1
+   },
+   "y": 0,
+   "h": 135
+  },
+  {
+   "row": {
+    "id": 1,
+    "name": "",
+    "keys": [
+     1,
+     2
+    ]
+   },
+   "y": 275,
+   "h": 135
+  },
+  {
+   "row": {
+    "id": 2,
+    "name": "Named",
+    "keys": [
+     3
+    ]
+   },
+   "y": 550,
+   "h": 135
+  },
+  {
+   "row": {
+    "id": 3,
+    "name": "",
+    "keys": [
+     4
+    ]
+   },
+   "y": 825,
+   "h": 427
+  },
+  {
+   "row": {
+    "id": 5,
+    "name": "",
+    "keys": [
+     "job:j1"
+    ]
+   },
+   "y": 1392,
+   "h": 135
+  }
+ ],
+ "cards": [
+  {
+   "label": "Outputs",
+   "count": 2,
+   "x": -1800,
+   "y": -16,
+   "w": 640,
+   "h": 357,
+   "names": [],
+   "shots": [
+    {
+     "text": "Shot 2",
+     "x": -1780,
+     "y": 70,
+     "h": 159
+    }
+   ],
+   "lines": []
+  },
+  {
+   "label": "Characters",
+   "count": 2,
+   "x": -1112,
+   "y": -16,
+   "w": 544,
+   "h": 402,
+   "names": [
+    {
+     "text": "Item 21",
+     "x": -1092,
+     "y": 48
+    },
+    {
+     "text": "Ada",
+     "x": -828,
+     "y": 48
+    }
+   ]
+  },
+  {
+   "label": "Locations",
+   "count": 1,
+   "x": -520,
+   "y": -16,
+   "w": 280,
+   "h": 402,
+   "names": [
+    {
+     "text": "Hall",
+     "x": -500,
+     "y": 48
+    }
+   ]
+  }
+ ],
+ "onBoard": [
+  [
+   31,
+   {
+    "board": "outputs",
+    "name": "Item 31",
+    "stack": {
+     "key": "board:Outputs:s2",
+     "members": [
+      31,
+      30
+     ]
+    }
+   }
+  ],
+  [
+   30,
+   {
+    "board": "outputs",
+    "name": "Item 30",
+    "stack": {
+     "key": "board:Outputs:s2",
+     "members": [
+      31,
+      30
+     ]
+    }
+   }
+  ],
+  [
+   21,
+   {
+    "board": "character",
+    "name": "Item 21",
+    "stack": {
+     "key": "board:Characters:ada",
+     "members": [
+      21,
+      20
+     ]
+    }
+   }
+  ],
+  [
+   20,
+   {
+    "board": "character",
+    "name": "Item 20",
+    "stack": {
+     "key": "board:Characters:ada",
+     "members": [
+      21,
+      20
+     ]
+    }
+   }
+  ]
+ ],
+ "jobs": [
+  {
+   "id": "j1",
+   "name": "j1",
+   "workflow": "image/flux",
+   "status": "running",
+   "created": 40,
+   "project_id": 1
+  }
+ ]
+}

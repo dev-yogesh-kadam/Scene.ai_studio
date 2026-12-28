@@ -1,29 +1,33 @@
-// The sign-in pages are the landing page's monitor held on one scene: its frame lines, the camera's readouts and a
-// running timecode, the headline at the lower left and, where the landing has the slate, the form. The admin console's
-// sign-in is drawn with it too; the studio's has the landing's sections below.
+// The sign-in pages are a camera monitor held on one real still from the landing's takes, darkened for the words to
+// read: its frame lines, the camera's readouts and a running timecode, the headline at the lower left and, on the
+// slate, the form. The admin console's sign-in is drawn with it too; the studio's has the landing's parts below. The
+// still is the place signin of the console's Site media: the bundled one until an admin uploads another.
 
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Cue, LandingRoot, useMonitorLife } from './LandingRoot';
-import { Picture } from './Picture';
-import { READOUT, frameTimecode } from './words';
+import { calmNow, frameTimecode } from './words';
+import { usePlace, type SiteItem } from '../siteMedia';
+import { BrandMark, Wordmark } from '../components/BrandMark/BrandMark';
+import setStill from './takes/set-still.webp';
 import { classesOf } from '../cx';
 import css0 from '../components/Shared3.module.css';
 import css1 from './Landing.module.css';
 import css2 from './Landing2.module.css';
 import css3 from './Landing3.module.css';
 import css4 from './Landing4.module.css';
-import css5 from './Landing5.module.css';
-import css6 from './Landing6.module.css';
-import css7 from './Landing7.module.css';
-import css8 from './Landing8.module.css';
-import css9 from './landingScenes.module.css';
-import css10 from '../../studio/pages/landing/Monitor.module.css';
-import css11 from '../../studio/pages/landing/Sections.module.css';
-const css = classesOf(css0, css1, css2, css3, css4, css5, css6, css7, css8, css9, css10, css11);
+import css5 from './Landing8.module.css';
+const css = classesOf(css0, css1, css2, css3, css4, css5);
+
+/** The bundled still: the parlour of the period birthday, a frame of one of the landing's takes. */
+const STILL: SiteItem[] = [
+  { key: 'set-still', kind: 'image', src: setStill, poster: setStill, width: 1600, height: 914 },
+];
+
+/** The camera's readouts over the still: lens and stop, sensitivity and shutter, colour temperature. */
+const READOUT = ['35mm · T2.0', 'ISO 800 · 1/48', '3200K'];
 
 export function SignInSet({
-  scene,
   home,
   heading,
   sub,
@@ -32,7 +36,6 @@ export function SignInSet({
   children,
   below,
 }: {
-  scene: string;
   home?: string; // where the brand leads (the landing); none on the console
   heading: ReactNode;
   sub: string;
@@ -41,16 +44,24 @@ export function SignInSet({
   children: ReactNode; // the slate's card: the form
   below?: ReactNode;
 }) {
+  const [still] = usePlace('signin', STILL);
   const brand = (
     <>
-      <img src="/img/logo.svg?v=clapper" alt="" />
-      Scene.ai
+      <BrandMark />
+      <Wordmark />
     </>
   );
   return (
     <LandingRoot className={css('auth-set')} moving={!!below}>
       <SetMonitor withSections={!!below}>
-        <Picture name={scene} className={css('la-frame')} testId="scene" />
+        <img
+          className={css('la-frame')}
+          src={still.poster || still.src}
+          width={still.width}
+          height={still.height}
+          alt=""
+          data-testid="scene"
+        />
         <div className={css('la-grade')} />
         <div className={css('la-grain')} />
         <div className={css('la-hud')} aria-hidden="true">
@@ -70,7 +81,7 @@ export function SignInSet({
           )}
           <div className={css('la-readout la-mono')} aria-hidden="true">
             <Timecode />
-            {(READOUT[scene] || []).map((t) => (
+            {READOUT.map((t) => (
               <span key={t}>{t}</span>
             ))}
           </div>
@@ -119,10 +130,12 @@ function SetMonitor({ withSections, children }: { withSections: boolean; childre
   );
 }
 
-/** The timecode runs at 24 frames a second, from one hour in, and stops once the page is left. */
+/** The timecode runs at 24 frames a second, from one hour in, and stops once the page is left; with calm motion (the
+ *  Motion setting) it stands at one hour. */
 function Timecode() {
   const node = useRef<HTMLSpanElement>(null);
   useEffect(() => {
+    if (calmNow()) return;
     const started = performance.now();
     let frame = 0;
     const tick = () => {

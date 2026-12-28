@@ -3,7 +3,15 @@
 import { api } from './client';
 
 /** `project`: a project id, "none" for items in no project, or nothing for everything; `modules`: with its modules. */
-export type ItemsFilter = { kind?: string; q?: string; project?: number | 'none'; modules?: boolean; limit: number };
+/** `org`: of the person's own items, those in that organization's projects (its ref), or "older" for older ones. */
+export type ItemsFilter = {
+  kind?: string;
+  q?: string;
+  project?: number | 'none';
+  modules?: boolean;
+  org?: string;
+  limit: number;
+};
 export type ItemsPage<T> = { items: T[]; next_cursor: string | null };
 
 export function itemsQuery(filter: ItemsFilter, cursor = '') {
@@ -12,6 +20,7 @@ export function itemsQuery(filter: ItemsFilter, cursor = '') {
   if (filter.q?.trim()) params.set('q', filter.q.trim());
   if (filter.project) params.set('project', String(filter.project));
   if (filter.modules) params.set('modules', '1');
+  if (filter.org && !filter.project) params.set('org', filter.org);
   if (cursor) params.set('cursor', cursor);
   return '/api/library?' + params.toString();
 }

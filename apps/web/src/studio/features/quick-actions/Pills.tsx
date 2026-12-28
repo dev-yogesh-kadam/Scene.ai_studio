@@ -1,8 +1,9 @@
 // The few settings under a Quick action's form, as small choices beside Generate: length, resolution, orientation, the
 // choices a presets file keeps in view, and the workflow's other options. A choice that changes the price says what
-// each option costs ("1080p · 200 cr"). "All settings" opens the full form on the Create page.
+// each option costs ("1080p · 20 cr"). "All settings" opens the full form on the Create page.
 
 import { useNavigate } from 'react-router';
+import { shownCredits } from '../../../common/format';
 import { byRole, lengthChoices, offered, type Quote } from '../jobs/jobForm';
 import { short } from './refs';
 import type { ActionForm } from './useActionForm';
@@ -40,7 +41,7 @@ function Pill({
     >
       {choices.map((c) => (
         <option key={String(c.id)} value={String(c.id)}>
-          {c.label + (prices[String(c.id)] != null ? ` · ${prices[String(c.id)]} cr` : '')}
+          {c.label + (prices[String(c.id)] != null ? ` · ${shownCredits(prices[String(c.id)])} cr` : '')}
         </option>
       ))}
     </select>
@@ -62,7 +63,7 @@ export function Pills({ action }: { action: ActionForm }) {
       {dur && (
         <Pill
           name="Length"
-          choices={lengthChoices(Number(form.values[dur.id])).map((d) => ({
+          choices={lengthChoices(Number(form.values[dur.id]), wf.seconds).map((d) => ({
             id: d,
             label: d + ' s',
           }))}

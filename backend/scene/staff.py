@@ -24,20 +24,20 @@ AREAS = {
     "internals": "Agent internals",
 }
 ADMIN_ONLY = {"roles", "settings", "maintenance", "endpoints", "claude-connection", "providers", "sessions",
-              "guardrails"}   # never given to another role
+              "guardrails", "organizations", "site-media", "render-machine"}   # never given to another role
 
 BASE = {"overview", "search", "projects", "assets"}
 BUILT_IN = {
-    "support": {"label": "Support", "about": "Helps people: sees users, jobs, the library, projects, the system and the audit log; gives "
-                "credits, runs jobs again, resets passwords and two-step sign-in, signs people out.",
+    "support": {"label": "Support", "about": "Helps people: sees users, jobs, the library, projects, the system and the audit log; runs "
+                "jobs again, resets passwords and two-step sign-in, signs people out.",
                 "read": BASE | {"users", "jobs", "library", "credits", "audit", "system", "backups", "storage", "workflows", "agent",
                                 "announcement", "alerts", "export"},
                 "write": {"users", "jobs", "server"},
-                "fields": {"add_credits", "note", "password", "mfa_off", "disabled", "daily_cap", "sign-out"}},
-    "finance": {"label": "Finance", "about": "Money: credits, pricing and economics, and the CSV exports; may give credits and set spending limits.",
+                "fields": {"note", "password", "mfa_off", "disabled", "sign-out"}},
+    "finance": {"label": "Finance", "about": "Money: credits, pricing and economics, and the CSV exports (adding credits to an organization is a Studio admin's).",
                 "read": BASE | {"users", "jobs", "credits", "pricing", "economics", "export"},
                 "write": {"users", "credits", "pricing"},
-                "fields": {"add_credits", "note", "daily_cap"}},
+                "fields": {"note"}},
     "insider": {"label": "Insider", "about": "Sees how the agent works in the chat as an admin does: the skills it reads, "
                 "NeuralCore, its Claude session and the tokens it uses. Nothing more in the console.",
                 "read": {"internals"}, "write": set(), "fields": set()},
@@ -47,13 +47,14 @@ BUILT_IN = {
                   "fields": {"disabled", "sign-out"}},
 }
 # The fields of a user a role that may change Users may change, by what else it may change.
-FIELDS_FOR = {"users": {"note", "disabled", "sign-out"}, "credits": {"add_credits", "daily_cap"}}
+FIELDS_FOR = {"users": {"note", "disabled", "sign-out"}, "credits": set()}
 
 # The console's sections and the area each one reads.
-SECTIONS = {"overview": "overview", "jobs": "jobs", "system": "system", "sessions": "sessions", "users": "users", "credits": "credits",
+SECTIONS = {"overview": "overview", "jobs": "jobs", "system": "system", "sessions": "sessions", "users": "users",
+            "organizations": "organizations", "credits": "credits",
             "library": "library", "projects": "projects", "moderation": "moderation", "pricing": "pricing",
             "economics": "economics", "workflows": "workflows", "agent": "agent", "skills": "skills", "showcase": "showcase",
-            "audit": "audit", "roles": "roles", "endpoints": "endpoints", "settings": "settings"}
+            "sitemedia": "site-media", "audit": "audit", "roles": "roles", "endpoints": "endpoints", "settings": "settings"}
 
 _roles = {}   # role id -> {"label", "about", "read", "write", "fields", "built_in"}, without "admin"
 

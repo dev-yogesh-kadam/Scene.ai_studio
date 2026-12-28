@@ -24,17 +24,16 @@
   background: var(--hover);
 }
 .guide-toc a.on {
-  color: var(--text);
-  background: var(--active);
+  background: var(--accent-soft);
+  color: var(--selected);
 }
 .guide-body h1 {
-  font: 700 40px/1.1 var(--display);
-  font-stretch: 118%;
+  font: var(--t-large);
   letter-spacing: -0.025em;
   margin: 0;
 }
 .guide-lead {
-  font-size: 16px;
+  font-size: 15px;
   margin: 10px 0 28px;
 }
 .guide-section {
@@ -43,12 +42,12 @@
   scroll-margin-top: 90px;
 }
 .guide-section h2 {
-  font: 650 22px/1.2 var(--display);
-  font-stretch: 112%;
+  font: var(--t-title1);
   margin: 0 0 12px;
 }
+/* the Guide reads like a page: --t-reading */
 .guide-section p {
-  line-height: 1.65;
+  font: var(--t-reading);
   margin: 0 0 12px;
 }
 .guide-steps,
@@ -57,7 +56,7 @@
   padding-left: 22px;
   display: grid;
   gap: 8px;
-  line-height: 1.6;
+  font: var(--t-reading);
 }
 .guide-tip {
   display: flex;
@@ -73,6 +72,47 @@
 .guide-tip :global(.icon) {
   flex: none;
   color: var(--status-warning);
+  margin-top: 2px;
+}
+.guide-examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 14px;
+  margin: 4px 0 16px;
+}
+.guide-example {
+  margin: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.guide-example img,
+.guide-example-icon {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: var(--hover);
+}
+.guide-example-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.guide-example figcaption {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 10px 12px 12px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.guide-example figcaption button {
+  justify-self: start;
   margin-top: 2px;
 }
 @media (max-width: 860px) {

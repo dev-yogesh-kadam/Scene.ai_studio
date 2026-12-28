@@ -1,15 +1,25 @@
 // The Create page: pick a workflow, fill its form, queue a generation.
 
+import {
+  AskForMore,
+  limitStopOf,
+  priceProblem,
+  priceWords,
+  quoteStop,
+  useLimitsRev,
+  type LimitStop,
+} from '../../features/credits/credits';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { ProjectRow } from '@scene/shared/types/api';
 import { itemsPage, oneItem } from '@scene/shared/api/items';
 import { api } from '../../../common/api';
-import { openDialog } from '../../../common/components/Dialog';
+import { OrgGate } from '../../orgDialogs';
+import { currentOrgRef, useCurrentOrg } from '../../orgs';
+import { DialogHead, openDialog } from '../../../common/components/Dialog';
 import { Segmented } from '../../../common/components/Segmented';
 import { EmptyState, ErrorBanner, Skeleton } from '../../../common/components/States';
-import { creditsText } from '../../../common/format';
 import { seedOf, type Item } from '../../../common/media/item';
 import { JobList } from '../../features/jobs/JobList';
 import {
@@ -43,6 +53,7 @@ import css3 from '../Shared.module.css';
 import css4 from './CreatePage.module.css';
 import css5 from '../projects/ProjectsPage.module.css';
 import { userPrefs } from '../../userPrefs';
+import { Icon } from '../../../common/components/Icon/Icon';
 const css = classesOf(css0, css1, css2, css3, css4, css5);
 
 const KIND_LABEL: Record<string, string> = { video: 'Video', image: 'Image', audio: 'Audio' };
@@ -92,6 +103,15 @@ export default function CreatePage() {
     queryFn: () => oneItem<Item>(rerunId ?? 0),
     enabled: !!rerunId,
   });
+  const shownOrg = useCurrentOrg();
+  // in no organization: the screen to make or join one (nothing is made outside one)
+  if (shownOrg.loading || shownOrg.error || shownOrg.none) return <OrgGate />;
+  if (shownOrg.isOlder)
+    return (
+      <p className="notice" role="note">
+        You are looking at older projects. Pick an organization in your account menu to make something.
+      </p>
+    );
   if (rerunId && item.isPending) return null;
   // a new hand-off (Re-run from the list under the form) draws the form anew; one that is gone opens it empty
   return <CreateForm key={search} handoff={handoff} rerun={item.data} />;
@@ -109,6 +129,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   const known = useRef<Set<number>>(new Set()); // the projects there are: one used last may have been deleted since
   const [form, setForm] = useState<JobForm | null>(null);
   const [error, setError] = useState('');
+  const [stopped, setStopped] = useState<LimitStop | null>(null); // the limit a refused Generate named (Ask for more)
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteError, setQuoteError] = useState('');
   const [sending, setSending] = useState(false);
@@ -116,6 +137,11 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   const [kept, setKept] = useState(0); // counts Generates: the keep field empties after each
   const prefill = useRef<Prefill | undefined>(handoff.prefill);
   const first = useRef(true);
+  const selection = useRef(0);
+  const drafts = useRef(new Map<string, JobForm>());
+  useEffect(() => {
+    if (form) drafts.current.set(form.wf.id, form);
+  }, [form]);
   const showError = useCallback((e: unknown) => setError((e as Error)?.message || String(e)), []);
   const jobs = useJobs();
   const credits = useUser().credits; // a new balance prices the form again
@@ -123,12 +149,18 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   // Choose a workflow: its defaults, then what was handed over (Re-run's settings, Use as first frame's reference).
   const select = useCallback(
     async (id: string, saved?: Saved) => {
-      const wf = await loadWorkflow(id);
+      const request = ++selection.current;
+      const wf = await loadWorkflow(id).catch((e) => {
+        if (request === selection.current) throw e;
+      });
+      if (!wf || request !== selection.current) return;
       userPrefs.setStudio({ workflows: { [wf.id.split('/')[0]]: wf.id } });
       const last = userPrefs.studio().project;
       const projectId = last && known.current.has(last) ? last : null;
       let next = newForm(wf, { projectId, parent: rerun ? rerun.id : null });
+      const draft = drafts.current.get(id);
       if (saved) next = withSaved(next, saved);
+      else if (draft && JSON.stringify(draft.wf) === JSON.stringify(wf)) next = { ...draft, wf };
       setError('');
       const given = prefill.current;
       if (given) {
@@ -136,7 +168,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
         const slot = wf.refs.find((r) => r.id === wf.slots[given.slot]);
         if (slot)
           next = { ...next, refs: { ...next.refs, [slot.id]: existingRef(given.ref) }, parent: given.parent || null };
-        else setError('This workflow has no first-frame slot. Pick one that has, such as MiniMax H3.');
+        else setError('This model has no first-frame slot. Pick one that has, such as MiniMax H3.');
       }
       setForm(next);
     },
@@ -146,8 +178,10 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   const load = useCallback(async (wanted?: string, saved?: Saved) => {
     const [list, found] = await Promise.all([loadCatalog(), api<{ projects: ProjectRow[] }>('/api/projects')]);
     setCatalog(list);
-    setProjects(found.projects);
-    known.current = new Set(found.projects.map((p) => p.id));
+    // only the organization shown now: work is made there (an older project makes nothing until it is moved)
+    const here = found.projects.filter((p) => !!p.org && p.org.ref === currentOrgRef());
+    setProjects(here);
+    known.current = new Set(here.map((p) => p.id));
     return { list, wanted, saved };
   }, []);
 
@@ -156,7 +190,10 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   const pickFor = useCallback(
     (list: Catalog, forKind: string, wanted?: string, saved?: Saved) => {
       const usable = list.workflows.filter((w) => w.kind === forKind && !w.error);
-      if (!usable.length) return setForm(null);
+      if (!usable.length) {
+        selection.current++;
+        return setForm(null);
+      }
       const want = wanted || userPrefs.studio().workflows[forKind] || list.default;
       const pick =
         usable.find((w) => w.id === want) || usable.find((w) => (w.replaces || []).includes(want)) || usable[0];
@@ -182,25 +219,36 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
 
   // The price, again after every change (and when the credits or the library change).
   const priced = form && { ...form, keep };
-  const priceKey = JSON.stringify(priced && { ...priced, wf: priced.wf.id, refs: Object.keys(priced.refs), credits });
+  const limitsRev = useLimitsRev(); // a module's credit limit changed: priced again (Task 14)
+  const priceKey = JSON.stringify(
+    priced && { ...priced, wf: priced.wf.id, refs: Object.keys(priced.refs), credits, limitsRev },
+  );
   useEffect(() => {
     if (!priced) return;
+    let current = true;
     const timer = setTimeout(() => {
       estimate(priced).then(
         (q) => {
+          if (!current) return;
           setQuote(q);
           setQuoteError('');
         },
-        (e: Error) => setQuoteError(e.message),
+        (e: Error) => {
+          if (current) setQuoteError(e.message);
+        },
       );
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
     // priceKey stands for what the price depends on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [priceKey]);
 
   const generate = async (confirmed = false): Promise<void> => {
     setError('');
+    setStopped(null);
     if (!form) return;
     const prompt = byRole(form.wf, 'prompt');
     if (prompt && !String(form.values[prompt.id] || '').trim()) return showError(new Error('Write a prompt first.'));
@@ -213,6 +261,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
       void client.invalidateQueries({ queryKey: JOBS });
     } catch (e) {
       showError(e);
+      setStopped(limitStopOf(e));
     }
     setSending(false);
   };
@@ -220,7 +269,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   const askToConfirm = async (hits: Warning[]): Promise<void> => {
     const answer = await openDialog<'go' | { set: Record<string, unknown> }>((close) => (
       <>
-        <h2>Before you start</h2>
+        <DialogHead title="Before you start" onClose={() => close()} />
         <ul>
           {hits.map((h) => (
             <li key={h.message}>{h.message}</li>
@@ -276,14 +325,14 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
       : form
         ? form.wf.description
         : '';
-  const short = quote ? quote.credits > quote.balance : false;
+  const short = quote ? !!priceProblem(quote) : false;
 
   return (
     <>
       <div className={css('page-head')}>
         {handoff.from === '/canvas' && (
           <Link className="btn" to="/canvas" title="Back to the canvas of this project">
-            ← Canvas
+            <Icon name="arrowleft" /> Canvas
           </Link>
         )}
         <h1>Create</h1>
@@ -300,14 +349,18 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
       <div className={s.create}>
         <div className={css('card ' + s['create-form'])}>
           <div className={css('card-head')}>
-            <h2>Workflow</h2>
+            <h2>Model</h2>
             <select
-              aria-label="Workflow"
-              style={{ maxWidth: 320 }}
-              className={items.length ? '' : 'hidden'}
+              aria-label="Model"
+              className={items.length ? s.workflow : 'hidden'}
               value={form ? form.wf.id : ''}
               onChange={(e) => select(e.target.value).catch(showError)}
             >
+              {!form && (
+                <option value="" disabled>
+                  Choose a model
+                </option>
+              )}
               {/* every model, each a workflow of its own */}
               {pickerEntries(usable).map((e) => (
                 <option key={e.value} value={e.value}>
@@ -325,12 +378,23 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
             <button
               className="btn small quiet"
               title="Look for new models"
-              onClick={() => load().then(({ list }) => pickFor(list, kind, form?.wf.id), showError)}
+              onClick={() => {
+                const request = selection.current;
+                void load().then(({ list }) => {
+                  if (request !== selection.current) return;
+                  if (!form) return pickFor(list, kind);
+                  if (!list.workflows.some((w) => w.id === form.wf.id && !w.error)) {
+                    setError('This model is unavailable. Your draft is kept while this page stays open.');
+                    setForm(null);
+                  }
+                }, showError);
+              }}
             >
               Refresh
             </button>
           </div>
           <p className="muted">{note}</p>
+          {!form && error && <p className="error notice">{error}</p>}
           <div className={form && usable.length ? '' : 'hidden'}>
             {form && (
               <>
@@ -358,7 +422,9 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
                 />
               </>
             )}
-            <p className="error notice">{error}</p>
+            <p className="error notice">
+              {error} <AskForMore stop={error ? stopped : null} />
+            </p>
             <div className={s['generate-bar']}>
               <div className={s.estimate}>
                 {quoteError ||
@@ -366,16 +432,15 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
                     <>
                       <b>{quote.text}</b>
                       <span className={short ? 'error' : ''}>
-                        {short
-                          ? ` · this needs ${creditsText(quote.credits)} and you have ${creditsText(quote.balance)}`
-                          : ` · you have ${creditsText(quote.balance)}`}
-                      </span>
+                        {short ? ` · ${priceProblem(quote)}` : quote.payer ? ` · ${priceWords(quote)}` : ''}
+                      </span>{' '}
+                      <AskForMore stop={short ? quoteStop(quote) : null} />
                     </>
                   ))}
               </div>
-              <button className="btn generate" disabled={sending} onClick={() => void generate(false)}>
+              <button className="btn generate" disabled={sending || !form} onClick={() => void generate(false)}>
                 <span>{sending ? 'Uploading…' : 'Generate'}</span>
-                <span className="cost">{quote ? creditsText(quote.credits) : ''}</span>
+                <span className="cost">{quote ? priceWords(quote) : ''}</span>
               </button>
             </div>
           </div>
@@ -417,7 +482,9 @@ function Latest() {
       ) : items?.length ? (
         items.map((i) => <MediaCard key={i.id} item={i} />)
       ) : items ? (
-        <EmptyState wide>Your finished work shows up here.</EmptyState>
+        <EmptyState wide icon="image">
+          Your finished work shows up here.
+        </EmptyState>
       ) : (
         <Skeleton count={LATEST} />
       )}

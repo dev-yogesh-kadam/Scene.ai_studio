@@ -13,6 +13,7 @@ export type LiveMessage = {
   jobs?: unknown[];
   credits?: number | null;
   library_changed?: boolean;
+  skills_changed?: boolean; // an admin published, declined or turned off one of the user's skills
   [key: string]: unknown;
 };
 

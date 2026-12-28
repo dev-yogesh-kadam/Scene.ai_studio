@@ -7,11 +7,36 @@
 }
 @media (max-width: 1100px) {
   .create {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
-.create-form .card-head select {
-  max-width: 300px;
+.workflow {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 320px;
+}
+.create > div:nth-child(2) h2 {
+  line-height: 40px;
+}
+.create :global(.seg) {
+  padding: 3px;
+}
+.create :global(.seg) button {
+  height: 32px;
+}
+.create-form :is(input, textarea, select) {
+  scroll-margin-bottom: 112px;
+}
+@media (max-width: 560px) {
+  .generate-bar {
+    flex-wrap: wrap;
+  }
+  .generate-bar .estimate {
+    flex-basis: 100%;
+  }
+  .generate-bar :global(.generate) {
+    width: 100%;
+  }
 }
 .form-section {
   margin-top: 26px;
@@ -52,7 +77,7 @@ details.tips summary::before {
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);
-  transition: transform 0.15s;
+  transition: transform var(--snappy-ms) var(--snappy); /* it turns as the section opens */
   margin-left: 2px;
 }
 .more[open] summary::before,
@@ -65,7 +90,7 @@ details.tips summary:hover {
 }
 .generate-bar {
   position: sticky;
-  bottom: 16px;
+  bottom: var(--announce-h, 0px); /* above the admins' message at the bottom, while there is one (ShellBars.tsx) */
   z-index: 3;
   display: flex;
   align-items: center;
@@ -74,10 +99,8 @@ details.tips summary:hover {
   padding: 12px 12px 12px 18px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
-  background: var(--material);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  box-shadow: var(--shadow);
+  background: var(--raised); /* opaque, so no blur behind it (Task 26, C1) */
+  box-shadow: var(--depth-overlay);
 }
 .generate-bar .estimate {
   flex: 1;
@@ -90,7 +113,7 @@ details.tips summary:hover {
   font-weight: 500;
 }
 .generate-bar :global(.btn) {
-  height: 40px;
+  height: 44px;
   padding: 0 24px;
 }
 .refs {
@@ -121,8 +144,8 @@ details.tips summary:hover {
   gap: 5px;
   background: var(--field);
   transition:
-    border-color 0.2s var(--ease),
-    background 0.2s var(--ease);
+    border-color var(--quick-ms) var(--quick),
+    background var(--quick-ms) var(--quick);
 }
 .ref:hover {
   border-color: var(--muted);
@@ -162,7 +185,7 @@ details.tips summary:hover {
   display: block;
 }
 .ref-name {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -186,7 +209,7 @@ details.tips summary:hover {
   color: var(--text);
 }
 .ref :global(.note) {
-  font-size: 24px;
+  font-size: 22px;
   color: var(--muted);
 }
 .ref-actions {
@@ -194,7 +217,7 @@ details.tips summary:hover {
   justify-content: center;
 }
 .ref-actions :global(.btn) {
-  height: 22px;
+  height: 28px;
   padding: 0 8px;
   font-size: 11px;
 }

@@ -1,0 +1,157 @@
+/* Report a bug: the form in its dialog (the one window layout, size m). Colours from the tokens, so light and dark
+   follow the theme. */
+.bug-report form {
+  display: grid;
+  gap: 12px;
+}
+.bug-report form > :first-child {
+  margin-bottom: 0; /* the title row: the form's gap is its space */
+}
+.bug-report :global(.field) {
+  margin: 0;
+}
+.bug-unset {
+  color: var(--muted);
+}
+.bug-unset option {
+  color: var(--text);
+}
+.bug-count {
+  margin-top: -6px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.bug-drop {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-s);
+  transition:
+    border-color var(--quick-ms) var(--quick),
+    background var(--quick-ms) var(--quick);
+}
+.bug-drop.over {
+  border-color: var(--focus);
+  background: var(--hover);
+}
+.bug-pick {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 16px 12px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  border-radius: var(--radius-s);
+}
+.bug-pick:hover {
+  background: var(--hover);
+}
+.bug-pick:focus-visible {
+  outline: var(--ring);
+  outline-offset: 1px;
+}
+.bug-pick svg {
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+}
+.bug-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.bug-files li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+}
+.bug-files img,
+.bug-files video {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 7px;
+  background: var(--hover);
+}
+.bug-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bug-remove {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--muted);
+  line-height: 1;
+  cursor: pointer;
+}
+.bug-remove:hover,
+.bug-remove:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.bug-remove:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.bug-files li.bug-total {
+  border: 0;
+  padding: 0 8px;
+  justify-content: flex-end;
+}
+.bug-problem {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-s);
+  background: var(--bad-soft);
+  color: var(--bad);
+  line-height: 1.45;
+}
+.bug-progress {
+  display: grid;
+  gap: 4px;
+}
+.bug-progress progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--focus);
+}
+.bug-note {
+  margin: 4px 0 0;
+  line-height: 1.45;
+}
+.bug-report .bug-note + :global(*) {
+  margin-top: 0;
+}
+/* Sent: the title leads with a green tick. */
+.bug-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bug-done svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ok);
+}

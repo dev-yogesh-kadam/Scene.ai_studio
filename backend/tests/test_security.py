@@ -11,7 +11,9 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 
 def account(client, email="ada@example.com", password="correct horse"):
     client.cookies.clear()
-    return client.post("/api/auth/register", json={"email": email, "password": password}).json()
+    found = client.post("/api/auth/register", json={"email": email, "password": password}).json()
+    client.post("/api/orgs", json={"name": "Team"})   # since 0039 projects and paid work are made only in an organization
+    return found
 
 
 def test_a_change_sent_from_another_site_is_refused(client):
@@ -53,7 +55,7 @@ def test_a_reference_file_of_another_user_cannot_be_used_or_seen(client):
     settings = {"workflow": "video/@seedance_2_5", "values": {"2:value": "She waves."}}
     made = client.post("/api/jobs", data={"settings": json.dumps(settings)}, files={"ref:4:image": ("face.png", PNG, "image/png")})
     assert made.status_code == 200
-    assert not [c for c in client.provider.calls if c["path"] == "/v1/files"]   # kept by the studio: the provider is not asked
+    assert not [c for c in client.provider.calls if c["op"] == "upload"]   # kept by the studio: the provider is not asked
     mine = "scene_{}_face.png".format(hashlib.sha1(PNG).hexdigest()[:10])
     assert client.get("/api/ref-preview", params={"name": mine}).content == PNG   # its owner sees it, from the studio's copy
     again = dict(settings, refs={"4:image": {"comfy_name": mine}})

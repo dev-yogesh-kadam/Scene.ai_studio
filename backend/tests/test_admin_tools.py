@@ -1,6 +1,7 @@
-"""The admin console's tools: the queue, retries, the daily limit, two-step sign-in for admins, announcements,
-credits for everyone, backups, storage, and what the Overview adds."""
+"""The admin console's tools: the queue, retries, the daily limit (an organization's, since Task 5), two-step sign-in
+for admins, announcements, backups, storage, and what the Overview adds."""
 
+from orgs_help import org_balance  # Task 5: credits are an organization's
 import json
 
 import pytest
@@ -25,6 +26,7 @@ def with_bob(client):
     register(client)
     client.post("/api/auth/logout")
     bob = client.post("/api/auth/register", json=BOB).json()
+    client.post("/api/orgs", json={"name": "Bob's team"})   # since 0039 paid work is made only in an organization
     as_admin(client)
     return bob
 
@@ -55,34 +57,40 @@ def test_a_failed_job_is_explained_and_can_run_again_charged_or_free(client):
     detail = console(client).get("/api/admin/jobs/" + job).json()
     assert "No provider key in use has this model" in detail["explained"]
     assert "No provider key in use" in console(client).get("/api/admin/jobs?status=failed").json()["jobs"][0]["explained"]
-    before = client.get("/api/auth/me").json()["credits"]
+    before = org_balance(client)
     again = console(client).post("/api/admin/jobs/%s/retry" % job, json={}).json()
-    assert again["credits"] == 100 and client.get("/api/auth/me").json()["credits"] == before - 100
+    assert again["credits"] == 100 and org_balance(client) == before - 100
     free = console(client).post("/api/admin/jobs/%s/retry" % job, json={"free": True}).json()
-    assert free["credits"] == 0 and client.get("/api/auth/me").json()["credits"] == before - 100
+    assert free["credits"] == 0 and org_balance(client) == before - 100
     queued = client.app.state.db.one("SELECT settings, status FROM jobs WHERE id = ?", (free["id"],))
     assert queued["status"] == "queued" and json.loads(queued["settings"])["options"]["resolution"] == "720p"
     assert console(client).post("/api/admin/jobs/%s/retry" % free["id"], json={}).status_code == 400   # it has not failed
 
 
-def test_the_daily_credit_limit_stops_users_but_not_admins(client):
-    bob = with_bob(client)
+def test_the_daily_credit_limit_stops_members_but_not_the_owner(client):
+    # Changed on purpose in Task 5: the studio-wide 24-hour limit and a person's own one in the console are gone; the
+    # daily limit is the organization's, per role or per person, set by its Owner (Studio admins have no exemption).
+    from orgs_help import put_in_org
+    register(client)
+    ref = client.get("/api/orgs").json()["orgs"][0]["ref"]
+    client.post("/api/auth/logout")
+    bob = client.post("/api/auth/register", json=BOB).json()
+    put_in_org(client, ref, BOB["email"], role="member")
+    as_admin(client)
     console(client).put("/api/admin/queue", json={"paused": True})
-    assert console(client).put("/api/admin/settings", json={"daily_cap": 150}).json()["daily_cap"] == 150
-    assert post_job(client).status_code == 200 and post_job(client).status_code == 200   # admins have no limit
+    assert client.put("/api/orgs/%s/limits" % ref, json={"member_day": 150}).status_code == 200
+    assert post_job(client).status_code == 200 and post_job(client).status_code == 200   # the Owner has no limit
     as_bob(client)
-    assert post_job(client).status_code == 200
-    refused = post_job(client)
-    assert refused.status_code == 429 and "spend 150 in 24 hours and has spent 100" in refused.json()["detail"]
+    assert post_job(client, org=ref).status_code == 200
+    refused = post_job(client, org=ref)
+    assert refused.status_code == 429 and refused.json()["detail"] == "You have 5 credits left today in Ada's team. This needs 10."   # Task 8: the words say credits (10 stored units each)
     as_admin(client)
-    limits = console(client).get("/api/admin/users/%d" % bob["id"]).json()["limits"]
-    assert limits == {"own": None, "studio": 150, "in_force": 150, "spent_today": 100, "exempt": False}
-    console(client).put("/api/admin/users/%d" % bob["id"], json={"daily_cap": 0})    # no limit for Bob
+    assert client.put("/api/orgs/%s/members/%d/limits" % (ref, bob["id"]), json={"day": {"rule": "none"}}).status_code == 200
     as_bob(client)
-    assert post_job(client).status_code == 200
+    assert post_job(client, org=ref).status_code == 200                                    # no limit for Bob
     as_admin(client)
-    console(client).put("/api/admin/users/%d" % bob["id"], json={"daily_cap": None})   # back to the studio's
-    assert console(client).get("/api/admin/users/%d" % bob["id"]).json()["limits"]["in_force"] == 150
+    client.put("/api/orgs/%s/members/%d/limits" % (ref, bob["id"]), json={"day": {"rule": "role"}})   # back to the role's
+    assert client.get("/api/orgs/" + ref).json()["credits"]["people"][str(bob["id"])]["day_limit"] == 150
 
 
 def test_two_step_sign_in_can_be_required_of_admins(client):
@@ -119,15 +127,12 @@ def test_an_announcement_shows_to_everyone_until_it_ends(client):
     assert client.get("/api/announcement").json() == {}
 
 
-def test_everyone_can_be_given_credits_with_a_reason(client):
-    bob = with_bob(client)
-    assert console(client).post("/api/admin/credits/everyone", json={"amount": 50}).status_code == 400   # a reason is needed
-    console(client).put("/api/admin/users/%d" % bob["id"], json={"disabled": True})
-    given = console(client).post("/api/admin/credits/everyone", json={"amount": 50, "note": "Launch week"}).json()
-    assert given == {"accounts": 1, "amount": 50}                                               # not the disabled account
-    assert client.get("/api/auth/me").json()["credits"] == 550
-    notes = [e["note"] for e in console(client).get("/api/admin/credits?reason=admin+grant").json()["events"]]
-    assert notes == ["Launch week"]
+def test_credits_are_no_longer_given_to_everyone(client):
+    # Changed on purpose in Task 5: "Give everyone credits" gave credits to people; credits belong to organizations now
+    with_bob(client)
+    before = org_balance(client)
+    assert console(client).post("/api/admin/credits/everyone", json={"amount": 50, "note": "Launch week"}).status_code in (404, 405)
+    assert org_balance(client) == before
 
 
 def test_back_up_now_lists_the_copies_and_storage_is_reported(client):
@@ -161,7 +166,7 @@ def test_the_overview_shows_who_is_online_and_on_which_page(client):
     register(client)
     with client.websocket_connect("/api/events") as ws:
         ws.receive_text()                                    # the first live message
-        ws.send_text(json.dumps({"page": "#/canvas"}))
+        ws.send_text(json.dumps({"page": "/canvas/PRJabcdefghijklm/module/MODabcdefghijklm"}))   # as live.ts says it now
         ws.send_text(json.dumps({"page": "javascript:alert(1)"}))   # not a page of the studio: ignored
         ws.send_text("not json")
         import time
@@ -170,7 +175,7 @@ def test_the_overview_shows_who_is_online_and_on_which_page(client):
             if online and online[0]["pages"]:
                 break
             time.sleep(0.05)
-        assert online[0]["email"] == ADMIN["email"] and online[0]["pages"] == ["#/canvas"] and online[0]["tabs"] == 1
+        assert online[0]["email"] == ADMIN["email"] and online[0]["pages"] == ["/canvas"] and online[0]["tabs"] == 1
     assert console(client).get("/api/admin/overview").json()["online"] == []
 
 
@@ -214,12 +219,12 @@ def test_maintenance_refuses_new_jobs_gives_their_credits_back_and_shows_its_mes
     register(client)
     console(client).put("/api/admin/queue", json={"paused": True})   # so the job made before stays waiting
     before = post_job(client).json()["id"]
-    credits = client.get("/api/auth/me").json()["credits"]
+    credits = org_balance(client)
     on = console(client).put("/api/admin/maintenance", json={"on": True, "text": "Back at 6 pm."}).json()
     assert on["on"] is True and on["text"] == "Back at 6 pm."
     refused = post_job(client)
     assert refused.status_code == 503 and refused.json()["detail"] == "Back at 6 pm."
-    assert client.get("/api/auth/me").json()["credits"] == credits          # what was taken for it came back
+    assert org_balance(client) == credits          # what was taken for it came back
     assert client.get("/api/announcement").json() == {"text": "Back at 6 pm.", "level": "warning", "until": None, "maintenance": True}
     assert any(j["id"] == before and j["status"] == "queued" for j in client.get("/api/jobs").json()["jobs"])   # it still runs
     overview = console(client).get("/api/admin/overview").json()

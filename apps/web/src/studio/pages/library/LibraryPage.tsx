@@ -12,12 +12,15 @@ import { EmptyState, ErrorBanner, Skeleton } from '../../../common/components/St
 import { ago, initials } from '../../../common/format';
 import { MediaCard } from '../../features/media/MediaCard';
 import { LoadMore, useLibraryPages } from '../../features/media/useLibraryPages';
+import { OLDER, inShown, useCurrentOrg } from '../../orgs';
 import { classesOf } from '../../../common/cx';
+import mt from '../../../common/components/MediaTile.module.css';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
 import css2 from '../../../common/components/Shared4.module.css';
 import css3 from '../Shared.module.css';
 import css4 from '../projects/ProjectsPage.module.css';
+import { Icon } from '../../../common/components/Icon/Icon';
 const css = classesOf(css0, css1, css2, css3, css4);
 
 type Project = ProjectRow & {
@@ -29,13 +32,13 @@ type Project = ProjectRow & {
 };
 
 const VIEWS = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'All work' },
   { id: 'projects', label: 'Projects' },
   { id: 'none', label: 'Not in a project' },
 ] as const;
 type View = (typeof VIEWS)[number]['id'];
 const KINDS = [
-  { id: '', label: 'All' },
+  { id: '', label: 'All types' },
   { id: 'video', label: 'Videos' },
   { id: 'image', label: 'Images' },
   { id: 'audio', label: 'Audio' },
@@ -55,7 +58,10 @@ export default function LibraryPage() {
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
   const projectsQuery = useProjects();
-  const projects = projectsQuery.data ?? [];
+  const shownOrg = useCurrentOrg();
+  // the organization shown now, or the older projects: only a view (the server decides what each may open)
+  const projects = (projectsQuery.data ?? []).filter((p) => inShown(p, shownOrg));
+  const orgFilter = shownOrg.isOlder ? OLDER : (shownOrg.current?.ref ?? '');
   const open = openId != null ? (projects.find((p) => p.id === openId) ?? null) : null; // renamed, counted again, or deleted
 
   useEffect(() => {
@@ -66,8 +72,12 @@ export default function LibraryPage() {
   const project = tab === 'none' ? ('none' as const) : tab === 'projects' && open ? open.id : undefined;
   const folders = tab === 'projects' && !open;
   // an opened project shows its modules' items too
-  const filter = { kind, q, project, modules: tab === 'projects' && !!open };
-  const items = useLibraryPages(['library', 'page', filter], filter, !folders && !projectsQuery.isPending);
+  const filter = { kind, q, project, modules: tab === 'projects' && !!open, org: orgFilter };
+  const items = useLibraryPages(
+    ['library', 'page', filter],
+    filter,
+    !folders && !projectsQuery.isPending && !shownOrg.loading,
+  );
 
   const changed = () => {
     void client.invalidateQueries({ queryKey: ['projects'] });
@@ -82,7 +92,12 @@ export default function LibraryPage() {
   return (
     <>
       <div className={css('page-head')}>
-        <h1>Library</h1>
+        <h1>
+          Library
+          {shownOrg.current || shownOrg.isOlder ? (
+            <span className="muted"> · {shownOrg.isOlder ? 'Older projects' : shownOrg.current?.name}</span>
+          ) : null}
+        </h1>
         <input
           type="text"
           placeholder="Search Library…"
@@ -105,7 +120,7 @@ export default function LibraryPage() {
         {tab === 'projects' && open ? (
           <>
             <button className="btn small quiet" onClick={() => setOpenId(null)}>
-              ← Projects
+              <Icon name="arrowleft" /> Projects
             </button>
             <b>{open.name}</b>
             <span className={css('slate-text')}>{open.items === 1 ? '1 item' : `${open.items} items`}</span>
@@ -141,12 +156,14 @@ export default function LibraryPage() {
               Delete project
             </button>
           </>
-        ) : tab === 'projects' ? (
+        ) : tab === 'projects' && shownOrg.current && !shownOrg.isOlder ? (
           <button
             className="btn small"
             onClick={() =>
               void askText({ title: 'Name of the new project', confirm: 'Create' }).then(
-                (name) => name && void run(() => api('/api/projects', { method: 'POST', json: { name } })),
+                (name) =>
+                  name &&
+                  void run(() => api('/api/projects', { method: 'POST', json: { name, org: shownOrg.current?.ref } })),
               )
             }
           >
@@ -165,12 +182,12 @@ export default function LibraryPage() {
           ) : items.items.length ? (
             <>
               {items.items.map((item) => (
-                <MediaCard key={item.id} item={item} manage projects={projects} onChanged={changed} />
+                <MediaCard key={item.id} item={item} manage projects={projectsQuery.data ?? []} onChanged={changed} />
               ))}
               <LoadMore pages={items} />
             </>
           ) : (
-            <EmptyState wide>
+            <EmptyState wide icon={q || project || kind ? 'search' : 'image'}>
               {q || project || kind ? 'Nothing matches.' : 'Nothing here yet. Make something on the Create page.'}
             </EmptyState>
           )}
@@ -188,22 +205,24 @@ function Folders({ projects, q, onOpen }: { projects: Project[]; q: string; onOp
     <div className={css('project-grid')}>
       {shown.length ? (
         shown.map((p) => (
-          <button key={p.id} className={css('project')} onClick={() => onOpen(p)}>
-            <div className={css('project-cover')}>
+          <button key={p.id} className={css('project') + ' ' + mt.host} onClick={() => onOpen(p)}>
+            <div className={css('project-cover') + ' ' + mt.tile}>
               {p.cover_id ? (
                 <Still url={`/api/library/${p.cover_id}/file`} kind={p.cover_kind || 'image'} name={p.name} />
               ) : (
                 initials(p.name)
               )}
             </div>
-            <b>{p.name}</b>
+            <b className={mt.title}>{p.name}</b>
             <span className={css('slate-text')}>
               {[p.items === 1 ? '1 item' : `${p.items} items`, ago(p.updated || p.created)].join(' · ')}
             </span>
           </button>
         ))
       ) : (
-        <EmptyState wide>{words ? 'No project matches.' : 'No projects yet. Use New project.'}</EmptyState>
+        <EmptyState wide icon={words ? 'search' : 'folder'}>
+          {words ? 'No project matches.' : 'No projects yet. Use New project.'}
+        </EmptyState>
       )}
     </div>
   );

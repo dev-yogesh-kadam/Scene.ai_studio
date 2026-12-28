@@ -1,0 +1,142 @@
+{
+ "title": "Image to Video: Model router (H3, LTX-2.3, Wan 2.2)",
+ "description": "One start picture animated by the model you pick: MiniMax H3, LTX-2.3 or Wan 2.2 14B, with an optional SeedVR2 upscale.",
+ "pick_when": "A shot that starts on a picture when the model is a choice: H3 for people and dialogue with sound (and a last frame), LTX-2.3 for quick drafts with sound, Wan 2.2 for silent motion.",
+ "capability": "text_to_video",
+ "labels": {
+  "2008:value": "Describe the motion, the camera and the sound",
+  "2011:value": "Duration (seconds)",
+  "2009:image": "Start picture",
+  "2010:image": "Last frame (H3 only)",
+  "2014:value": "Turbo (H3 8-step / Wan 4-step)",
+  "2015:value": "LTX prompt enhance (Gemma 3)",
+  "2016:value": "Upscale with SeedVR2 7B",
+  "2017:value": "Upscale: short edge"
+ },
+ "defaults": {
+  "2008:value": ""
+ },
+ "hide": [
+  "2012",
+  "1003:2003",
+  "1003:2004",
+  "1001:300",
+  "1001:302",
+  "1002:128",
+  "1002:127",
+  "1002:126",
+  "1002:122",
+  "1002:124",
+  "1002:118",
+  "1002:162",
+  "1001:282",
+  "1001:313",
+  "1001:314",
+  "1002:89"
+ ],
+ "required_refs": [
+  "2009:image"
+ ],
+ "refs_when": [
+  {
+   "when": {
+    "engine": "h3"
+   },
+   "refs": [
+    "2010:image"
+   ]
+  }
+ ],
+ "options": [
+  {
+   "id": "engine",
+   "label": "Model",
+   "default": "h3",
+   "top": true,
+   "choices": [
+    {
+     "id": "h3",
+     "label": "MiniMax H3",
+     "hint": "24 fps, native sound; takes a last frame"
+    },
+    {
+     "id": "ltx",
+     "label": "LTX-2.3",
+     "hint": "25 fps, native sound"
+    },
+    {
+     "id": "wan",
+     "label": "Wan 2.2 14B",
+     "hint": "16 fps, silent"
+    }
+   ]
+  },
+  {
+   "id": "shape",
+   "label": "Shape",
+   "default": "landscape",
+   "choices": [
+    {
+     "id": "landscape",
+     "label": "16:9",
+     "hint": "landscape"
+    },
+    {
+     "id": "portrait",
+     "label": "9:16",
+     "hint": "vertical"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "when": {
+    "engine": "h3"
+   },
+   "set": {
+    "2007.choice": "MiniMax H3 (24fps, native audio)",
+    "2007.index": 0
+   }
+  },
+  {
+   "when": {
+    "engine": "ltx"
+   },
+   "set": {
+    "2007.choice": "LTX-2.3 (25fps, native audio)",
+    "2007.index": 1
+   }
+  },
+  {
+   "when": {
+    "engine": "wan"
+   },
+   "set": {
+    "2007.choice": "Wan 2.2 14B (16fps, silent)",
+    "2007.index": 2
+   }
+  },
+  {
+   "when": {
+    "shape": "landscape"
+   },
+   "set": {
+    "2012.value": false
+   }
+  },
+  {
+   "when": {
+    "shape": "portrait"
+   },
+   "set": {
+    "2012.value": true
+   }
+  }
+ ],
+ "outputs": [
+  "2035"
+ ],
+ "output_name": "2035.filename_prefix",
+ "typical_seconds": 300
+}

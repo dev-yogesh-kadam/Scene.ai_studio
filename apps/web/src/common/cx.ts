@@ -3,7 +3,7 @@ export const cx = (...names: (string | false | null | undefined)[]) => names.fil
 
 // The classes of base.css: every screen shares them, so they stay plain names.
 const SHARED = new Set(
-  'btn small quiet primary danger block generate icon-btn icon muted error ok hidden row field label hint seg check notice cost search grow note danger-solid'.split(
+  'btn small quiet primary danger block generate icon-btn icon muted error ok hidden row field label hint seg check notice cost search grow note danger-solid sr-only'.split(
     ' ',
   ),
 );

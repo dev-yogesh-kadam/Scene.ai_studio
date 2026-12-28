@@ -15,7 +15,11 @@ Every user may use the agent and sign up (as the admin chose, api/auth.signup_op
 The console signs Claude Code here in and out (login_start, login_code, login_cancel, logout): `claude auth login`
 runs here and gives a link to claude.com; the admin signs in there, in their own browser on any machine, and pastes
 the code Anthropic's page shows back into the console, which writes it to the waiting `claude`. It is the same
-sign-in as `claude` then /login in a terminal on this PC, so it is also the one this PC's own Claude Code uses."""
+sign-in as `claude` then /login in a terminal on this PC, so it is also the one this PC's own Claude Code uses.
+
+Since several accounts (claude_accounts.py), all of this is per account: a subscription's sign-in, status, waiting
+sign-in and limits are its own Claude Code folder's (CLAUDE_CONFIG_DIR; "" is Claude Code's own, the first account's).
+Each function takes the account (or its folder); none of them swaps a global."""
 
 import asyncio
 import json
@@ -41,7 +45,7 @@ VERSION_EVERY = 600   # seconds the version of the `claude` here is known for be
 SIGNIN_EVERY = 300    # seconds what `claude auth status` said is known for before it is asked again
 LIMITS_SETTING = "claude_plan_limits"   # the plan's limits as last reported (claude.LIMITS), kept across restarts
 _versions = {}   # the claude program -> (when it was asked, its version)
-_signins = {}    # the claude program -> (when it was asked, what it said: {"signed_in", "account", "plan"})
+_signins = {}    # (the claude program, an account's folder) -> (when it was asked, what it said: {"signed_in", "account", "plan"})
 
 
 def _registry(db, settings):
@@ -134,22 +138,34 @@ def testing():
 
 # ---------------------------------------------------------------- the plan's limits, kept
 
+def _write_limits(db, account, kept):
+    if account.get("id") and getattr(db, "kind", "") == "postgres":   # an account of the registry: its own row
+        from . import claude_accounts
+        claude_accounts.keep_limits(db, account["id"], kept)
+    else:   # the connection's (a studio with no registry): the settings row, as before
+        db.set_setting(LIMITS_SETTING, json.dumps(kept))
+
+
 def keep_limits(db):
-    """claude.ON_LIMITS for this database: the plan's limits written to the `settings` table as they change, so the
-    card has them after a restart and in the app's other processes (status). Written off the event loop."""
-    def keep(kept):
-        text = json.dumps(kept)
+    """claude.ON_LIMITS for this database: an account's limits written as they change (its row's info, or the `settings`
+    table for the connection's), so the console has them after a restart and in the app's other processes. Written off
+    the event loop."""
+    def keep(account, kept):
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            db.set_setting(LIMITS_SETTING, text)
+            _write_limits(db, account, kept)
             return
-        loop.create_task(offload(db.set_setting, LIMITS_SETTING, text))
+        loop.create_task(offload(_write_limits, db, account, kept))
     return keep
 
 
-def saved_limits(db):
-    """The plan's limits as the database last kept them ({} when none)."""
+def saved_limits(db, account=None):
+    """An account's limits as the database last kept them ({} when none)."""
+    account = claude.account_now(account)
+    if account.get("id") and getattr(db, "kind", "") == "postgres":
+        from . import claude_accounts
+        return claude_accounts.saved_limits(db, account["id"])
     try:
         found = json.loads(db.setting(LIMITS_SETTING) or "{}")
     except (TypeError, ValueError):
@@ -157,14 +173,20 @@ def saved_limits(db):
     return {k: v for k, v in found.items() if isinstance(v, dict)} if isinstance(found, dict) else {}
 
 
-def load_limits(db):
-    """At start: the limits the database kept, put in claude.LIMITS where they are newer than what is there."""
-    for window, seen in saved_limits(db).items():
-        if (seen.get("seen") or 0) > (claude.LIMITS.get(window) or {}).get("seen", 0):
-            claude.LIMITS[window] = seen
+def _newer(kept, saved):
+    for window, seen in saved.items():
+        if (seen.get("seen") or 0) > (kept.get(window) or {}).get("seen", 0):
+            kept[window] = seen
 
 
-async def status(run_claude=False, db=None):
+def load_limits(db, accounts=()):
+    """At start: the limits the database kept, put in claude.LIMITS where they are newer than what is there: the
+    connection's, and each account's of `accounts`."""
+    for account in [None, *accounts]:
+        _newer(claude.limits_of(account), saved_limits(db, account))
+
+
+async def status(run_claude=False, db=None, account=None):
     """How the connection in use is: {"mode", "online", "detail" (why not, and the fix), "claude_version", "signed_in",
     "key_works" (the API key), "running" (calls answering now), "limit" (the most at once), "testing"}, and for Claude
     on this PC also "account" (the email it is signed in as), "plan" (pro, max ...), "session" and "week" (the plan's
@@ -172,14 +194,19 @@ async def status(run_claude=False, db=None):
     - Claude on this PC: `claude -v` and `claude auth status --json` here (each kept for a while: no call to Claude,
       nothing spent); the limits from the last call that reported them (db: also those another process kept).
     - An API key: the key asked of Anthropic's API (a list of one model: no tokens) and `claude -v` here.
-    run_claude: the console's Check, which asks the sign-in again, not from what was kept."""
-    connection = dict(claude.CONNECTION)
-    found = {"mode": connection["mode"], "online": False, "detail": "", "claude_version": "", "signed_in": None, "key_works": None,
-             "running": claude.RUNNING["answering"], "limit": claude.PARALLEL, "testing": TESTING if testing() else ""}
-    if connection["mode"] == claude.LOCAL_SIGNIN:
-        await _local_status(found, run_claude, db)
+    run_claude: the console's Check, which asks the sign-in again, not from what was kept. account: the account to tell
+    of (claude.account_now: the connection's when none is given); "running" is then its calls, and "running_all" every
+    call of this PC."""
+    account = claude.account_now(account)
+    subscription = account["kind"] == claude.SUBSCRIPTION
+    found = {"mode": claude.LOCAL_SIGNIN if subscription else claude.API_KEY, "online": False, "detail": "", "claude_version": "",
+             "signed_in": None, "key_works": None, "running": claude.running_on(account) if account.get("id") else claude.RUNNING["answering"],
+             "running_all": claude.RUNNING["answering"], "limit": account.get("limit") or claude.PARALLEL,
+             "testing": TESTING if subscription else ""}
+    if subscription:
+        await _local_status(found, run_claude, db, account)
     else:
-        await _key_status(found, connection)
+        await _key_status(found, {"api_key": account.get("api_key") or ""})
     return found
 
 
@@ -203,11 +230,11 @@ async def _local_version(found):
     return True
 
 
-async def _local_status(found, fresh, db):
-    found.update(account="", plan="", **claude.plan_windows(await _limits(db)))
+async def _local_status(found, fresh, db, account):
+    found.update(account="", plan="", **claude.plan_windows(await _limits(db, account)))
     if not await _local_version(found):
         return
-    said = await signin(fresh)
+    said = await signin(fresh, account)
     found.update(signed_in=said["signed_in"], account=said["account"], plan=said["plan"])
     if said["signed_in"] is not True:
         found["detail"] = claude.SIGNED_OUT_HERE if said["signed_in"] is False else \
@@ -215,12 +242,12 @@ async def _local_status(found, fresh, db):
     found["online"] = not found["detail"]
 
 
-async def _limits(db):
-    """claude.LIMITS, with any window another process kept in the database since (saved_limits)."""
-    kept = dict(claude.LIMITS)
+async def _limits(db, account=None):
+    """An account's limits (claude.limits_of), with any window another process kept in the database since (saved_limits)."""
+    kept = dict(claude.limits_of(account))
     if db is not None:
         try:
-            saved = await offload(saved_limits, db)
+            saved = await offload(saved_limits, db, account)
         except Exception:   # the card shows what this process saw
             saved = {}
         for window, seen in saved.items():
@@ -229,17 +256,25 @@ async def _limits(db):
     return kept
 
 
-async def signin(fresh=False):
-    """Who Claude Code here is signed in as, from `claude auth status --json` (it reads its own files: no call to
-    Claude), kept for SIGNIN_EVERY: {"signed_in": True | False | None (it did not say), "account": its email, "plan":
-    its subscription (pro, max ...)}. Run with no key or token in its environment, as the calls of Claude on this PC
-    are, so it says what they would use."""
-    program = claude.find()
-    seen = _signins.get(program)
+def folder_of(account=None):
+    """The Claude Code folder of a subscription (its CLAUDE_CONFIG_DIR; "" is Claude Code's own), from an account, or a
+    folder given as it is."""
+    if isinstance(account, str):
+        return account
+    return str(claude.account_now(account).get("config_dir") or "")
+
+
+async def signin(fresh=False, account=None):
+    """Who Claude Code here is signed in as in an account's folder (folder_of), from `claude auth status --json` (it
+    reads its own files: no call to Claude), kept for SIGNIN_EVERY: {"signed_in": True | False | None (it did not say),
+    "account": its email, "plan": its subscription (pro, max ...)}. Run with no key or token in its environment, as the
+    calls of a subscription are, so it says what they would use."""
+    program, folder = claude.find(), folder_of(account)
+    seen = _signins.get((program, folder))
     if seen and not fresh and time.time() - seen[0] < SIGNIN_EVERY:
         return seen[1]
     found = {"signed_in": None, "account": "", "plan": ""}
-    environment = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and k not in claude.KEY_VARIABLES}
+    environment = _quiet_environment(folder)
     try:
         process = await asyncio.create_subprocess_exec(
             *claude.RUN_WITH, program, "auth", "status", "--json", stdin=asyncio.subprocess.DEVNULL,
@@ -260,7 +295,7 @@ async def signin(fresh=False):
         if found["signed_in"]:
             found["account"] = str(said.get("email") or "")[:200]
             found["plan"] = str(said.get("subscriptionType") or "")[:40]
-    _signins[program] = (time.time(), found)
+    _signins[(program, folder)] = (time.time(), found)
     return found
 
 
@@ -305,14 +340,20 @@ LOGIN_SHOWS = 30    # seconds `claude auth login` may take to print its link
 LOGIN_ENDS = 60     # seconds it may take to finish once the code is written
 LOGIN_OPEN = 900    # seconds a sign-in may wait for its code before it is stopped
 NO_LOGIN = "No sign-in is waiting for a code (it ended, or the studio restarted): press Sign in again."
-_login = {}         # the sign-in waiting for its code: {"process", "output" (a list of text), "reader", "link", "started"}
+# The sign-ins waiting for their code, one per account's folder (folder_of): {"process", "output" (a list of text),
+# "reader", "link", "started"}. A sign-in to one account never touches another's.
+_login = {}
 _login_lock = threading.Lock()
 
 
-def _quiet_environment():
-    """This process's environment with no key, token or CLAUDECODE: what `claude` here signs in and out with, as
-    signin() asks and the calls of Claude on this PC run."""
-    return {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and k not in claude.KEY_VARIABLES}
+def _quiet_environment(folder=""):
+    """This process's environment with no key, token or CLAUDECODE, and the account's folder as CLAUDE_CONFIG_DIR (""
+    keeps Claude Code's own, as the studio was started): what `claude` here signs in and out with, as signin() asks and
+    a subscription's calls run."""
+    environment = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and k not in claude.KEY_VARIABLES}
+    if folder:
+        environment[claude.CONFIG_VARIABLE] = folder
+    return environment
 
 
 def _read_all(process, output):
@@ -323,10 +364,9 @@ def _read_all(process, output):
         output.append(piece.decode("utf-8", "replace"))
 
 
-def _cancel():
+def _cancel(folder=""):
     with _login_lock:
-        found = dict(_login)
-        _login.clear()
+        found = _login.pop(folder, None) or {}
     process = found.get("process")
     if process is not None and process.poll() is None:
         process.kill()
@@ -335,9 +375,9 @@ def _cancel():
         found["reader"].join(5)
 
 
-async def login_cancel():
-    """Stops the sign-in waiting for its code, if there is one."""
-    await asyncio.to_thread(_cancel)
+async def login_cancel(account=None):
+    """Stops the sign-in waiting for its code in an account's folder, if there is one."""
+    await asyncio.to_thread(_cancel, folder_of(account))
 
 
 def _last_words(output):
@@ -347,12 +387,12 @@ def _last_words(output):
     return lines[-1][:300] if lines else ""
 
 
-def _start():
-    _cancel()
+def _start(folder):
+    _cancel(folder)
     program = claude.find()
     if not program:
         raise claude.Failed(claude.NOT_INSTALLED)
-    environment = _quiet_environment()
+    environment = _quiet_environment(folder)
     environment["BROWSER"] = "none"   # the link goes to the console, not to a browser on this PC
     try:
         process = subprocess.Popen([*claude.RUN_WITH, program, "auth", "login", "--claudeai"], stdin=subprocess.PIPE,
@@ -364,14 +404,14 @@ def _start():
     reader = threading.Thread(target=_read_all, args=(process, output), daemon=True)
     reader.start()
     with _login_lock:
-        _login.update(process=process, output=output, reader=reader, started=time.time())
+        _login[folder] = {"process": process, "output": output, "reader": reader, "started": time.time()}
     waited = 0.0
     while waited < LOGIN_SHOWS:
         found = LOGIN_LINK.search("".join(output))
         if found:
             with _login_lock:
-                _login["link"] = found.group(1)
-            timer = threading.Timer(LOGIN_OPEN, _stop_if, (process,))
+                _login[folder]["link"] = found.group(1)
+            timer = threading.Timer(LOGIN_OPEN, _stop_if, (folder, process))
             timer.daemon = True   # never keeps the studio from stopping
             timer.start()
             return {"link": found.group(1)}
@@ -380,35 +420,38 @@ def _start():
         time.sleep(0.1)
         waited += 0.1
     said = _last_words(output)
-    _cancel()
+    _cancel(folder)
     raise claude.Failed("Claude Code did not give a sign-in link{}.".format(" ({})".format(said) if said else ""))
 
 
-async def login_start():
-    """Starts `claude auth login` here (a Claude subscription: --claudeai) and returns {"link"}: the page on claude.com
-    to sign in on, which then shows a code for login_code. A sign-in already waiting is stopped first."""
-    return await asyncio.to_thread(_start)
+async def login_start(account=None):
+    """Starts `claude auth login` here (a Claude subscription: --claudeai) in an account's folder (folder_of) and
+    returns {"link"}: the page on claude.com to sign in on, which then shows a code for login_code. A sign-in already
+    waiting in that folder is stopped first; one in another folder goes on."""
+    return await asyncio.to_thread(_start, folder_of(account))
 
 
-def _stop_if(process):
+def _stop_if(folder, process):
     """LOGIN_OPEN later: the sign-in is stopped if it is the same one and still waits."""
-    if _login.get("process") is process:
-        _cancel()
+    if (_login.get(folder) or {}).get("process") is process:
+        _cancel(folder)
 
 
-def login_waiting():
-    """The sign-in waiting for its code here, {"link"}, or None."""
-    process = _login.get("process")
-    if process is None or process.poll() is not None or not _login.get("link"):
+def login_waiting(account=None):
+    """The sign-in waiting for its code in an account's folder, {"link"}, or None."""
+    found = _login.get(folder_of(account)) or {}
+    process = found.get("process")
+    if process is None or process.poll() is not None or not found.get("link"):
         return None
-    return {"link": _login["link"]}
+    return {"link": found["link"]}
 
 
-def _write_code(code):
+def _write_code(folder, code):
     with _login_lock:
-        process, output, reader = _login.get("process"), _login.get("output"), _login.get("reader")
+        found = _login.get(folder) or {}
+        process, output, reader = found.get("process"), found.get("output"), found.get("reader")
     if process is None or process.poll() is not None:
-        _cancel()
+        _cancel(folder)
         raise claude.Failed(NO_LOGIN)
     try:
         process.stdin.write((code + "\n").encode("utf-8"))
@@ -418,36 +461,37 @@ def _write_code(code):
         pass
     reader.join(5)
     ended = process.poll()
-    _cancel()
+    _cancel(folder)
     return ended, _last_words(output)
 
 
-async def login_code(code):
+async def login_code(code, account=None):
     """Writes the code Anthropic's page showed to the waiting `claude auth login`, waits for it to end, and returns
     what Claude Code here is signed in as now (signin, asked again). Raises ValueError for text that can't be a code,
     claude.Failed when no sign-in waits or it did not go through (with what Claude Code said)."""
     code = str(code or "").strip()
     if not LOGIN_CODE.fullmatch(code):
         raise ValueError("Paste the code the claude.com page shows after you sign in, whole.")
-    ended, words = await asyncio.to_thread(_write_code, code)
-    said = await signin(fresh=True)
+    ended, words = await asyncio.to_thread(_write_code, folder_of(account), code)
+    said = await signin(True, folder_of(account))
     if ended == 0 and said["signed_in"]:
         return said
     raise claude.Failed("The sign-in did not go through{}. Press Sign in to get a new link.".format(
         " ({})".format(words) if words else ""))
 
 
-async def logout():
-    """Signs Claude Code here out (`claude auth logout`) and returns what signin says now. The agent stops working on
-    Claude on this PC until someone signs in again."""
-    await login_cancel()
+async def logout(account=None):
+    """Signs an account's Claude Code out (`claude auth logout` in its folder) and returns what signin says now. Its
+    chats stop working until someone signs it in again; other accounts are not touched."""
+    folder = folder_of(account)
+    await login_cancel(folder)
     program = claude.find()
     if not program:
         raise claude.Failed(claude.NOT_INSTALLED)
 
     def run():
         return subprocess.run([*claude.RUN_WITH, program, "auth", "logout"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_quiet_environment(),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_quiet_environment(folder),
                               timeout=CHECK_WAIT * 2, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         ran = await asyncio.to_thread(run)
@@ -455,7 +499,7 @@ async def logout():
         raise claude.Failed("Claude Code did not sign out in time: press Sign out again.")
     except OSError as error:
         raise claude.Failed("Claude Code can't be started ({}). {}".format(error, claude.NOT_INSTALLED))
-    said = await signin(fresh=True)
+    said = await signin(True, folder)
     if said["signed_in"]:
         raise claude.Failed("Claude Code is still signed in ({}).".format(
             ran.stdout.decode("utf-8", "replace").strip()[:300] or "it said nothing"))

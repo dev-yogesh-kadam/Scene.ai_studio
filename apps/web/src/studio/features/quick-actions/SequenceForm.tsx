@@ -8,6 +8,7 @@ import { Icon } from '../../../common/components/Icon/Icon';
 import { cx } from '../../../common/cx';
 import { userPrefs } from '../../userPrefs';
 import { Sending, useMotionCost, useRender } from './MotionForm';
+import { AskForMore } from '../credits/credits';
 import s from './QuickActions.module.css';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared.module.css';
@@ -99,11 +100,12 @@ export function SequenceForm({
         <button className="icon-btn" title="Back to quick actions" aria-label="Back to quick actions" onClick={onBack}>
           <Icon name="back" />
         </button>
-        <b>Motion video</b>
+        <b>Quick text video</b>
       </div>
       <div className={s['quick-body']}>
         <p className="muted small">
-          A whole video of animated words: titles, statements, lists, figures and quotes, one scene after another.
+          A whole video of animated words in one plain style: titles, statements, lists, figures and quotes, one scene
+          after another. For a designed piece, use Designed motion graphics.
         </p>
         <div className="field">
           <div className="label">
@@ -173,6 +175,7 @@ export function SequenceForm({
         <p className={cx(render.note.ok ? 'notice ok' : 'error notice', s.notice, render.note.ok && s.ok)}>
           {render.note.text}
         </p>
+        <AskForMore stop={render.stop} />
       </div>
       <div className={s['quick-foot']}>
         <div className={s['quick-pills']}>
@@ -257,7 +260,7 @@ function SceneCard({
           disabled={i === 0}
           onClick={() => move(-1)}
         >
-          ↑
+          <Icon name="arrowup" />
         </button>
         <button
           type="button"
@@ -267,7 +270,7 @@ function SceneCard({
           disabled={i === count - 1}
           onClick={() => move(1)}
         >
-          ↓
+          <Icon name="arrowdown" />
         </button>
         <button
           type="button"
@@ -276,7 +279,7 @@ function SceneCard({
           aria-label="Remove this scene"
           onClick={() => scenes((list) => list.filter((_, n) => n !== i))}
         >
-          ×
+          <Icon name="close" />
         </button>
       </div>
       {kind.first === 'text' ? [box('text', 170), box('heading', 70)] : [box('heading', 70), box('text', 170)]}

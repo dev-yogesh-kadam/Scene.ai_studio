@@ -15,12 +15,11 @@ if command -v node >/dev/null 2>&1 && [ -f motion/node_modules/hyperframes/bin/h
   HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1 node motion/node_modules/hyperframes/bin/hyperframes.mjs browser ensure >/dev/null 2>&1 \
     || echo "HyperFrames could not fetch its Chrome now: the first motion graphics render will."
 fi
-# The packages of the web studio and the phone site are installed once at the root (npm workspaces: apps/*,
+# The packages of the web studio are installed once at the root (npm workspaces: apps/*,
 # packages/*), and again when package-lock.json or a package.json changed (after a git pull).
 if command -v npm >/dev/null 2>&1 && node scripts/start.stale.mjs packages; then npm install --no-audit --no-fund; fi
-# The phone site (/m/, apps/mobile) and the studio with the admin console (apps/web) are built when there is no build
+# The studio with the admin console (apps/web) are built when there is no build
 # yet or a file they are built from changed after it.
-if command -v npm >/dev/null 2>&1 && node scripts/start.stale.mjs mobile; then npm run build -w apps/mobile; fi
 if command -v npm >/dev/null 2>&1 && node apps/web/scripts/stale.mjs; then npm run build -w apps/web; fi
 # Each line the studio prints reaches the terminal, or a file its output is sent to, at once.
 export PYTHONUNBUFFERED=1

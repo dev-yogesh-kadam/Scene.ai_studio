@@ -39,7 +39,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": true
+    "go_ahead": true, "more_to_make": false
    }
   ],
   "expect": {
@@ -81,7 +81,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": true
+    "go_ahead": true, "more_to_make": false
    },
    {
     "thought": "Reading the message.",
@@ -108,7 +108,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": true
+    "go_ahead": true, "more_to_make": false
    }
   ],
   "expect": {
@@ -166,7 +166,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -216,7 +216,7 @@
     },
     "claims_making": false,
     "wants_sound": true,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -277,7 +277,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -341,7 +341,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -383,7 +383,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -415,7 +415,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false,
+    "go_ahead": false, "more_to_make": false,
     "questions": [
      {
       "text": "How long?",
@@ -478,7 +478,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -513,7 +513,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -545,7 +545,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    },
    {
     "thought": "Reading the message.",
@@ -559,7 +559,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {

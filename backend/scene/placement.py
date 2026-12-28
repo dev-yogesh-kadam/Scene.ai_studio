@@ -100,6 +100,37 @@ def _write(db, owner, project_id, data):
                (owner, project_id or 0, KIND, json.dumps(data), time.time()))
 
 
+CUTS = ("edit/ffmpeg", "edit/film", "edit/assemble")   # the edits that make a finished cut (the agent's own: ffmpeg)
+# A cut of another shape is a card of its own on Final video: its group is FINAL and the shape ("final:9x16"). 16:9, or
+# a shape not known, is FINAL alone, as every cut was before (Task 29), so an older project's stack goes on as it was.
+SHAPES = {"16x9": 16 / 9, "9x16": 9 / 16, "1x1": 1.0, "4x5": 4 / 5, "5x4": 5 / 4, "4x3": 4 / 3, "3x4": 3 / 4,
+          "21x9": 21 / 9, "2x3": 2 / 3, "3x2": 3 / 2}
+
+
+def is_final(job, kind=None):
+    """The whole film, which stacks on the cut before it on Final video: an assembled or patched film naming no board
+    or Outputs, or a finished cut (CUTS: the agent's own ffmpeg cut, Task 29) whose job names Final video. Only a video:
+    a picture or a voiceover that names Final video is a card of its own there. kind: the result's, when known."""
+    board = clean_board((job.get("settings") or {}).get("board"))
+    if job.get("workflow") in FINISHED and board in (None, OUTPUTS):
+        return True   # as before Task 29
+    return board == FINAL_VIDEO and job.get("workflow") in CUTS and kind in (None, "video")
+
+
+def final_group(width, height):
+    """The stack a whole film of this frame size goes on: FINAL for 16:9 or an unknown size, else FINAL and its shape."""
+    try:
+        ratio = float(width) / float(height)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return FINAL
+    if ratio <= 0:
+        return FINAL
+    name = min(SHAPES, key=lambda k: abs(SHAPES[k] - ratio))
+    if abs(SHAPES[name] - ratio) / SHAPES[name] > 0.03:
+        name = "{:.2f}".format(ratio).replace(".", "_")   # a shape of its own
+    return FINAL if name == "16x9" else "{}:{}".format(FINAL, name)
+
+
 def run_of(job):
     """The run a result is a working file of, "" when it is none. What goes on a board is there to be seen, so a run's
     whole film, or anything else its job names a board for, is listed like any other result."""
@@ -114,9 +145,18 @@ def place(db, job, item_id):
     Returns {"board", "group"}, or None when the job names no board. The whole film (FINISHED) goes on Final video when
     it names none or Outputs, each new cut stacking on the one before."""
     settings = job.get("settings") or {}
-    finished = job.get("workflow") in FINISHED and clean_board(settings.get("board")) in (None, OUTPUTS)
+    if not item_id:
+        return None
+    with as_everyone():
+        made = db.one("SELECT kind, context FROM generations WHERE id = ?", (item_id,))
+    try:
+        context = json.loads(made["context"] or "{}") if made else {}
+    except (TypeError, ValueError):
+        context = {}
+    context = context if isinstance(context, dict) else {}
+    finished = is_final(job, made["kind"] if made else None)
     name = FINAL_VIDEO if finished else clean_board(settings.get("board"))
-    if not name or not item_id:
+    if not name:
         return None
     owner, project_id = canvas_of(db, job["user_id"], job.get("project_id"))
     data = read(db, owner, project_id)
@@ -126,7 +166,8 @@ def place(db, job, item_id):
             return None
         board = {"name": name, "created": time.time(), "stacks": []}
         data["boards"].append(board)
-    group = FINAL if finished and not settings.get("placement_group") else group_of(settings, item_id)
+    shaped = finished and not settings.get("placement_group")
+    group = final_group(context.get("width"), context.get("height")) if shaped else group_of(settings, item_id)
     stack = next((s for s in board["stacks"] if s.get("group") == group), None)
     if stack is None:
         stack = {"group": group, "items": []}

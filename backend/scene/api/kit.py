@@ -49,22 +49,31 @@ def _keeper_of_entry(request, user, asset_id, need="creator"):
     """The same for a kit entry asked for by its id: the user's own entry, or one in a project shared with them where
     their role is `need` or more."""
     db = request.app.state.db
-    if kit.entry(db, user["id"], asset_id) is not None:
-        return user, contextlib.nullcontext
     with as_everyone():
         row = db.one("SELECT project_id FROM assets WHERE id = ?", (asset_id,))
+    # Their own entry opens as before, except in an organization's project: there the project role decides (someone who
+    # left keeps no way in to the NeuralCore kept under their name).
+    if kit.entry(db, user["id"], asset_id) is not None and not (row and row["project_id"] and sharing.in_org_project(db, row["project_id"])):
+        return user, contextlib.nullcontext
     if row is None or not row["project_id"]:
         raise HTTPException(404, "No such NeuralCore entry.")
     _, keeper, reading = _keeper(request, user, row["project_id"], need)
     return keeper, reading
 
 
-def describe_soon(request, user, project):
+def describe_soon(request, user, project, asker=None):
     """Have the agent's model look at the kit's pictures it has not described yet, in the background: the panel and
-    the agent read the cards when they are done."""
+    the agent read the cards when they are done. Only where `asker` (the person whose request this is) may make
+    things (sharing.may_make, as /memory asks): never in an older project, nor for a viewer or a guest."""
     state = request.app.state
+    if not project or asker is None or asker.get("viewing"):   # never for an admin viewing as this person
+        return
 
     async def look():   # it inherits this request's context: whose rows it reads
+        if not await offload(sharing.may_make, state.db, asker["id"], project):
+            return   # no paid work for this person there: the pictures are not sent to the model
+        from .. import payer as payer_lock
+        await payer_lock.use(state, asker, project)
         rows = await offload(kit.entries, state.db, user["id"], project)
         entries = [memory._asset_entry(row) for row in rows if not row["about"]]
         if any(e["kind"] in ("image", "video") for e in entries):
@@ -76,9 +85,14 @@ def describe_soon(request, user, project):
 async def get_kit(request: Request, project: int = 0, user: dict = Depends(current_user)):
     state = request.app.state
     project, keeper, reading = await offload(_keeper, request, user, project, "viewer")
+    from .. import project_assets
     with reading():
-        describe_soon(request, keeper, project)
-        entries = [memory.kit_row(e) for e in await offload(kit.entries, state.db, keeper["id"], project)]
+        describe_soon(request, keeper, project, user)
+        rows = await offload(kit.entries, state.db, keeper["id"], project)
+    # a module's copy of a project asset that has a newer version there: "Newer version in project assets" (Update)
+    newer = await offload(project_assets.newer_for, state.db, user["id"], project, rows)
+    entries = [dict(memory.kit_row(e), **({"newer": newer[e["id"]]} if e["id"] in newer else {}),
+                    **({"source_version": e.get("source_version") or 1} if e.get("source_asset_id") else {})) for e in rows]
     return {"entries": entries, "project": bool(project),
             "types": [{"id": tag, "label": said} for tag, said in kit.TYPES.items()]}
 
@@ -99,6 +113,9 @@ async def add_entry(request: Request, user: dict = Depends(current_user)):
             source = await offload(state.outputs.folder, item["user_id"]) / item["filename"] if item else None
             if not source or not source.is_file():
                 raise HTTPException(404, "No such library item.")
+            from .. import project_assets   # into a project's Assets: only an item of that project or its organization
+            if await offload(project_assets.is_assets, state.db, project) and not await offload(sharing.source_fits, state.db, user["id"], item, project):
+                raise HTTPException(400, "This item belongs to another organization: it can't become an asset of this project.")
             with reading():
                 asset = await offload(kit.add, state.db, folder, keeper["id"], project, source.read_bytes(), Path(item["filename"]).name, item["kind"],
                                 name or item["name"], tag, always, True, item.get("about") or "", made_from=item["id"])
@@ -135,7 +152,7 @@ async def add_entry(request: Request, user: dict = Depends(current_user)):
                             str(form.get("name") or filename.rsplit(".", 1)[0]), tag, str(form.get("always") or "") in ("1", "true", "on"),
                             use_note=str(form.get("use_note") or ""))
     with reading():
-        describe_soon(request, keeper, project)
+        describe_soon(request, keeper, project, user)
         return memory.kit_row(await offload(kit.entry, state.db, keeper["id"], asset))
 
 
@@ -165,8 +182,33 @@ async def import_sheet(request: Request, user: dict = Depends(current_user)):
         raise HTTPException(400, str(error))
     with reading():
         done = await sheet.bring_in(request.app.state.db, _folder(request, keeper), keeper["id"], project, rows)
-        describe_soon(request, keeper, project)
+        describe_soon(request, keeper, project, user)
     return dict(done, left_out=left)
+
+
+@router.post("/font", dependencies=[limited("kit-font", 10, 600), uploading])
+async def add_font(request: Request, user: dict = Depends(current_user)):
+    """The user's own font file for the module's brand (brand.py): multipart "file" (.woff2, .ttf or .otf, at most
+    brand.FONT_MOST bytes, checked by its own bytes), "project_id", "family" (its name; a .ttf or .otf names itself) and
+    "allowed" ("yes": the user says they may use it; nothing is kept without it)."""
+    from .. import brand
+    form = await request.form(max_files=1, max_fields=6)
+    upload = form.get("file")
+    if not hasattr(upload, "filename"):
+        raise HTTPException(400, "Choose the font file: a .woff2, .ttf or .otf.")
+    if str(form.get("allowed") or "") != "yes":
+        raise HTTPException(400, "A font file is used only when you say you may use it.")
+    project, keeper, reading = await offload(_keeper, request, user, form.get("project_id"), "creator")
+    if not project:
+        raise HTTPException(400, "A brand belongs to a module. Open a project first.")
+    data = await upload.read(brand.FONT_MOST + 1)
+    try:
+        with reading():
+            done = await offload(brand.add_font, request.app.state.db, request.app.state.assets_dir, user["id"], project, data,
+                                 upload.filename, str(form.get("family") or ""), True)
+    except brand.BrandError as error:
+        raise HTTPException(400, str(error))
+    return done
 
 
 @router.get("/{asset_id}/file")

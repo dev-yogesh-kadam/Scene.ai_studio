@@ -1,4 +1,12 @@
+from orgs_help import org_balance  # Task 5: credits are an organization's
 from conftest import POSTGRES, empty_postgres
+
+
+import pytest
+from orgs_help import into_quick, quick_id
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 ADMIN = {"name": "Ada", "email": "ada@example.com", "password": "correct horse"}
 
@@ -70,7 +78,7 @@ def test_workflow_catalog_and_form(client):
 
 
 def test_a_job_with_an_empty_prompt_is_refused(client):
-    client.post("/api/auth/register", json=ADMIN)
+    register(client)
     response = client.post("/api/jobs", data={"settings": '{"workflow": "video/@seedance_2_5"}'})
     assert response.status_code == 400 and response.json()["detail"] == "The prompt is empty."
 
@@ -83,7 +91,7 @@ def test_a_choice_the_model_does_not_offer_is_refused_before_it_is_queued(client
 
 
 def test_users_only_see_their_own_jobs(client):
-    client.post("/api/auth/register", json=ADMIN)
+    register(client)
     job_id = post_job(client).json()["id"]
     assert [j["id"] for j in client.get("/api/jobs").json()["jobs"]] == [job_id]
     client.post("/api/auth/logout")
@@ -93,7 +101,13 @@ def test_users_only_see_their_own_jobs(client):
 
 
 def register(client, **extra):
-    return client.post("/api/auth/register", json={**ADMIN, **extra}).json()
+    """A new account, signed in, with an organization of its own: since organizations (migration 0039) projects and
+    paid work are made only in one (test_orgs.py tests the person with none). `org=False`: an account with none."""
+    with_org = extra.pop("org", True)
+    found = client.post("/api/auth/register", json={**ADMIN, **extra}).json()
+    if with_org and isinstance(found, dict) and "id" in found:
+        client.post("/api/orgs", json={"name": "{}'s team".format(found.get("name") or "My")})
+    return found
 
 
 def claude_works(monkeypatch):
@@ -118,9 +132,10 @@ def console(client, who=ADMIN):
 
 
 def after(client, job_id):
-    """A job, once it is no longer waiting or running."""
+    """A job, once it is no longer waiting or running. Up to three minutes: every HyperFrames step on the machine waits
+    its turn in one queue (hfqueue.py), so a render queued beside another test copy's may start late."""
     import time
-    for _ in range(300):
+    for _ in range(1800):
         job = next(j for j in client.get("/api/jobs").json()["jobs"] if j["id"] == job_id)
         if job["status"] not in ("queued", "running"):
             break
@@ -145,21 +160,26 @@ def post_job(client, **extra):
     return client.post("/api/jobs", data={"settings": json.dumps({**JOB, **extra})})
 
 
-def test_new_accounts_get_credits_and_jobs_cost_them(client):
-    assert register(client)["credits"] == 500
+def test_new_accounts_get_no_credits_and_jobs_cost_their_organization(client):
+    # Changed on purpose in Task 5: a new account has no credits; its organization (given 500 here, conftest) pays
+    assert register(client)["credits"] == 0
     quote = client.post("/api/estimate", json=JOB).json()
     assert quote["credits"] == 100 and quote["seconds"] == 5 and quote["balance"] == 500   # 5 s at 20 credits a second
+    assert quote["payer"] == "Ada's team"
     queued = post_job(client).json()
     assert queued["credits"] == 100 and after(client, queued["id"])["status"] == "done"
-    assert client.get("/api/auth/me").json()["credits"] == 400  # charged, and kept: the provider made it
+    assert org_balance(client) == 400  # charged, and kept: the provider made it
 
 
 def test_a_job_is_refused_without_enough_credits_and_admin_can_add_more(client):
-    me = register(client)
-    console(client).put("/api/admin/users/%d" % me["id"], json={"add_credits": -495})
+    # Changed on purpose in Task 5: credits are taken from and added to the organization, in the console
+    register(client)
+    ref = client.get("/api/orgs").json()["orgs"][0]["ref"]
+    console(client).post("/api/admin/organizations/%s/credits" % ref, json={"amount": -495, "note": "test"})
     response = post_job(client)
-    assert response.status_code == 402 and "100 credits and you have 5" in response.json()["detail"]
-    assert console(client).put("/api/admin/users/%d" % me["id"], json={"add_credits": 100}).json()["credits"] == 105
+    assert response.status_code == 402
+    assert response.json()["detail"] == "Ada's team has 0.5 credits left. This needs 10. Ask the Studio admin to add credits."   # Task 8: the words say credits (10 stored units each)
+    assert console(client).post("/api/admin/organizations/%s/credits" % ref, json={"amount": 100, "note": "x"}).json()["credits"] == 105
     assert post_job(client).status_code == 200
 
 
@@ -171,10 +191,10 @@ def test_cancelling_a_waiting_job_refunds_it(client):
     client.delete("/api/jobs/" + first)
     import time
     for _ in range(50):
-        if client.get("/api/auth/me").json()["credits"] == 500:
+        if org_balance(client) == 500:
             break
         time.sleep(0.1)
-    assert client.get("/api/auth/me").json()["credits"] == 500
+    assert org_balance(client) == 500
 
 
 def test_a_long_video_costs_per_clip_and_needs_a_chain_workflow(client):
@@ -292,11 +312,11 @@ def test_admin_overview_jobs_credit_log_and_workflows(client):
     assert detail["settings"]["options"]["resolution"] == "720p" and detail["user_name"] == "Ada"
     person = console(client).get("/api/admin/users/1").json()
     assert person["user"]["email"] == ADMIN["email"] and len(person["jobs"]) == 1 and person["credits"]
-    assert console(client).get("/api/admin/credits").json()["summary"]["welcome"] == 500
+    assert console(client).get("/api/admin/credits").json()["summary"]["welcome"] == 0   # Task 5: no welcome credits
     system = console(client).get("/api/admin/system").json()
     assert "server" not in system and system["counts"]["users"] == 1 and system["storage"]["disk_total"] > 0
     reasons = [e["reason"] for e in console(client).get("/api/admin/credits").json()["events"]]
-    assert "welcome" in reasons and "generation" in reasons
+    assert "welcome" not in reasons and "generation" in reasons
     report = {w["id"]: w for w in console(client).get("/api/admin/workflows").json()["workflows"]}
     assert report["video/@seedance_2_5"]["jobs"] == 1 and report["video/@seedance_2_5"]["done"] == 1
 
@@ -305,6 +325,7 @@ def test_admin_can_disable_a_user_reset_a_password_and_cancel_their_job(client):
     register(client)
     client.post("/api/auth/logout")
     bob = client.post("/api/auth/register", json={"email": "bob@example.com", "password": "another one"}).json()
+    client.post("/api/orgs", json={"name": "Bob's team"})   # since 0039 paid work is made only in an organization
     client.app.state.jobs.pause(True)                                    # it waits in the queue
     job = post_job(client).json()["id"]
     client.post("/api/auth/logout")
@@ -326,12 +347,14 @@ def test_admin_can_disable_a_user_reset_a_password_and_cancel_their_job(client):
 def test_audit_log_records_sign_ins_and_admin_actions(client):
     me = register(client)
     client.post("/api/auth/login", json={"email": ADMIN["email"], "password": "wrong password"})
-    console(client).put("/api/admin/users/%d" % me["id"], json={"add_credits": 25})
-    console(client).put("/api/admin/settings", json={"signup_credits": 100})
+    # Changed on purpose in Task 5: credits are added to an organization (the person's own and the sign-up setting are gone)
+    ref = client.get("/api/orgs").json()["orgs"][0]["ref"]
+    console(client).post("/api/admin/organizations/%s/credits" % ref, json={"amount": 25, "note": "Top-up"})
+    console(client).put("/api/admin/settings", json={"allow_signup": False})
     actions = [(e["action"], e["detail"]) for e in console(client).get("/api/admin/audit").json()["entries"]]
-    assert ("Gave credits", "+25") in actions and ("Failed sign-in", "") in actions and ("Created account", "") in actions
-    assert any(a == "Changed settings" and "signup credits: 500 to 100" in d for a, d in actions)
-    assert console(client).get("/api/admin/audit?q=credits").json()["entries"][0]["action"] == "Gave credits"
+    assert ("Added credits to an organization", "+2.5 credits · Top-up") in actions and ("Failed sign-in", "") in actions and ("Created account", "") in actions
+    assert any(a == "Changed settings" and "allow signup" in d for a, d in actions)
+    assert console(client).get("/api/admin/audit?q=credits").json()["entries"][0]["action"] == "Added credits to an organization"
 
 
 def test_admin_library_and_csv_export(client):
@@ -353,31 +376,34 @@ def test_admin_library_and_csv_export(client):
 
 
 def test_admin_gives_and_takes_credits_with_a_note(client):
-    me = register(client)
-    put = lambda **body: console(client).put("/api/admin/users/%d" % me["id"], json=body)
-    assert put(add_credits=250, note="Launch bonus").json()["credits"] == 750
-    assert put(add_credits=-100, note="Correction").json()["credits"] == 650
-    assert put(add_credits=-5000).json()["credits"] == 0          # a balance never goes below zero
-    assert put(add_credits=0).status_code == 400 and put(add_credits="lots").status_code == 400
+    # Changed on purpose in Task 5: to and from an organization (its 500 from conftest), never a person
+    register(client)
+    ref = client.get("/api/orgs").json()["orgs"][0]["ref"]
+    put = lambda **body: console(client).post("/api/admin/organizations/%s/credits" % ref, json=body)   # noqa: E731
+    assert put(amount=250, note="Launch bonus").json()["credits"] == 750
+    assert put(amount=-100, note="Correction").json()["credits"] == 650
+    assert put(amount=-5000, note="Closing").json()["credits"] == 0          # a balance never goes below zero
+    assert put(amount=0, note="x").status_code == 400 and put(amount="lots", note="x").status_code == 400
+    assert put(amount=5).status_code == 400                                   # a note is asked for
     events = console(client).get("/api/admin/credits?reason=admin+grant").json()["events"]
-    assert [(e["amount"], e["note"]) for e in events] == [(-650, ""), (-100, "Correction"), (250, "Launch bonus")]
+    assert [(e["amount"], e["note"]) for e in events if e["note"] != "tests"] == [(-650, "Closing"), (-100, "Correction"), (250, "Launch bonus")]
     audit = [(e["action"], e["detail"]) for e in console(client).get("/api/admin/audit?q=credits").json()["entries"]]
-    assert ("Took credits", "-650") in audit and ("Gave credits", "+250 · Launch bonus") in audit
+    assert ("Took credits from an organization", "-65 credits · Closing") in audit and ("Added credits to an organization", "+25 credits · Launch bonus") in audit
 
 
 def test_canvas_boards_are_saved_per_project_and_private(client):
     register(client)
     project = client.post("/api/projects", json={"name": "Skincare ad"}).json()
-    assert client.get("/api/boards/canvas").json() == {"data": {}}
+    assert client.get("/api/boards/canvas").json() == {"data": {}, "rev": 0}
     client.put("/api/boards/canvas", json={"data": {"items": {"7": {"x": 40, "y": 80}}}})
     client.put("/api/boards/canvas", json={"project": project["id"], "data": {"items": {}}})
     assert client.get("/api/boards/canvas").json()["data"]["items"]["7"] == {"x": 40, "y": 80}
-    assert client.get("/api/boards/canvas?project=%d" % project["id"]).json() == {"data": {"items": {}}}
+    assert client.get("/api/boards/canvas?project=%d" % project["id"]).json()["data"] == {"items": {}}
     assert client.get("/api/boards/notes").status_code == 404
     assert client.get("/api/boards/timeline").status_code == 404
     client.post("/api/auth/logout")
     client.post("/api/auth/register", json={"email": "bob@example.com", "password": "another one"})
-    assert client.get("/api/boards/canvas").json() == {"data": {}}
+    assert client.get("/api/boards/canvas").json() == {"data": {}, "rev": 0}
     assert client.get("/api/boards/canvas?project=%d" % project["id"]).status_code == 404
 
 
@@ -465,7 +491,7 @@ def test_agent_plans_are_checked_and_priced_and_nothing_is_queued(client, monkey
     step = plan["steps"][0]
     assert step["credits"] > 0 and plan["total"] == step["credits"] and plan["balance"] == 500
     assert 30 in step["settings"]["values"].values() and step["settings"]["resolution"] != 123   # clamped, and a made-up size is ignored
-    assert client.get("/api/jobs").json()["jobs"] == [] and client.get("/api/auth/me").json()["credits"] == 500
+    assert client.get("/api/jobs").json()["jobs"] == [] and org_balance(client) == 500
 
 
 def test_agent_edits_selected_videos_instead_of_generating(client, monkeypatch):
@@ -477,9 +503,9 @@ def test_agent_edits_selected_videos_instead_of_generating(client, monkeypatch):
     for name, colour in (("first", "red"), ("second", "blue")):
         asyncio_run(media._ffmpeg("-loglevel", "error", "-f", "lavfi", "-i", "color=c={}:s=64x48:d=2:r=24".format(colour),
                                   "-pix_fmt", "yuv420p", folder / (name + ".mp4")))
-        ids.append(client.app.state.db.run(
+        ids.append(into_quick(client, client.app.state.db.run(
             "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created) "
-            "VALUES (?, 'video/@seedance_2_5', 'video', ?, ?, '', '{}', '{}', 1, 1, 1)", (me["id"], name, name + ".mp4")))
+            "VALUES (?, 'video/@seedance_2_5', 'video', ?, ?, '', '{}', '{}', 1, 1, 1)", (me["id"], name, name + ".mp4"))))
     asked = {}
     answers = [
         {"reply": "A dog.", "steps": []},
@@ -508,8 +534,10 @@ def test_agent_edits_selected_videos_instead_of_generating(client, monkeypatch):
     plan = client.post("/api/agent/plan", json={"instruction": "trim and join", "selection": ids}).json()
     assert [s["name"] for s in plan["steps"]] == ["Tail", "Both"]
     assert plan["steps"][0]["edit"]["clips"] == [{"id": ids[1], "start": 0.5, "end": 2.0}]      # the end is held to the video's length
-    made = made_by(client, client.post("/api/timeline/export", json={"name": "Tail", "clips": plan["steps"][0]["edit"]["clips"]}))
-    assert 1.3 < made["context"]["duration"] < 1.7 and client.get("/api/auth/me").json()["credits"] == 500
+    # filed in the clips' own project (Quick creations): an organization's clips go into no other place (source_fits)
+    made = made_by(client, client.post("/api/timeline/export", json={"name": "Tail", "clips": plan["steps"][0]["edit"]["clips"],
+                                                                      "project_id": quick_id(client)}))
+    assert 1.3 < made["context"]["duration"] < 1.7 and org_balance(client) == 500
 
 
 def test_agent_joins_the_takes_it_names_without_a_selection(client, monkeypatch):
@@ -553,9 +581,9 @@ def test_agent_puts_attached_items_into_the_slots_named_for_them(client, monkeyp
     me = register(client)
     ids = {}
     for name, kind in (("Mira", "image"), ("Library", "image"), ("Walk", "video"), ("Voice", "audio")):
-        ids[name] = client.app.state.db.run(
+        ids[name] = into_quick(client, client.app.state.db.run(
             "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created) "
-            "VALUES (?, 'x/y', ?, ?, 'missing', '', '{}', '{}', 1, 1, 1)", (me["id"], kind, name))
+            "VALUES (?, 'x/y', ?, ?, 'missing', '', '{}', '{}', 1, 1, 1)", (me["id"], kind, name)))
 
     async def fake_ask(system, message, workflow_ids, history=()):
         return {"reply": "One shot.", "steps": [{
@@ -615,9 +643,9 @@ def test_a_shot_in_the_same_place_goes_on_from_the_shot_before(client, monkeypat
 def test_a_shot_takes_the_shape_of_the_picture_it_starts_on(client, monkeypatch):
     from scene import agent
     me = register(client)
-    tall = client.app.state.db.run(
+    tall = into_quick(client, client.app.state.db.run(
         "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created) "
-        "VALUES (?, 'x/y', 'image', 'Tall', 'missing', '', '{}', '{\"width\": 768, \"height\": 1344}', 1, 1, 1)", (me["id"],))
+        "VALUES (?, 'x/y', 'image', 'Tall', 'missing', '', '{}', '{\"width\": 768, \"height\": 1344}', 1, 1, 1)", (me["id"],)))
     shot = {"tool": "generate", "workflow": "video/@seedance_2_5", "uses": []}
 
     async def fake_ask(system, message, workflow_ids, history=(), model=None):
@@ -662,6 +690,7 @@ def test_every_account_has_the_agent(client):
     assert client.get("/api/agent/status").status_code == 200
     client.post("/api/auth/logout")
     client.post("/api/auth/register", json={"email": "bob@example.com", "password": "another one"})
+    client.post("/api/orgs", json={"name": "Bob's team"})   # since 0039 the agent works in an organization's project
     assert client.get("/api/agent/status").status_code == 200
     assert client.post("/api/agent/plan", json={"instruction": "hi"}).status_code != 403
 
@@ -763,9 +792,9 @@ def test_the_agent_puts_a_sound_on_a_video_with_ffmpeg(client, monkeypatch):
     asyncio_run(media._ffmpeg("-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=1", folder / "tune.mp3"))
     ids = {}
     for name, kind, filename, at in (("Clip", "video", "clip.mp4", 1), ("Tune", "audio", "tune.mp3", 2)):
-        ids[name] = client.app.state.db.run(
+        ids[name] = into_quick(client, client.app.state.db.run(
             "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created) "
-            "VALUES (?, 'x/y', ?, ?, ?, '', '{}', '{}', 1, 1, ?)", (me["id"], kind, name, filename, at))
+            "VALUES (?, 'x/y', ?, ?, ?, '', '{}', '{}', 1, 1, ?)", (me["id"], kind, name, filename, at)))
     asked = {}
 
     async def fake_ask(system, message, workflow_ids, history=(), model=None):
@@ -791,7 +820,7 @@ def test_the_agent_puts_a_sound_on_a_video_with_ffmpeg(client, monkeypatch):
     assert result["audio"] and 2.8 < result["seconds"] < 3.2          # the 1 s tune is looped to the length of the 3 s video
     assert item["workflow"] == "edit/sound" and item["settings"]["parent"] == ids["Clip"]
     assert client.post("/api/edit/sound", json={"video": ids["Tune"], "audio": ids["Clip"]}).status_code == 400   # the wrong way round
-    assert client.get("/api/auth/me").json()["credits"] == 500
+    assert org_balance(client) == 500
 
 
 def test_agent_plans_a_motion_graphics_video_as_scenes_of_words(client, monkeypatch):
@@ -883,7 +912,7 @@ def test_admin_sets_rates_workflow_pricing_packages_and_servers(client):
     register(client)
     quote = lambda: client.post("/api/estimate", json=JOB)
     pricing = console(client).get("/api/admin/pricing").json()
-    assert pricing["rates"] == {"image": 40, "video": 20, "audio": 5, "motion": 30, "overlay": 10, "upscaler": 20}
+    assert pricing["rates"] == {"image": 40, "video": 20, "audio": 5, "motion": 30, "overlay": 10, "upscaler": 20, "capture": 50}
     assert pricing["inr_per_1000_credits"] == 100 and pricing["electricity_inr_per_kwh"] == 8
     assert [(s["name"], s["generation_power_w"], s["renders"]) for s in pricing["servers"]] == [("Lufi", None, 0), ("Zoro", 950, 1)]
     assert {w["id"]: w["example"] for w in pricing["workflows"]}["edit/motion"] == 150 and pricing["rates"]["overlay"] == 10
@@ -907,6 +936,7 @@ def test_admin_sets_rates_workflow_pricing_packages_and_servers(client):
     console(client).put("/api/admin/pricing/packages/%d" % package, json={"bonus_credits": 50, "active": False})
     assert console(client).get("/api/admin/pricing").json()["packages"] == [
         {"id": package, "name": "Starter", "price_inr": 100, "credits": 1000, "bonus_credits": 50, "active": 0,
+         "description": "", "popular": 0,   # Task 15: the plan card's two optional fields (migration 0044)
          "created": console(client).get("/api/admin/pricing").json()["packages"][0]["created"]}]
     assert console(client).post("/api/admin/pricing/packages", json={"price_inr": 5}).status_code == 400          # no name
     assert console(client).delete("/api/admin/pricing/packages/%d" % package).json() == {"ok": True}
@@ -926,14 +956,16 @@ def test_a_job_records_what_became_of_its_credits(client):
     client.provider.refuse = True   # the provider turns the next one down
     failed = console(client).get("/api/admin/jobs/" + after(client, post_job(client).json()["id"])["id"]).json()
     assert failed["status"] == "failed" and credits(failed) == (100, 0, 0, 100)
-    assert client.get("/api/auth/me").json()["credits"] == 400
+    assert org_balance(client) == 400
 
 
 def test_motion_graphics_are_charged_by_the_second_and_refunded_when_a_render_fails(client, monkeypatch):
     from scene import motion
     register(client)
     card = {"template": "title_card", "values": {"title": "Chapter one", "seconds": 8}}
-    assert client.post("/api/motion/estimate", json=card).json() == {"seconds": 8.0, "credits": 240, "balance": 500}   # 8 s at 30 a second
+    quote = client.post("/api/motion/estimate", json=card).json()   # 8 s at 30 a second; Task 5: who pays, by name
+    assert {k: quote[k] for k in ("seconds", "credits", "balance", "payer")} == {"seconds": 8.0, "credits": 240, "balance": 500,
+                                                                                 "payer": "Ada's team"}
 
     async def broken(*args, **kwargs):
         raise motion.MotionError("The render stopped.")
@@ -941,7 +973,7 @@ def test_motion_graphics_are_charged_by_the_second_and_refunded_when_a_render_fa
     monkeypatch.setattr(motion, "render", broken)
     queued = client.post("/api/motion/render", json=card).json()
     assert queued["credits"] == 240 and after(client, queued["job"])["error"] == "The render stopped."
-    assert client.get("/api/auth/me").json()["credits"] == 500
+    assert org_balance(client) == 500
     assert [(e["amount"], e["reason"]) for e in console(client).get("/api/admin/credits").json()["events"]][:2] == [(240, "refund"), (-240, "generation")]
 
     async def drawn(template_id, values, target, *args, **kwargs):
@@ -952,10 +984,10 @@ def test_motion_graphics_are_charged_by_the_second_and_refunded_when_a_render_fa
     monkeypatch.setattr(motion, "render", drawn)
     item = made_by(client, client.post("/api/motion/render", json=card))
     assert (item["workflow"], item["summary"], item["cost"]) == ("edit/motion", "Title card · 8 s", 240)
-    assert client.get("/api/auth/me").json()["credits"] == 260
+    assert org_balance(client) == 260
     made_by(client, client.post("/api/motion/render", json=card))
     refused = client.post("/api/motion/render", json=card)          # 20 credits are left
-    assert refused.status_code == 402 and "240 credits and you have 20" in refused.json()["detail"]
+    assert refused.status_code == 402 and refused.json()["detail"] == "Ada's team has 2 credits left. This needs 24. Ask the Studio admin to add credits."   # Task 8: the words say credits (10 stored units each)
 
 
 def test_a_video_brought_to_an_upscaler_is_measured_for_its_price(client, tmp_path):
@@ -1001,9 +1033,12 @@ def test_economics_show_what_each_workflow_earned_and_what_its_electricity_cost(
     import time
     me = register(client)
     now = time.time()
+    # Task 9: paid by the organization (a job paid with old personal credits is history: test_task9_prices)
+    from orgs_help import my_org, org_id
+    org = org_id(client, my_org(client)["ref"])
     add = lambda job, status, started, cost: client.app.state.db.run(
-        "INSERT INTO jobs (id, user_id, name, workflow, kind, settings, status, cost, seconds_requested, server, created, started, finished) "
-        "VALUES (?, ?, 'x', 'video/@seedance_2_5', 'video', '{}', ?, ?, 5, 'Zoro', ?, ?, ?)", (job, me["id"], status, cost, now - 10, started, now))
+        "INSERT INTO jobs (id, user_id, name, workflow, kind, settings, status, cost, seconds_requested, server, created, started, finished, org_id) "
+        "VALUES (?, ?, 'x', 'video/@seedance_2_5', 'video', '{}', ?, ?, 5, 'Zoro', ?, ?, ?, ?)", (job, me["id"], status, cost, now - 10, started, now, org))
     add("a", "done", now - 3600, 100)       # an hour on Zoro: 0.95 kW at 8 a unit
     add("b", "failed", now - 1800, 100)     # half an hour that made nothing
     report = console(client).get("/api/admin/economics?days=7").json()
@@ -1032,16 +1067,16 @@ def test_a_running_edit_can_be_cancelled_and_gives_its_credits_back(client, monk
         if next(j for j in client.get("/api/jobs").json()["jobs"] if j["id"] == job)["status"] == "running":
             break
         time.sleep(0.05)
-    assert client.get("/api/auth/me").json()["credits"] in (160, 260)   # 240 held for the motion graphic, and 100 until the render fails
+    assert org_balance(client) in (160, 260)   # 240 held for the motion graphic, and 100 until the render fails
     client.delete("/api/jobs/" + job)
     cancelled = after(client, job)
     assert cancelled["status"] == "cancelled" and (cancelled["credits_reserved"], cancelled["credits_refunded"]) == (0, 240)
     assert not list(client.app.state.outputs.folder(1).glob("motion_*"))     # the half-written file is gone
     for _ in range(100):
-        if client.get("/api/auth/me").json()["credits"] == 500:
+        if org_balance(client) == 500:
             break
         time.sleep(0.1)
-    assert client.get("/api/auth/me").json()["credits"] == 500
+    assert org_balance(client) == 500
 
 
 def test_the_database_is_backed_up_at_every_start_and_old_copies_are_dropped(client, tmp_path):
@@ -1155,14 +1190,14 @@ def test_a_step_can_be_changed_on_its_approval_card(client, monkeypatch):
     assert client.put("/api/boards/style", json={"project": None, "data": {"text": "WHO: a fox."}}).status_code == 404
     assert client.put("/api/boards/brief", json={"data": {"text": "Warm light."}}).status_code == 404
 
-    assert step["current"] == {"orientation": "portrait", "resolution": 480, "duration": 6}
+    assert step["current"] == {"orientation": "portrait", "resolution": 480, "duration": 6, "ratio": "9:16", "sound": "off"}
     assert step["menu"]["durations"][0] == 4 and 720 in step["menu"]["resolutions"] and step["menu"]["shapes"]
     assert {"video/@seedance_2_5", "video/@kling_4_0"} <= {w["id"] for w in step["menu"]["workflows"]}
     assert all(w["kind"] == "video" for w in step["menu"]["workflows"])
     sound = step["settings"]["options"]["sound"]
 
     changed = client.post("/api/agent/step", json={"step": step, "change": {"duration": 10, "orientation": "landscape", "resolution": 720}}).json()
-    assert changed["current"] == {"orientation": "landscape", "resolution": 720, "duration": 10}
+    assert changed["current"] == {"orientation": "landscape", "resolution": 720, "duration": 10, "ratio": "16:9", "sound": "off"}
     assert changed["settings"]["options"]["resolution"] == "720p"   # the model's own name for it
     assert changed["settings"]["options"]["sound"] == sound and changed["prompt"] == "She walks down a wet street."
     assert changed["credits"] >= step["credits"]
@@ -1192,7 +1227,7 @@ def test_a_file_uploaded_on_the_canvas_joins_the_library_and_its_project(client)
     assert client.post("/api/library/upload", files={"file": ("notes.exe", b"hello", "application/octet-stream")}).status_code == 400
     assert client.post("/api/library/upload", data={"project_id": "999"}, files={"file": ("a.png", png, "image/png")}).status_code == 404
     loose = client.post("/api/library/upload", files={"file": ("a.png", png, "image/png")}).json()
-    assert loose["project_id"] is None and client.get("/api/auth/me").json()["credits"] == 500   # nothing is charged
+    assert loose["project_id"] is None and org_balance(client) == 500   # nothing is charged
 
 
 def test_each_agent_tab_keeps_its_own_conversation(client):

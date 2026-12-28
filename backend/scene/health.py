@@ -17,7 +17,7 @@ import time
 
 import httpx
 
-from . import backup, claude, claude_connection, langfuse_trace, media, motion, phone, retention
+from . import backup, bug_reports, claude, claude_accounts, claude_connection, claude_takeover, langfuse_trace, media, motion, phone, retention
 from .db import offload
 
 CHECK_EVERY = 60     # seconds between checks
@@ -39,6 +39,8 @@ RESOLVED = {
     "langfuse": "Langfuse takes the agent's calls again",
     "ffmpeg": "FFmpeg is there again",
     "motion": "Motion graphics can be rendered again",
+    "bug_reports": "Bug reports reach Slack again",
+    "elevenlabs": "ElevenLabs has enough ElevenLabs credits again",
 }
 LANGFUSE_DOWN = 300  # seconds Langfuse may not take the calls before it is a problem (a restart of it takes a minute or two)
 DATABASE_WAIT = 10   # seconds the database has to answer `SELECT 1`
@@ -187,6 +189,45 @@ def problem(key, level, text, tab):
     return {"key": key, "level": level, "text": text, "tab": tab}
 
 
+def budget_problems(db, settings):
+    """The API keys whose monthly budget for the agent is at 80% or more (claude_takeover.WARN; an estimate): the admins
+    are told. At 100% the key is no longer used for the agent."""
+    found = []
+    spent = claude_takeover.budgets(db)
+    if not spent:
+        return found
+    named = {a["id"]: a["label"] for a in claude_accounts.every(db, settings) if a["kind"] == claude.KEY}
+    for key_id, budget in sorted(spent.items()):
+        if budget["share"] < claude_takeover.WARN or key_id not in named:
+            continue
+        full = budget["share"] >= 1
+        found.append(problem("claude_budget_{}".format(key_id), "serious" if full else "warning",
+                             "The API key {} has used {}% of its ${:,.2f} monthly budget for the agent (an estimate){}.".format(
+                                 named[key_id], int(budget["share"] * 100), budget["monthly_usd"],
+                                 ": it is no longer used for the agent this month" if full else ""), "servers"))
+    return found
+
+
+def eleven_problems(db):
+    """An ElevenLabs key in use whose plan has less than a tenth of its ElevenLabs credits left (as its last check
+    read them): voiceovers and sound effects will soon be refused."""
+    from .db import as_everyone
+    from .providers import elevenlabs, registry
+    with as_everyone():
+        rows = db.all("SELECT k.label, k.info FROM provider_keys k JOIN providers p ON p.id = k.provider_id "
+                      "WHERE p.kind = 'elevenlabs' AND p.active = 1 AND k.active = 1")
+    found = []
+    for row in rows:
+        said = (registry._json(row["info"]) or {}).get("eleven") or {}
+        left, limit = said.get("left"), said.get("limit")
+        if isinstance(left, (int, float)) and isinstance(limit, (int, float)) and limit and left < limit * elevenlabs.LOW_SHARE:
+            found.append(problem("elevenlabs", "warning", "ElevenLabs ({}): {:,} of {:,} ElevenLabs credits left{}. "
+                                 "Voiceovers and sound effects stop when they run out.".format(
+                                     row["label"], int(left), int(limit),
+                                     ", until " + said["resets"] if said.get("resets") else ""), "servers"))
+    return found
+
+
 async def problems(state, model=None):
     """What is wrong now with the models, the agent's model, the disk, the backups and the queue, the worst first.
     `model` is what model_server found, when the caller has asked already."""
@@ -204,6 +245,8 @@ async def problems(state, model=None):
     if model["online"] is False:
         found.append(problem("model", "serious", "{} The agent can't plan and image prompts get no captions.".format(
             model["detail"]), "system"))
+    found += await offload(budget_problems, db, state.settings)
+    found += await offload(eleven_problems, db)
     tools = await asyncio.to_thread(programs, state)
     if not tools["ffmpeg"]["ready"]:
         found.append(problem("ffmpeg", "serious", "FFmpeg is missing: {} Edits, posters and the films' cuts fail.".format(
@@ -237,6 +280,12 @@ async def problems(state, model=None):
                                  tracing["url"], clock(tracing["down_since"]), tracing["last_error"] or "no answer",
                                  tracing["backlog"], tracing["keep"],
                                  "; {:,} lost so far".format(tracing["dropped"]) if tracing["dropped"] else ""), "endpoints"))
+    if bug_reports.connected(state.settings):   # set up, yet a report has not reached Slack for an hour
+        late = (await db.aone("SELECT COUNT(*) n FROM bug_reports WHERE status = 'waiting' AND created < ?", (now - 3600,)))["n"]
+        if late:
+            why = bug_reports.plain((await offload(bug_reports.problem_of, db) or {}).get("code"))
+            found.append(problem("bug_reports", "warning", "{} bug report{} waited over an hour to reach Slack.{}".format(
+                late, " has" if late == 1 else "s have", " " + why if why else ""), "system"))
     for job in await db.aall("SELECT name, started, est_seconds FROM jobs WHERE status = 'running' AND started IS NOT NULL"):
         if now - job["started"] > max(1800, 3 * (job["est_seconds"] or 0)):
             found.append(problem("slow", "warning", "\"{}\" has been running for {}, far longer than it should.".format(

@@ -25,12 +25,13 @@
   border-radius: var(--radius-s);
   background: var(--field);
 }
+/* A window's actions: at the bottom right, the main one last (Task 26, F1). */
 .dialog-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
   justify-content: flex-end;
-  margin-top: 22px;
+  margin-top: var(--sp-5);
 }
 .table-wrap {
   overflow-x: auto;
@@ -132,7 +133,7 @@
   gap: 6px;
   padding: 8px;
   color: var(--muted);
-  font: 500 12px/16px var(--sans);
+  font: var(--t-callout);
   text-align: center;
   overflow: hidden;
 }
@@ -145,12 +146,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-:global(.btn).on {
-  background: var(--agent-soft);
-}
-:global(.btn).on {
-  color: var(--agent);
 }
 :global(.btn) .cell-mark {
   margin-top: 0;
@@ -204,20 +199,12 @@
   color: var(--bad);
 }
 .media .rated.bad {
-  color: #ff8f86;
+  color: var(--on-media-bad);
 }
 .la-monitor.off *,
 .la-monitor.off *::before,
 .la-monitor.off *::after {
   animation-play-state: paused !important;
-}
-.la-bar-top.on {
-  transform: none;
-  visibility: visible;
-  transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.la-board.on {
-  opacity: 1;
 }
 @keyframes cell-step {
   0% {

@@ -1,5 +1,5 @@
 id: clip-relay
-title: Clip Relay
+title: Craft Continuity Chain
 version: 2
 desc: Keeps a multi-clip scene continuous by extending each previous clip
 description: Use when several clips must play as one unbroken scene and each clip should be a forward extension of the clip before it, or the user asks for "clip relay". Building block: works inside any workflow. Never triggers on its own: load only when the user or another skill explicitly calls for it.

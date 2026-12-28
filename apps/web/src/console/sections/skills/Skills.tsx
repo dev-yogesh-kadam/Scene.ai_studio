@@ -7,6 +7,7 @@ import { useConsole, useSection } from '../shared/context';
 import { Loaded, Table, failed, say, sure } from '../shared/ui';
 import { DraftReview, Editor, type Draft } from './Dialogs';
 import { parseSkill, type Skill } from './parseSkill';
+import { UploadedCards, type Uploaded } from './Uploads';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
@@ -15,6 +16,7 @@ import css3 from '../../../studio/pages/create/CreatePage.module.css';
 const css = classesOf(css0, css1, css2, css3);
 
 type Waiting = { drafts: Draft[]; can_publish: boolean };
+type Requests = { requests: Uploaded[]; can_publish: boolean };
 type Opened = { skill: Skill | null; imported?: boolean; ids?: string[] };
 const clip = (s: string) => (s && s.length > 48 ? s.slice(0, 48) + '…' : s || '');
 
@@ -24,12 +26,18 @@ export default function Skills() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const query = useSection('skills', [], async () => {
-    const [list, waiting] = await Promise.all([
+    const [list, waiting, asked, uploaded] = await Promise.all([
       api<{ skills: Skill[] }>('/api/admin/skills'),
       // drafts are shown when they can be read
       api<Waiting>('/api/admin/skills/drafts').catch((): Waiting => ({ drafts: [], can_publish: false })),
+      // the skills users uploaded: the requests to publish one, and every one there is
+      api<Requests>('/api/admin/skills/uploaded/requests').catch((): Requests => ({
+        requests: [],
+        can_publish: false,
+      })),
+      api<{ skills: Uploaded[] }>('/api/admin/skills/uploaded').catch(() => null),
     ]);
-    return { list: list.skills, waiting };
+    return { list: list.skills, waiting, asked, uploaded: uploaded?.skills ?? null };
   });
   const del = async (skill: Skill) => {
     if (!(await sure(`Delete the skill “${skill.title}” (/${skill.id})? This cannot be undone.`))) return;
@@ -37,7 +45,7 @@ export default function Skills() {
   };
   return (
     <Loaded query={query}>
-      {({ list, waiting }) => {
+      {({ list, waiting, asked, uploaded }) => {
         // A .md file opens in the editor filled in, to look over and save. A skill with the same id is replaced.
         const chosen = async (e: ChangeEvent<HTMLInputElement>) => {
           const file = e.target.files?.[0];
@@ -127,6 +135,12 @@ export default function Skills() {
                 />
               </div>
             )}
+            <UploadedCards
+              requests={asked.requests}
+              all={uploaded}
+              canPublish={asked.can_publish}
+              onChanged={() => void refresh()}
+            />
             {opened && <Editor {...opened} onSaved={() => void refresh()} onClose={() => setOpened(null)} />}
             {draft && (
               <DraftReview

@@ -16,7 +16,9 @@
   font: inherit;
   font-size: 13px;
   cursor: pointer;
-  transition: background 0.2s var(--ease);
+  transition:
+    background var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
 }
 .health-chip:hover {
   background: var(--hover);
@@ -90,7 +92,7 @@
   margin: -2px 0 2px;
 }
 .health-chip:active {
-  scale: 0.97;
+  scale: var(--press);
 }
 
 .health-chip.warn .health-dot {

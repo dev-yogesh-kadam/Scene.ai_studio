@@ -7,6 +7,12 @@ from conftest import a_job
 from scene import memory, skills
 from test_api import register
 
+
+import pytest
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 
 
@@ -164,6 +170,9 @@ def test_only_the_user_picks_a_skill_and_a_video_gets_the_default(tmp_path):
         assert skills.wants_video(said), said
     assert skills.wants_video("make a 5 second video", attached=["audio"]) and skills.wants_video("turn @1 into a 10 s video", attached=["text"])
     assert not skills.wants_video("make a 5 second video", attached=["image"])
+    # an order after the files attached, or after "and": "[1] [2] use these as they are and create a similar video"
+    assert skills.wants_video("[15] [1] [5] use this images as its is and create similar video", attached=["image"])
+    assert skills.wants_video("@1 @2 make a video of these renders")
     # A short follow-up is about the same work as the message before it.
     assert skills.wants_video("yes, portrait", [{"instruction": "make a video of my dog"}])
     # Every skill that ships can be read and has words the user can name it by.

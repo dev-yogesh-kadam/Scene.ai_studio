@@ -1,9 +1,15 @@
 """The shot board: camera fields said in the prompt, a shot id on every generation, takes of a shot."""
 
+import pytest
+from orgs_help import into_quick
 from scene import camera, memory
 from test_agent_conversation import STEP, model
 from test_api import register
 
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 def test_camera_fields_become_prompt_words_once():
     cam = camera.clean({"shot_size": "CU", "angle": "low", "move": "push in", "end_state": "she ends kneeling", "x": 1})
@@ -60,9 +66,9 @@ def test_storyboard_then_animate_then_reroll(client, monkeypatch):
     assert board.json()["total"] == sum(s["credits"] for s in stills)
     assert client.post("/api/agent/storyboard", json={"shots": []}).status_code == 400
     # animate: a still that is not the user's is left out, a real one starts its clip
-    still = client.app.state.db.run(
+    still = into_quick(client, client.app.state.db.run(
         "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, created) "
-        "VALUES (?, 'image/@nano_banana_pro', 'image', 'Still · Shot 1', 'x.png', '', '{}', '{\"width\": 720, \"height\": 1280}', 1)", (me["id"],))
+        "VALUES (?, 'image/@nano_banana_pro', 'image', 'Still · Shot 1', 'x.png', '', '{}', '{\"width\": 720, \"height\": 1280}', 1)", (me["id"],)))
     animated = client.post("/api/agent/animate", json={"shots": [
         {"shot_id": sent[0]["shot_id"], "item": still, "proposal": sent[0]["proposal"]},
         {"shot_id": sent[1]["shot_id"], "item": 99999, "proposal": sent[1]["proposal"]}]}).json()
@@ -75,9 +81,9 @@ def test_reroll_makes_take_two_of_the_same_shot(client, monkeypatch):
     me = register(client)
     model(monkeypatch, client, {"thought": "", "reply": "One.", "steps": [STEP]})
     step = client.post("/api/agent/plan", json={"instruction": "a dog"}).json()["steps"][0]
-    made = client.app.state.db.run(
+    made = into_quick(client, client.app.state.db.run(
         "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, created) "
-        "VALUES (?, 'video/@seedance_2_5', 'video', 'Dog', 'x.mp4', '', ?, '{}', 1)", (me["id"], json.dumps(step["settings"])))
+        "VALUES (?, 'video/@seedance_2_5', 'video', 'Dog', 'x.mp4', '', ?, '{}', 1)", (me["id"], json.dumps(step["settings"]))))
     again = client.post("/api/agent/reroll", json={"item": made}).json()["retake"]
     assert again["settings"]["shot"] == {"id": step["shot_id"], "take": 2} and again["settings"]["seed_mode"] == "random"
     assert again["credits"] == step["credits"] and "dog" in again["prompt"].lower()
@@ -102,9 +108,9 @@ def hosted(monkeypatch, client, *calls):
 
 def test_a_hosted_model_looks_checks_and_then_finishes(client, monkeypatch):
     me = register(client)
-    client.app.state.db.run(
+    into_quick(client, client.app.state.db.run(
         "INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, created, about) "
-        "VALUES (?, 'x/y', 'image', 'Meera', 'x.png', '', '{}', '{}', 1, 'A girl with a red scarf.')", (me["id"],))
+        "VALUES (?, 'x/y', 'image', 'Meera', 'x.png', '', '{}', '{}', 1, 'A girl with a red scarf.')", (me["id"],)))
     seen = hosted(monkeypatch, client,
                   {"tool": "find_assets", "query": "meera"},
                   {"tool": "check_shots", "steps": [STEP, dict(STEP, workflow="video/nope", name="Bad")]},
@@ -256,7 +262,9 @@ def test_a_named_skill_is_checked_before_the_agent_plans(client, monkeypatch, tm
     plan = client.post("/api/agent/plan", json={"instruction": "/pocket-motion-seedance-v2 make the film"}).json()
     assert plan["steps"] == [] and "episode audio" in plan["reply"] and asked == []
     assert "Workflows:" in sent[0] and "Pocket Motion" in sent[0] and "make the film" in sent[0]
-    assert any("needs the episode audio" in e.get("text", "") for e in plan["activity"])
+    # Task 29 Fix 14: one short step; what is missing is said in the reply only
+    assert "Pocket Motion needs more from you" in [e.get("text") for e in plan["activity"]]
+    assert not any("episode audio" in e.get("text", "") for e in plan["activity"])
     # once the user has answered and the check passes, the agent plans, told what was agreed
     async def ready(messages, answer_format, **kwargs):
         return {"ready": True, "missing": [], "unsupported": [], "adaptation": "Make it with the studio's own video model.", "message": ""}
@@ -281,7 +289,7 @@ def test_a_skill_is_named_anywhere_in_the_message(client, monkeypatch, tmp_path)
     # after the files the user attached (they arrive as @1 @2), and at the end of a sentence
     for said in ("@1 @2 /pocket-motion-seedance-v2", "here is my episode /pocket-motion-seedance-v2", "@1/pocket-motion-seedance-v2"):
         plan = client.post("/api/agent/plan", json={"instruction": said}).json()
-        assert plan["reply"] == "I need the script." and any("“Pocket Motion”" in e.get("text", "") for e in plan["activity"])
+        assert plan["reply"] == "I need the script." and "Pocket Motion · you picked it" in [e.get("text") for e in plan["activity"]]
     assert "/pocket-motion" not in sent[-1].split("The user's new message:")[-1]   # the command is not shot text
     # a slash that is not a skill on its own is left alone
     asked = model(monkeypatch, client, {"thought": "", "reply": "ok", "steps": []})

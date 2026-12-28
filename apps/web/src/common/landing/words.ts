@@ -1,13 +1,5 @@
-// What the landing page and the sign-in pages share: the camera's readouts, the timecode, and the first prompt a
-// visitor typed before having an account.
-
-/** The camera's readouts for each scene: lens and stop, sensitivity and shutter, colour temperature. */
-export const READOUT: Record<string, string[]> = {
-  rooftop: ['35mm · T2.0', 'ISO 800 · 1/48', '3200K'],
-  neon: ['24mm · T1.4', 'ISO 1600 · 1/48', '5600K'],
-  desert: ['85mm · T5.6', 'ISO 100 · 1/96', '6500K'],
-  deep: ['18mm · T2.8', 'ISO 3200 · 1/48', '4300K'],
-};
+// What the landing page and the sign-in pages share: the timecode, the first prompt a visitor typed before having an
+// account, and whether the page may move.
 
 /** The frame counter of the camera: hours, minutes, seconds and frames at 24 a second. */
 export function frameTimecode(frames: number) {
@@ -24,5 +16,9 @@ export function withPrompt(path: string, text: string | null) {
 }
 export const promptOf = (search: string) => new URLSearchParams(search).get('prompt')?.trim() || '';
 
-/** The Motion setting (theme.js): always full in the studio. */
+/** The Motion setting (theme.js): Less, or Auto on a computer that asks for less motion. */
 export const calmNow = () => document.documentElement.dataset.motion === 'calm';
+
+/** The landing stands still: the calm Motion setting, or the computer asking for less motion. Then nothing types or
+ *  plays by itself, and a take plays when clicked. */
+export const stillNow = () => calmNow() || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;

@@ -6,6 +6,7 @@ import { BarList, ChartCard, Sparkline } from '../../../common/components/Charts
 import { Segmented } from '../../../common/components/Segmented';
 import { useConsole, useSection } from '../shared/context';
 import { Loaded, Table, ago, number, secondsSince, span } from '../shared/ui';
+import { shownCredits } from '../../../common/format';
 import { Activity, Earnings, Online, QueueCard, Signups } from './Cards';
 import type { Health, Overview as Data, Queue } from './types';
 import type { ReactNode } from 'react';
@@ -124,7 +125,7 @@ function Rankings({ o }: { o: Data }) {
               value: u.credits || 0,
               title: `${u.email} · GPU ${span(u.gpu_seconds)}`,
             }))}
-            format={number}
+            format={shownCredits}
           />
         ) : (
           <div className={css('empty')}>No jobs in this period.</div>
@@ -132,10 +133,10 @@ function Rankings({ o }: { o: Data }) {
       </div>
       <div className={css('card')}>
         <div className={css('card-head')}>
-          <h2>Workflows used</h2>
+          <h2>Models used</h2>
         </div>
         <Table
-          head={['Workflow', 'Jobs', 'Succeeded', 'Avg. time']}
+          head={['Model', 'Jobs', 'Succeeded', 'Avg. time']}
           rows={o.top_workflows.map((w) => [
             w.workflow.split('/')[1].replace(/_/g, ' '),
             number(w.jobs),
@@ -238,7 +239,7 @@ export default function Overview() {
               />
               <Kpi
                 label="Credits spent"
-                value={number(now.credits)}
+                value={shownCredits(now.credits)}
                 delta={<Change now={now.credits} before={before.credits} days={days} />}
                 trend={series.credits}
               />
@@ -253,7 +254,7 @@ export default function Overview() {
                   ['New accounts', number(now.signups)],
                   ['All users', number(o.totals.users)],
                   ['All library items', number(o.totals.items)],
-                  ['Credits held by users', number(o.totals.credits_held)],
+                  ['Credits held by users', shownCredits(o.totals.credits_held)],
                 ] as const
               ).map(([k, v]) => (
                 <div key={k}>
@@ -311,7 +312,7 @@ export default function Overview() {
                 subtitle="Charges minus refunds"
                 spec={{
                   labels,
-                  format: number,
+                  format: shownCredits,
                   series: [{ name: 'Credits', color: 'var(--series-1)', values: series.credits }],
                 }}
               />

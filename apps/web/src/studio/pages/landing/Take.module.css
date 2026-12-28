@@ -1,0 +1,34 @@
+.la-tv {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: #111;
+}
+.la-tv img,
+.la-tv video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.la-tv video {
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+.la-tv.on video {
+  opacity: 1;
+}
+/* A picture in a take's place: it moves in slowly while it would have played */
+.la-tv.zoom img {
+  animation: la-tv-zoom 14s ease-out both;
+}
+@keyframes la-tv-zoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.07);
+  }
+}

@@ -1,0 +1,99 @@
+{
+ "title": "Image to Video: MAGI-2 1080p",
+ "description": "MAGI-2 preview animates a first frame with sound, then its refiner takes it to 1920x1088.",
+ "pick_when": "A shot that starts on a picture, with sound, finished at 1080p by MAGI-2's refiner. Slow: 100 + 5 steps.",
+ "capability": "text_to_video",
+ "patch_nodes": {
+  "9": {
+   "class_type": "LoadImage",
+   "inputs": {
+    "image": "none"
+   },
+   "_meta": {
+    "title": "FIRST FRAME (the video starts on this picture)"
+   }
+  }
+ },
+ "required_refs": [
+  "9:image"
+ ],
+ "labels": {
+  "5:prompt": "Describe what happens: the action, the camera and the sound",
+  "9:image": "First frame",
+  "7:seconds": "Length (seconds)"
+ },
+ "defaults": {
+  "5:prompt": ""
+ },
+ "hide": [
+  "6",
+  "12",
+  "42",
+  "44",
+  "5:width",
+  "5:height",
+  "7:width",
+  "7:height",
+  "31:width",
+  "31:height"
+ ],
+ "controls": [
+  {
+   "node": "7",
+   "input": "seconds",
+   "type": "int",
+   "label": "Length (seconds)",
+   "role": "duration",
+   "primary": true
+  }
+ ],
+ "options": [
+  {
+   "id": "shape",
+   "label": "Shape",
+   "default": "landscape",
+   "choices": [
+    {
+     "id": "landscape",
+     "label": "16:9",
+     "hint": "landscape"
+    },
+    {
+     "id": "portrait",
+     "label": "9:16",
+     "hint": "vertical"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "when": {
+    "shape": "landscape"
+   },
+   "set": {
+    "5.width": 896,
+    "5.height": 512,
+    "7.width": 896,
+    "7.height": 512,
+    "31.width": 1920,
+    "31.height": 1088
+   }
+  },
+  {
+   "when": {
+    "shape": "portrait"
+   },
+   "set": {
+    "5.width": 512,
+    "5.height": 896,
+    "7.width": 512,
+    "7.height": 896,
+    "31.width": 1088,
+    "31.height": 1920
+   }
+  }
+ ],
+ "output_name": "41.filename_prefix",
+ "typical_seconds": 900
+}

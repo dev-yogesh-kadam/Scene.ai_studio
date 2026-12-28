@@ -15,6 +15,7 @@ import css1 from '../../../common/components/Shared3.module.css';
 import css2 from './Sessions.module.css';
 import css3 from '../shared/Console.module.css';
 import css4 from '../../../studio/pages/create/CreatePage.module.css';
+import { Icon } from '../../../common/components/Icon/Icon';
 const css = classesOf(css0, css1, css2, css3, css4);
 
 const STATES = [
@@ -119,7 +120,7 @@ function Watch({ refs }: { refs: string[] }) {
     <>
       <div className="row" style={{ marginBottom: 12 }}>
         <Link className="btn small" to="/sessions">
-          ← All sessions
+          <Icon name="arrowleft" /> All sessions
         </Link>
         <span className="muted small">
           {refs.length > 1 ? `${refs.length} sessions side by side, as they happen` : 'As it happens'}

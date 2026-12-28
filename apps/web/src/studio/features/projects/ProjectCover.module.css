@@ -1,0 +1,33 @@
+/* A colour of its own, from the project's name (--hue), mixed with the theme's brand so it sits with the studio. */
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(
+      120% 90% at 20% 10%,
+      color-mix(in oklch, oklch(0.72 0.13 var(--hue)) 70%, transparent),
+      transparent
+    ),
+    linear-gradient(
+      140deg,
+      color-mix(in oklch, oklch(0.56 0.14 var(--hue)) 80%, var(--brand)),
+      color-mix(in oklch, oklch(0.32 0.09 calc(var(--hue) + 35)) 85%, var(--bg))
+    );
+  color: var(--on-brand);
+}
+.mark {
+  width: min(34%, 64px);
+  height: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+.mark circle {
+  fill: currentColor;
+  stroke: none;
+}

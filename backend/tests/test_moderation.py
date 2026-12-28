@@ -1,12 +1,19 @@
 """Moderation (moderation.py): a word list that flags prompts for review or refuses them, the review queue of what was
 made, and verdicts that keep an item or remove it from its owner's library."""
 
+from orgs_help import org_balance  # Task 5: credits are an organization's
 import json
 import time
 
 from scene import moderation
 from test_api import JOB, PROMPT, console, post_job, register
 
+
+
+import pytest
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 def item(client, user_id, name, prompt):
     return client.app.state.db.run(
@@ -42,10 +49,10 @@ def test_a_prompt_with_a_listed_word_is_refused_and_its_credits_given_back(clien
     desk = console(client)
     desk.put("/api/admin/queue", json={"paused": True})
     desk.put("/api/admin/moderation/settings", json={"words": ["waves"], "mode": "refuse"})   # JOB's prompt: "She waves."
-    credits = client.get("/api/auth/me").json()["credits"]
+    credits = org_balance(client)
     refused = post_job(client)
     assert refused.status_code == 400 and "can't be made here" in refused.json()["detail"]
-    assert client.get("/api/auth/me").json()["credits"] == credits
+    assert org_balance(client) == credits
     listed = desk.get("/api/admin/moderation?show=refused").json()["items"]
     assert [(r["words"], r["prompt"]) for r in listed] == [("waves", "She waves.")]
     desk.put("/api/admin/moderation/settings", json={"words": ["waves"], "mode": "flag"})       # flagging alone lets it run

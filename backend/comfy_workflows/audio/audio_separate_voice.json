@@ -1,0 +1,59 @@
+{
+ "source": "workflows/audio/audio_separate_voice.json",
+ "imported": "2026-12-19",
+ "nodes": {
+  "1": {
+   "inputs": {
+    "audio": "sa_e3_voice.wav"
+   },
+   "class_type": "LoadAudio",
+   "_meta": {
+    "title": "Episode audio (voice + music + effects)"
+   }
+  },
+  "2": {
+   "inputs": {
+    "model": "htdemucs_ft",
+    "chunk_seconds": 30,
+    "overlap_seconds": 2,
+    "audio": [
+     "1",
+     0
+    ]
+   },
+   "class_type": "SceneVoiceSeparate",
+   "_meta": {
+    "title": "Separate voice (Demucs htdemucs_ft vocals, 30 s chunks with 2 s crossfade)"
+   }
+  },
+  "3": {
+   "inputs": {
+    "filename_prefix": "scene_ai/voice_stem",
+    "min_sample_rate": 0,
+    "audio": [
+     "2",
+     0
+    ]
+   },
+   "class_type": "SceneSaveAudioWav",
+   "_meta": {
+    "title": "VOICE STEM"
+   }
+  },
+  "4": {
+   "inputs": {
+    "filename_prefix": "scene_ai/music_fx_stem",
+    "min_sample_rate": 0,
+    "audio": [
+     "2",
+     1
+    ]
+   },
+   "class_type": "SceneSaveAudioWav",
+   "_meta": {
+    "title": "MUSIC AND EFFECTS STEM"
+   }
+  }
+ },
+ "info": {}
+}

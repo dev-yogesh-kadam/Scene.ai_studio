@@ -17,6 +17,10 @@ from test_agent_shots import hosted
 from test_api import register
 
 V2 = Path(__file__).resolve().parents[2] / "content" / "craft-skills" / "v2" / "craft skills"
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
 PORTED = {   # studio skill: its v2 file. Since 20 November (the providers' models) every v2 word is kept, models included
     "story-to-screen": "Header skills/script-to-video.md",
     "narrative": "script writer/craft-script-writer.md",
@@ -35,6 +39,13 @@ PORTED = {   # studio skill: its v2 file. Since 20 November (the providers' mode
 SWAPPED = [("Craft skill:", "Building block:"), ('"smart referencing"', '"callback frames"'),
            ('"grid continuity"', '"still grid"'), ('"v2v continuity"', '"clip relay"'),
            ("script-to-video       /s2v/input", "story-to-screen       /s2v/input")]
+
+
+# Words of a v2 rule that the craft-skills brief (24 December, Part B) replaced with the newer source's rule: Look Book's
+# prop rule ("unless it is shot on its own"), Shot Planner's snorricam ("the world swinging behind") and the Seedance
+# 2.5 anchor line ("where they stand … a reference for space and positions, not a frame to copy").
+REPLACED = {"look-book": Counter({"shot": 1}), "shot-planner": Counter({"swinging": 1}),
+            "seedance-2-5-shots": Counter({"they": 1, "for": 1, "copy": 1, "stand": 1, "space": 1})}
 
 
 def renamed(text):
@@ -58,9 +69,10 @@ def test_a_ported_skill_keeps_every_v2_word(sid):
     v2_body = raw[raw.index("\n---\n", 4) + 5:]
     v2_body = renamed(v2_body)   # with the names the studio gives them now
     ours = skills.find(sid)
-    gone = words(v2_body) - words(ours["text"])
+    gone = words(v2_body) - words(ours["text"]) - REPLACED.get(sid, Counter())
     assert not gone, (sid, dict(gone))
-    assert ours["craft"] == (sid != "story-to-screen") and not ours["title"].startswith(("Craft ", "Script to Video"))
+    # Task 29 Fix 14: the original titles again ("Craft Director", "Script to Video"), the studio's ids kept
+    assert ours["craft"] == (sid != "story-to-screen") and ours["title"].startswith(("Craft ", "Script to Video"))
 
 
 def test_the_studio_adds_its_own_lines_to_the_header_and_keeps_its_steps():
@@ -115,10 +127,10 @@ def test_a_craft_skill_comes_whole_in_one_read_and_is_not_sent_twice(client, mon
     whole, again, given = [t.split(":\n", 1)[1] for t in told(seen) if t.startswith("Result of read_skill")]
     director = skills.find("shot-planner")["text"]
     assert len(director) > agent.TOOL_RESULT and len(whole) <= agent.SKILL_RESULT    # more than any other tool's result, in one
-    assert whole.startswith("Shot Planner (skill shot-planner") and director in whole and "Parts:" not in whole
+    assert whole.startswith("Craft Director (skill shot-planner") and director in whole and "Parts:" not in whole
     assert "is loaded already" in again and "## 4. Shots" not in again                 # asked again: where it is, not a copy
     assert "is given to you whole" in given and "## " not in given                     # the skill in use is in the prompt
-    assert any(e["text"].startswith("“Shot Planner” is loaded already") for e in plan["activity"])
+    assert any(e["text"].startswith("“Craft Director” is loaded already") for e in plan["activity"])
 
 
 def test_a_skill_is_sent_once_to_a_claude_session_and_again_after_a_compaction(client, monkeypatch, tmp_path):
@@ -139,7 +151,7 @@ def test_a_skill_is_sent_once_to_a_claude_session_and_again_after_a_compaction(c
         return {"reply": "Answer {}".format(len(got)), "steps": [], "thought": "", "direction": "", "question": None,
                 "tools": [], "tokens": {}, "model": model}
 
-    async def rename(s, thread, title):
+    async def rename(s, thread, title, account=None):
         pass
     monkeypatch.setattr(brain, "ask_with_tools", ask_with_tools)
     monkeypatch.setattr(claude, "rename", rename)

@@ -1,15 +1,26 @@
+/* Two-step sign-in (TwoStep.tsx), under its line in Settings: the key to type into the app, the recovery codes. */
 .secret {
   font: 500 14px/1.6 var(--mono);
   letter-spacing: 0.04em;
   background: var(--field);
-  border-radius: 8px;
-  padding: 10px 12px;
-  margin-top: 8px;
+  border-radius: var(--r-s);
+  padding: var(--sp-2) var(--sp-3);
   user-select: all;
   word-break: break-all;
 }
-.recovery-codes {
+.codes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 16px;
+  gap: var(--sp-1) var(--sp-4);
+}
+.open {
+  margin-top: var(--sp-2);
+  font: var(--t-callout);
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
 }

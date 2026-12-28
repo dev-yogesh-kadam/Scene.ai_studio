@@ -5,9 +5,11 @@ Servers & APIs → Providers lists them.
   shown its label and last 4 characters (shown), never the key.
 - An environment variable can still fix a key, as SCENE_ANTHROPIC_API_KEY does: it is listed as
   a key of its provider that the console can't change ("fixed", id FIXED_IDS), and used before the stored ones.
-- Every model the studio offers comes from a provider here: Scene providers over the v1 contract (Studio_automation)
-  and On this PC (local_tools, the studio's own tools). ComfyUI is not one any more (migration 0019).
-- Which provider the agent uses (Claude on this PC or Anthropic) is the setting `agent_provider`.
+- Every model the studio offers comes from a provider of a kind in base.MODEL_KINDS: ComfyUI (migration 0023), whose
+  saved workflows are its models (providers/comfyui.py). It has no keys: add_provider gives it one row with no secret.
+- Which provider the agent uses (Claude on this PC or Anthropic) is the setting `agent_provider`: since the accounts
+  (migration 0028, claude_accounts.py) only the connection of work with no registry (claude.CONNECTION). A Claude
+  subscription is a key row of Claude on this PC with no secret (owner_id, config_dir, email): claude_accounts.py.
   Claude on this PC (claude_local, migration 0016) has no key and no address: it uses the account Claude Code is
   signed in with on this PC.
 
@@ -18,8 +20,8 @@ import time
 
 from .. import vault
 from ..db import as_everyone
-from .local import offered_by as local_offered
-from .base import AGENT_LLM, BUILT_IN, CAPABILITY_FOLDERS, CAPABILITY_WORDS, CLAUDE_KINDS, KEYLESS, KINDS, MODEL_KINDS, SELF_HOSTED, STATUSES, last4
+from .base import (AGENT_LLM, BUILT_IN, CAPABILITY_FOLDERS, CAPABILITY_WORDS, CLAUDE_KINDS, KEYLESS, KINDS, MODEL_KINDS, NO_SECRET,
+                   ONE_ONLY, SELF_HOSTED, STATUSES, last4)
 
 AGENT_PROVIDER = "agent_provider"
 MOST_CONCURRENT = 64
@@ -98,6 +100,10 @@ def shown_key(row):
             "cooldown_until": row["cooldown_until"], "last_error": row["last_error"], "last_checked": row["last_checked"],
             "last_used": row["last_used"], "fixed": bool(row.get("fixed")),
             "credits": info.get("credits") if isinstance(info.get("credits"), dict) else None,
+            # US dollars on the key's own limit (OpenRouter): never shown as studio credits
+            "usd": info.get("usd") if isinstance(info.get("usd"), dict) else None,
+            # ElevenLabs' plan and its own credits (used, limit, left, the reset date): never called credits alone
+            "eleven": info.get("eleven") if isinstance(info.get("eleven"), dict) else None,
             "alerts": [str(a) for a in info.get("alerts") or []][:6],
             "mode": str((info.get("key") or {}).get("mode") or ""),
             "said_max_concurrent": (info.get("key") or {}).get("max_concurrent")}
@@ -121,8 +127,7 @@ def models(db, provider_id=None, key_id=None):
 
 
 def listing(db, settings):
-    """Every provider with its keys (shown), its models count and kinds, for the console. On this PC is left out where
-    it is not offered (local.offered: no Python there, or SCENE_LOCAL_TOOLS=off): never a broken provider there."""
+    """Every provider with its keys (shown), its models count and kinds, for the console."""
     agent = agent_provider_id(db)
     every_key = keys(db)
     counts, opened = {}, unlocks(db)
@@ -130,17 +135,15 @@ def listing(db, settings):
         for r in db.all("SELECT provider_id, COUNT(DISTINCT model_id) AS n FROM provider_models GROUP BY provider_id"):
             counts[r["provider_id"]] = r["n"]
     found = []
-    here = local_offered(settings)
     for row in providers(db):
-        if row["kind"] == "local_tools" and not here:
-            continue
-        own = fixed_keys(settings, row) + [k for k in every_key if k["provider_id"] == row["id"]]
+        # a Claude subscription is a key row of Claude on this PC: listed as an account (claude_accounts), not here
+        own = fixed_keys(settings, row) + [k for k in every_key if k["provider_id"] == row["id"] and row["kind"] not in KEYLESS]
         shown = [dict(shown_key(k), unlocks=opened.get(k["id"], []) if row["kind"] in MODEL_KINDS else []) for k in own]
         found.append({"id": row["id"], "kind": row["kind"], "kind_name": KINDS.get(row["kind"], row["kind"]),
                       "name": row["name"], "base_url": row["base_url"], "active": bool(row["active"]),
                       "priority": row["priority"], "created": row["created"], "legacy": row["legacy"],
                       "keys": shown, "models": counts.get(row["id"], 0),
-                      "agent": row["id"] == agent, "keyless": row["kind"] in KEYLESS})
+                      "agent": row["id"] == agent, "keyless": row["kind"] in KEYLESS, "one_only": row["kind"] in ONE_ONLY})
     return found
 
 
@@ -165,7 +168,7 @@ KEY_LINE_MOST = 50   # keys one paste may hold
 
 
 def parse_keys(text):
-    """The keys of a paste, one a line: "label<TAB>key" (Studio_automation's "Copy all"), "label: key", "label key"
+    """The keys of a paste, one a line: "label<TAB>key", "label: key", "label key"
     (the last word is the key) or the key alone. Blank lines and lines starting with # are left out. Returns
     [{"line", "label", "secret"}]; raises ValueError naming a line that holds no key, or when there are too many."""
     found = []
@@ -203,13 +206,16 @@ def has_secret(db, provider_id, secret):
 
 def provider_offers(db):
     """{capability: [{"id", "name", "providers": [names], "keys": [{"label", "mode", "status"}]}]}: the models of the
-    providers that are on (Scene providers and On this PC), from keys that are on and not invalid."""
+    providers that are on (base.MODEL_KINDS), from keys that are on and not invalid."""
+    if not MODEL_KINDS:
+        return {}
     with as_everyone():
         rows = db.all(
             "SELECT m.capability, m.model_id, m.name, p.name AS p_name, k.label, k.status, k.info FROM provider_models m "
             "JOIN provider_keys k ON k.id = m.key_id JOIN providers p ON p.id = m.provider_id "
-            "WHERE p.kind IN ('scene_provider_v1', 'local_tools') AND p.active = 1 AND k.active = 1 AND k.status <> 'invalid' "
-            "ORDER BY m.capability, m.name, m.model_id, p.priority, k.priority, k.id")
+            "WHERE p.kind IN ({}) AND p.active = 1 AND k.active = 1 AND k.status <> 'invalid' "
+            "ORDER BY m.capability, m.name, m.model_id, p.priority, k.priority, k.id".format(", ".join("?" * len(MODEL_KINDS))),
+            tuple(MODEL_KINDS))
     found = {}
     for r in rows:
         models_ = found.setdefault(r["capability"], {})
@@ -342,13 +348,18 @@ def add_provider(db, kind, name="", base_url="", priority=0, active=True):
         raise ValueError("{} is made by the studio itself: there is one already.".format(KINDS[kind]))
     if kind in KEYLESS and any(r["kind"] == kind for r in providers(db)):
         raise ValueError("{} is there already: this PC has one Claude Code.".format(KINDS[kind]))
+    if kind in ONE_ONLY and any(r["kind"] == kind for r in providers(db)):
+        raise ValueError("{} is there already: add its key on its card.".format(KINDS[kind]))
     base_url = clean_url(base_url) if kind in SELF_HOSTED else ""
     if kind in SELF_HOSTED and not base_url:
-        raise ValueError("A {} provider needs its address, like http://100.64.0.7:8189.".format(KINDS[kind]))
+        raise ValueError("A {} provider needs its address, like http://100.64.0.7:8000.".format(KINDS[kind]))
     name = " ".join(str(name or "").split())[:60] or KINDS[kind]
     with as_everyone():
         provider_id = db.run("INSERT INTO providers (kind, name, base_url, active, priority, created) VALUES (?, ?, ?, ?, ?, ?)",
                              (kind, name, base_url, 1 if active else 0, int(priority or 0), time.time()))
+        if kind in NO_SECRET:   # ComfyUI has no keys: one row with no secret, so the router counts its jobs (1 at once)
+            db.run("INSERT INTO provider_keys (provider_id, label, secret, last4, active, priority, max_concurrent, status, "
+                   "last_error, created) VALUES (?, 'No key', '', '', 1, 0, 1, 'unknown', '', ?)", (provider_id, time.time()))
     return provider_id
 
 
@@ -374,7 +385,7 @@ def remove_provider(db, provider_id):
         raise LookupError("There is no such provider.")
     if row["id"] == agent_provider_id(db):
         raise ValueError("The agent uses {}: pick another for the agent first.".format(row["name"]))
-    if row["kind"] in BUILT_IN:
+    if row["kind"] in BUILT_IN or row["kind"] in ONE_ONLY:
         raise ValueError("{} is part of the studio: switch it off instead.".format(row["name"]))
     with as_everyone():
         db.run("DELETE FROM providers WHERE id = ?", (row["id"],))
@@ -401,7 +412,7 @@ def add_key(db, provider_id, secret, label="", max_concurrent=None, daily_cap=No
     if row["kind"] in KEYLESS:
         raise ValueError("{} has no key: it uses the account Claude Code is signed in with on this PC.".format(KINDS[row["kind"]]))
     if row["kind"] in BUILT_IN and keys(db, row["id"]):
-        raise ValueError("{} needs no key: its tools run on this PC.".format(KINDS[row["kind"]]))
+        raise ValueError("{} needs no key.".format(KINDS[row["kind"]]))
     secret = str(secret or "").strip()[:2000]
     if not secret:
         raise ValueError("Paste the key.")
@@ -472,13 +483,31 @@ def mark(db, key_id, status=None, cooldown_until=None, error=None, info=None, ch
             db.run("UPDATE provider_keys SET {} WHERE id = ?".format(", ".join(sets)), (*params, int(key_id)))
 
 
+def spent_eleven(db, key_id, used):
+    """ElevenLabs credits a job just took (its character-cost), taken off what the key's last check read as left, so
+    the check before Studio credits are taken (api/studio.py) is not ten minutes behind. The next check reads it again."""
+    if key_id is None or key_id < 0 or not isinstance(used, (int, float)) or used <= 0:
+        return
+    with as_everyone(), db.transaction():
+        row = db.one("SELECT info FROM provider_keys WHERE id = ? FOR UPDATE", (int(key_id),))
+        info = _json((row or {}).get("info")) or {}
+        said = info.get("eleven")
+        if not isinstance(said, dict) or not isinstance(said.get("left"), (int, float)):
+            return
+        said["left"] = max(0, said["left"] - used)
+        if isinstance(said.get("used"), (int, float)):
+            said["used"] = said["used"] + used
+        db.run("UPDATE provider_keys SET info = ? WHERE id = ?", (json.dumps(info), int(key_id)))
+
+
 def save_models(db, provider_id, key_id, found):
-    """A key's models as its provider just listed them: replaced whole. (A list that can't be read is not saved: the
-    last good one stays.)"""
+    """A key's models as its provider just listed them: replaced whole, in one transaction, so a job starting meanwhile
+    reads the old list or the new one, never the empty moment between (that failed jobs with "not offered now").
+    (A list that can't be read is not saved: the last good one stays.)"""
     if key_id is None or key_id < 0:
         return
     now = time.time()
-    with as_everyone():
+    with as_everyone(), db.transaction():
         db.run("DELETE FROM provider_models WHERE key_id = ?", (int(key_id),))
         for m in found:
             schema = m.get("input_schema") if isinstance(m.get("input_schema"), dict) else {}
@@ -499,8 +528,8 @@ def save_models(db, provider_id, key_id, found):
 # ---------------------------------------------------------------- at start
 
 def seed(db, settings):
-    """At start: the last 4 of copied keys filled in (migration 0015 copies them sealed); Claude on this PC, an Anthropic
-    provider and On this PC always there; `agent_provider` set when it is not (Claude on this PC, unless config.json
+    """At start: the last 4 of copied keys filled in (migration 0015 copies them sealed); Claude on this PC and an
+    Anthropic provider always there; `agent_provider` set when it is not (Claude on this PC, unless config.json
     says otherwise)."""
     with as_everyone():
         for row in db.all("SELECT id, secret FROM provider_keys WHERE last4 = '' AND secret <> ''"):
@@ -513,16 +542,14 @@ def seed(db, settings):
         if not db.one("SELECT 1 FROM providers WHERE kind = 'anthropic'"):
             db.run("INSERT INTO providers (kind, name, base_url, active, priority, legacy, created) "
                    "VALUES ('anthropic', 'Anthropic', '', 1, 0, 'claude:anthropic', ?) ON CONFLICT DO NOTHING", (time.time(),))
-        if not db.one("SELECT 1 FROM providers WHERE kind = 'local_tools'"):   # On this PC (migration 0018) and its one key
+        # OpenRouter's card is always there, with no key until one is added on it (migration 0029 made it first)
+        if not db.one("SELECT 1 FROM providers WHERE kind = 'openrouter'"):
             db.run("INSERT INTO providers (kind, name, base_url, active, priority, legacy, created) "
-                   "VALUES ('local_tools', 'On this PC', '', 1, 0, 'local:tools', ?) ON CONFLICT DO NOTHING", (time.time(),))
-        db.run("INSERT INTO provider_keys (provider_id, label, secret, last4, active, priority, max_concurrent, status) "
-               "SELECT p.id, 'This PC', '', '', 1, 0, 1, 'unknown' FROM providers p WHERE p.kind = 'local_tools' "
-               "AND NOT EXISTS (SELECT 1 FROM provider_keys k WHERE k.provider_id = p.id)")
-        if not local_offered(settings):   # not offered here: its models cached elsewhere (a database copied in) go
-            db.run("DELETE FROM provider_models WHERE provider_id IN (SELECT id FROM providers WHERE kind = 'local_tools')")
-            db.run("UPDATE provider_keys SET last_error = '', info = NULL WHERE provider_id IN "
-                   "(SELECT id FROM providers WHERE kind = 'local_tools')")
+                   "VALUES ('openrouter', 'OpenRouter', '', 1, 0, 'openrouter:main', ?) ON CONFLICT DO NOTHING", (time.time(),))
+        # ElevenLabs' card too (migration 0031 made it first): voiceovers and sound effects for every user, once keyed
+        if not db.one("SELECT 1 FROM providers WHERE kind = 'elevenlabs'"):
+            db.run("INSERT INTO providers (kind, name, base_url, active, priority, legacy, created) "
+                   "VALUES ('elevenlabs', 'ElevenLabs', '', 1, 0, 'elevenlabs:main', ?) ON CONFLICT DO NOTHING", (time.time(),))
     if agent_provider_id(db) is None or provider(db, agent_provider_id(db)) is None:
         mode = db.setting("claude_connection") or getattr(settings, "claude_connection", "this_pc")
         wanted = KIND_OF.get(mode, "claude_local")

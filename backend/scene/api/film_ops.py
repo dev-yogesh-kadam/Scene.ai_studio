@@ -8,8 +8,9 @@ import json
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 
-from .. import agent, credits, edits, media, motion, sequence, skills
+from .. import agent, credits, edits, library, media, motion, sequence, sharing, skills
 from ..db import as_everyone, offload
 from .deps import costly, current_user
 
@@ -28,6 +29,15 @@ MOTION_WORKFLOW = credits.MOTION   # what a rendered motion graphic is filed and
 FILM_WAIT = 900          # seconds the agent waits for one film operation (a long film joined, a retime) before giving up
 
 
+async def _kept(state, user, row, project_id=None, place=True):
+    """A row of the user's, unless it was made in an organization's project they are no longer let into (there the
+    project role decides, sharing.item_role), or (`place`) it would be carried out of its organization into
+    `project_id` (sharing.source_fits). An estimate, which files nothing, asks only the first."""
+    if not row or not await offload(sharing.item_role, state.db, user["id"], row):
+        return None
+    return row if not place or await offload(sharing.source_fits, state.db, user["id"], row, project_id) else None
+
+
 @router.post("/timeline/export", dependencies=[costly("render")])
 async def export_timeline(body: dict, request: Request, user: dict = Depends(current_user)):
     """Queue a job that joins the timeline's clips into one video for the library. Costs no credits: it needs no GPU."""
@@ -40,8 +50,8 @@ async def export_timeline(body: dict, request: Request, user: dict = Depends(cur
     project_id = await offload(_workspace()._project_id, request, user, body.get("project_id")) or None
     parts = []
     for clip in clips:
-        row = await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'",
-                           (clip.get("id"), user["id"]))
+        row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'",
+                                                           (clip.get("id"), user["id"])), project_id)
         if row is None:
             raise HTTPException(404, "A clip on the timeline is no longer in your library.")
         if not (await offload(state.outputs.folder, user["id"]) / row["filename"]).is_file():
@@ -69,10 +79,11 @@ async def assemble(body: dict, request: Request, user: dict = Depends(current_us
     if not 1 <= len(clips) <= MAX_CLIPS:
         raise HTTPException(400, "Put between 1 and {} clips in the cut.".format(MAX_CLIPS))
     folder = await offload(state.outputs.folder, user["id"])
+    project_id = await offload(_workspace()._project_id, request, user, body.get("project_id")) or None
     parts, missing = [], []
     for n, clip in enumerate(clips):
         clip = clip if isinstance(clip, dict) else {}
-        row = await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'", (clip.get("id"), user["id"]))
+        row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'", (clip.get("id"), user["id"])), project_id)
         if row is None or not (folder / row["filename"]).is_file():
             missing.append(str(clip.get("name") or "Clip {}".format(n + 1)))   # every clip looked at: all are named
             continue
@@ -86,7 +97,7 @@ async def assemble(body: dict, request: Request, user: dict = Depends(current_us
         raise HTTPException(404, cut_not_ready(missing))
     music = None
     if body.get("music"):
-        row = await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'audio'", (body["music"], user["id"]))
+        row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'audio'", (body["music"], user["id"])), project_id)
         if row is None or not (folder / row["filename"]).is_file():
             raise HTTPException(404, "The music of the cut is no longer in your library.")
         music = row["id"]
@@ -102,7 +113,6 @@ async def assemble(body: dict, request: Request, user: dict = Depends(current_us
     name = " ".join(str(body.get("name") or "").split())[:80] or "Final cut"
     facts = "{} {}{}{}{}".format(len(parts), "shot" if len(parts) == 1 else "shots", " · title card" if settings["title"] else "",
                                  " · music" if music else "", " · end card" if settings["end"] else "")
-    project_id = await offload(_workspace()._project_id, request, user, body.get("project_id")) or None
     return {"job": await offload(state.jobs.add, user["id"], name, edits.ASSEMBLE, settings, facts, None, 0, project_id), "name": name}
 
 
@@ -112,15 +122,22 @@ async def add_sound(body: dict, request: Request, user: dict = Depends(current_u
     state = request.app.state
     rows = {}
     for key, kind, what in (("video", "video", "a video"), ("audio", "audio", "a sound")):
-        rows[key] = await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = ?", (body.get(key), user["id"], kind))
+        rows[key] = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = ?", (body.get(key), user["id"], kind)),
+                                place=False)   # where it is filed is known below: its organization is asked there
         if rows[key] is None:
             raise HTTPException(400, "Choose {} from your library.".format(what))
+    # where it is filed: the project named, else the video's own, where the user must be a creator or more too
+    project_id = await offload(_workspace()._project_id, request, user, body.get("project_id")) or rows["video"]["project_id"]
+    if project_id:
+        await offload(sharing.require, state.db, user, project_id, "creator")
+    for key in ("video", "audio"):
+        if not await offload(sharing.source_fits, state.db, user["id"], rows[key], project_id):
+            raise HTTPException(400, "Choose {} from this project's organization.".format("a video" if key == "video" else "a sound"))
     folder = await offload(state.outputs.folder, user["id"])
     if not (folder / rows["video"]["filename"]).is_file() or \
             not (folder / rows["audio"]["filename"]).is_file():
         raise HTTPException(404, "A file is missing from storage.")
     replace = body.get("replace") is True
-    project_id = await offload(_workspace()._project_id, request, user, body.get("project_id")) or rows["video"]["project_id"]
     placed = {}   # the shots it belongs to and its board, for the canvas (placement.py)
     _workspace().planned_fields(placed, body, [])
     name = (" ".join(str(body.get("name") or "").split()) or "{} with sound".format(rows["video"]["name"]))[:80]
@@ -138,6 +155,17 @@ async def motion_templates(request: Request, user: dict = Depends(current_user))
     return {**motion.status(request.app.state.settings.node_path), "templates": motion.templates()}
 
 
+@router.get("/motion/library/{name}/still")
+async def motion_library_still(name: str, user: dict = Depends(current_user)):
+    """The still of a ready-made motion item (made here by the library's test), for the previews the agent shows in
+    the chat ([[preview:<name>]]). Only items that are offered to everyone: not held back, not another company's look."""
+    item = library.catalogue().get(name)
+    still = library.still_of(name) if item is not None and library.previewable(item) else None
+    if still is None:
+        raise HTTPException(404, "There is no such item.")
+    return FileResponse(still, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.post("/motion/scenes", dependencies=[costly("motion")])
 async def motion_scenes(body: dict, request: Request, user: dict = Depends(current_user)):
     return await _workspace()._patient(_motion_scenes(body, request, user))
@@ -149,7 +177,10 @@ async def _motion_scenes(body, request, user):
     about = str(body.get("about") or "").strip()[:2000]
     if not about:
         raise HTTPException(400, "Say what the video is about first.")
-    await offload(_workspace()._project_id, request, user, body.get("project_id"))   # only in a project the user may work in
+    # the model writes them: only in a project of an organization, as a creator or more
+    project = await offload(_workspace()._project_id, request, user, body.get("project_id"), making=True)
+    from .. import payer as payer_lock
+    await payer_lock.use(request.app.state, user, project)
     written = await request.app.state.agent.write_scenes(about, **_workspace()._model(body))
     try:
         written["scenes"] = sequence.clean_scenes(written["scenes"])
@@ -175,7 +206,8 @@ async def _motion_seconds(state, user, body):
     values = motion.clean(template, body.get("values") if isinstance(body.get("values"), dict) else {})
     if template["needs"] != "video":
         return float(values.get("seconds", 5)), MOTION_WORKFLOW
-    row = await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'", (body.get("source"), user["id"]))
+    row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'", (body.get("source"), user["id"])),
+                      place=False)
     if row is None:
         raise HTTPException(400, "Select a video on the canvas first: {} is laid over a video.".format(template["title"].lower()))
     source = await offload(state.outputs.folder, user["id"]) / row["filename"]
@@ -189,7 +221,8 @@ async def motion_estimate(body: dict, request: Request, user: dict = Depends(cur
     """What a motion graphic would cost. Nothing is rendered or charged."""
     state = request.app.state
     seconds, cost = await _motion_price(state, user, body)
-    return {"seconds": round(seconds, 1), "credits": cost, "balance": await offload(state.credits.balance, user["id"])}
+    from .studio import payer_words
+    return {"seconds": round(seconds, 1), "credits": cost, **await payer_words(state, user, {"project_id": body.get("project_id")})}
 
 
 @router.post("/motion/render", dependencies=[costly("render")])
@@ -197,8 +230,9 @@ async def motion_render(body: dict, request: Request, user: dict = Depends(curre
     """Queue the render of a motion graphic for the library. It is charged by its length now, and the queue gives
     the credits back if the render fails or is cancelled."""
     state = request.app.state
+    # paid: only in a project of an organization, as a creator or more (asked first: nothing is priced elsewhere)
+    project_id = await offload(_workspace()._project_id, request, user, body.get("project_id"), making=True) or None
     seconds, cost = await _motion_price(state, user, body)   # refuses what can't be rendered
-    project_id = await offload(_workspace()._project_id, request, user, body.get("project_id")) or None
     if "scenes" in body:   # a video made of scenes of words, as the agent plans them
         scenes = sequence.clean_scenes(body.get("scenes"))
         words = [scene["heading"] or scene["text"] for scene in scenes]
@@ -211,30 +245,29 @@ async def motion_render(body: dict, request: Request, user: dict = Depends(curre
     else:                  # one of the templates, on its own or over a video
         template = next(t for t in motion.templates() if t["id"] == body.get("template"))
         values = motion.clean(template, body.get("values") if isinstance(body.get("values"), dict) else {})
-        row = await state.db.aone("SELECT id, name FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'",
-                           (body.get("source"), user["id"])) if template["needs"] == "video" else None
+        row = await _kept(state, user, await state.db.aone("SELECT id, name, project_id, user_id FROM generations WHERE id = ? AND user_id = ? "
+                                                           "AND kind = 'video'", (body.get("source"), user["id"])), project_id) if template["needs"] == "video" else None
         name = (values.get("title") or template["title"])[:80]
         settings = {"workflow_title": "Motion graphics · " + template["title"], "template": template["id"], "values": values,
                     "prompt": " · ".join(str(values[key]) for key in ("title", "subtitle") if values.get(key)),
                     "parent": row["id"] if row else None}
         summary = template["title"] + (" over " + row["name"] if row else "")
-    over = await offload(state.credits.cap_problem, user["id"], cost)
-    if over:
-        raise HTTPException(429, over)
-    if not await offload(state.credits.charge, user["id"], cost, "generation", note="Motion graphics"):
-        raise HTTPException(402, "This needs {} credits and you have {}. Ask an admin for more.".format(cost, await offload(state.credits.balance, user["id"])))
-    job_id = await offload(state.jobs.add, user["id"], name, MOTION_WORKFLOW, settings, summary, None, cost, project_id, seconds)
+    payer = await offload(state.credits.payer_for, user, project_id)   # the project's organization pays
+    await offload(state.credits.check, payer, cost)
+    job_id = await offload(state.jobs.add, user["id"], name, MOTION_WORKFLOW, settings, summary, None, cost, project_id, seconds,
+                           payer=payer, note="Motion graphics")
     return {"job": job_id, "name": name, "credits": cost}
 
 
 # The fields of the render_html and ffmpeg tools, as the film tool's html and ffmpeg ops take them (film.queue).
-RENDER_FIELDS = ("html", "width", "height", "duration", "project", "fps", "format", "frames", "media", "review")
-FFMPEG_FIELDS = ("argv", "inputs", "sidecars", "outputs", "timeout", "reason")
+RENDER_FIELDS = ("html", "width", "height", "duration", "project", "fps", "format", "frames", "media", "review", "update")
+FFMPEG_FIELDS = ("argv", "inputs", "sidecars", "outputs", "timeout", "reason", "name", "board")
 
 BUILD_GUIDES = 6             # guides the director may add to one page_build call
 BUILD_GUIDE_CHARS = 25_000   # characters of each
 BUILD_FILES_CHARS = 160_000  # characters of the project's files the page writer is shown
 BUILD_BRIEF_CHARS = 30_000
+BUILD_PICTURES = 8           # stills or review sheets the page writer sees with one fix brief
 
 
 def _hyperframes_guide(path):
@@ -260,19 +293,32 @@ _guides = {}
 
 def _builder_guides():
     """What the page writer always follows (its system prompt, the same in every call, so it is read from the cache):
-    the studio's part of the hyperframes skill (the media and the contract), then HyperFrames' format.md and motion.md."""
+    the studio's part of the hyperframes skill (the media and the contract), then HyperFrames' format.md, motion.md,
+    look.md (where a look comes from) and spec.md (a number for every adjective, and the defaults it bans)."""
     if "text" not in _guides:
         skill = (skills.find("hyperframes") or {}).get("text") or ""
         start, end = skill.find("Media in a project"), skill.find("## The work loop")
         parts = ["## The studio's rules\n\n" + skill[start:end].strip()] if 0 <= start < end else []
         if motion.sound_effects():   # the only names there are: a guessed one is not in the project
             parts.append("The sound effects, there by these names only: " + ", ".join("assets/sfx/" + n for n in motion.sound_effects()))
-        for name in ("format.md", "motion.md"):
+        for name in ("format.md", "motion.md", "look.md", "spec.md"):
             words = _hyperframes_guide("@hyperframes/hyperframes/references/" + name)
             if isinstance(words, str):
                 parts.append("## HyperFrames' {}\n\n{}".format(name, words))
         _guides["text"] = "\n\n".join(parts)
     return _guides["text"]
+
+
+def _motion_review():
+    """The motion director's system prompt for a motion film's second opinion: agent.MOTION_REVIEW, then HyperFrames'
+    review.md from "## 2." (what to look for, the notes and their ranks) up to its delivery note; the same every call."""
+    if "review" not in _guides:
+        words = _hyperframes_guide("@hyperframes/hyperframes/references/review.md")
+        words = words if isinstance(words, str) else ""
+        start = words.find("## 2.")
+        ends = [i for i in (words.find("A fresh pair of eyes"), words.find("## 4.")) if i > start]   # the rest is for its author
+        _guides["review"] = agent.MOTION_REVIEW + (words[start:min(ends) if ends else None].strip() if start >= 0 else "")
+    return _guides["review"]
 
 
 async def _named_videos(state, user, project, step):

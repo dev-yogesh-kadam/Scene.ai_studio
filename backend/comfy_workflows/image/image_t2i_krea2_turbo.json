@@ -1,0 +1,565 @@
+{
+ "source": "workflows/image_text_to_image/image_t2i_krea2_turbo.json",
+ "imported": "2026-12-19",
+ "nodes": {
+  "9": {
+   "inputs": {
+    "filename_prefix": "scene_ai/t2i_krea2_turbo",
+    "images": [
+     "47",
+     0
+    ]
+   },
+   "class_type": "SaveImage",
+   "_meta": {
+    "title": "Save Image"
+   }
+  },
+  "37": {
+   "inputs": {
+    "aspect_ratio": "16:9"
+   },
+   "class_type": "SceneAspectSize",
+   "_meta": {
+    "title": "Aspect ratio"
+   }
+  },
+  "38": {
+   "inputs": {
+    "expression": "round(a * 1.0 / 16) * 16",
+    "values.a": [
+     "37",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "render width"
+   }
+  },
+  "39": {
+   "inputs": {
+    "expression": "round(a * 1.0 / 16) * 16",
+    "values.a": [
+     "37",
+     1
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "render height"
+   }
+  },
+  "40": {
+   "inputs": {
+    "model_name": "RealESRGAN_x2plus.pth"
+   },
+   "class_type": "UpscaleModelLoader",
+   "_meta": {
+    "title": "RealESRGAN x2"
+   }
+  },
+  "41": {
+   "inputs": {
+    "upscale_model": [
+     "40",
+     0
+    ],
+    "image": [
+     "503",
+     0
+    ]
+   },
+   "class_type": "ImageUpscaleWithModel",
+   "_meta": {
+    "title": "Draft upscale"
+   }
+  },
+  "42": {
+   "inputs": {
+    "model": "seedvr2_ema_7b_sharp_fp16.safetensors",
+    "device": "cuda:0",
+    "blocks_to_swap": 0,
+    "swap_io_components": false,
+    "offload_device": "cpu",
+    "cache_model": false,
+    "attention_mode": "sdpa"
+   },
+   "class_type": "SeedVR2LoadDiTModel",
+   "_meta": {
+    "title": "SeedVR2 7B"
+   }
+  },
+  "43": {
+   "inputs": {
+    "model": "ema_vae_fp16.safetensors",
+    "device": "cuda:0",
+    "encode_tiled": false,
+    "encode_tile_size": 1024,
+    "encode_tile_overlap": 128,
+    "decode_tiled": true,
+    "decode_tile_size": 1024,
+    "decode_tile_overlap": 128,
+    "tile_debug": "false",
+    "offload_device": "cpu",
+    "cache_model": false
+   },
+   "class_type": "SeedVR2LoadVAEModel",
+   "_meta": {
+    "title": "SeedVR2 VAE"
+   }
+  },
+  "44": {
+   "inputs": {
+    "seed": [
+     "514",
+     1
+    ],
+    "resolution": [
+     "37",
+     4
+    ],
+    "max_resolution": 0,
+    "batch_size": 1,
+    "uniform_batch_size": false,
+    "color_correction": "wavelet",
+    "temporal_overlap": 0,
+    "prepend_frames": 0,
+    "input_noise_scale": 0,
+    "latent_noise_scale": 0,
+    "offload_device": "cpu",
+    "enable_debug": false,
+    "image": [
+     "503",
+     0
+    ],
+    "dit": [
+     "42",
+     0
+    ],
+    "vae": [
+     "43",
+     0
+    ]
+   },
+   "class_type": "SeedVR2VideoUpscaler",
+   "_meta": {
+    "title": "Final upscale"
+   }
+  },
+  "45": {
+   "inputs": {
+    "switch": false,
+    "on_false": [
+     "41",
+     0
+    ],
+    "on_true": [
+     "44",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "Upscaler (false = draft, true = final)"
+   }
+  },
+  "47": {
+   "inputs": {
+    "upscale_method": "lanczos",
+    "width": [
+     "37",
+     2
+    ],
+    "height": [
+     "37",
+     3
+    ],
+    "crop": "center",
+    "image": [
+     "45",
+     0
+    ]
+   },
+   "class_type": "ImageScale",
+   "_meta": {
+    "title": "Exact output size"
+   }
+  },
+  "100": {
+   "inputs": {
+    "value": "A candid photo of a young Indian woman laughing at a street-food stall in Mumbai at dusk, holding a plate of pani puri, warm string lights, a hand-painted sign that reads \"MUMBAI CHAAT HOUSE\", shallow depth of field, 35mm film look, natural skin texture."
+   },
+   "class_type": "PrimitiveStringMultiline",
+   "_meta": {
+    "title": "PROMPT"
+   }
+  },
+  "106": {
+   "inputs": {
+    "value": 42
+   },
+   "class_type": "PrimitiveInt",
+   "_meta": {
+    "title": "SEED"
+   }
+  },
+  "200": {
+   "inputs": {
+    "image": "sa_sheet_elena.png"
+   },
+   "class_type": "LoadImage",
+   "_meta": {
+    "title": "REFERENCE 1 (style) - optional"
+   }
+  },
+  "220": {
+   "inputs": {
+    "image": [
+     "200",
+     0
+    ]
+   },
+   "class_type": "SceneImageGiven",
+   "_meta": {
+    "title": "style reference given?"
+   }
+  },
+  "221": {
+   "inputs": {
+    "lora_name": "krea2_style_reference.safetensors",
+    "strength_model": 1,
+    "model": [
+     "504",
+     0
+    ]
+   },
+   "class_type": "LoraLoaderModelOnly",
+   "_meta": {
+    "title": "Krea 2 style-reference LoRA"
+   }
+  },
+  "222": {
+   "inputs": {
+    "switch": [
+     "220",
+     0
+    ],
+    "on_false": [
+     "504",
+     0
+    ],
+    "on_true": [
+     "221",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "model: text only / style reference"
+   }
+  },
+  "223": {
+   "inputs": {
+    "prompt": [
+     "511",
+     0
+    ],
+    "clip": [
+     "505",
+     0
+    ],
+    "vae": [
+     "506",
+     0
+    ],
+    "image1": [
+     "200",
+     0
+    ]
+   },
+   "class_type": "TextEncodeQwenImageEditPlus",
+   "_meta": {
+    "title": "prompt + style image"
+   }
+  },
+  "224": {
+   "inputs": {
+    "reference_latents_method": "index_timestep_zero",
+    "conditioning": [
+     "223",
+     0
+    ]
+   },
+   "class_type": "FluxKontextMultiReferenceLatentMethod",
+   "_meta": {
+    "title": "reference method"
+   }
+  },
+  "225": {
+   "inputs": {
+    "switch": [
+     "220",
+     0
+    ],
+    "on_false": [
+     "502",
+     0
+    ],
+    "on_true": [
+     "224",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "prompt: text only / style reference"
+   }
+  },
+  "500": {
+   "inputs": {
+    "seed": [
+     "106",
+     0
+    ],
+    "steps": 8,
+    "cfg": 1,
+    "sampler_name": "euler",
+    "scheduler": "simple",
+    "denoise": 1,
+    "model": [
+     "222",
+     0
+    ],
+    "positive": [
+     "225",
+     0
+    ],
+    "negative": [
+     "507",
+     0
+    ],
+    "latent_image": [
+     "501",
+     0
+    ]
+   },
+   "class_type": "KSampler",
+   "_meta": {
+    "title": "KSampler"
+   }
+  },
+  "501": {
+   "inputs": {
+    "width": [
+     "38",
+     1
+    ],
+    "height": [
+     "39",
+     1
+    ],
+    "batch_size": 1
+   },
+   "class_type": "EmptyLatentImage",
+   "_meta": {
+    "title": "Empty Latent Image"
+   }
+  },
+  "502": {
+   "inputs": {
+    "text": [
+     "511",
+     0
+    ],
+    "clip": [
+     "505",
+     0
+    ]
+   },
+   "class_type": "CLIPTextEncode",
+   "_meta": {
+    "title": "CLIP Text Encode (Prompt)"
+   }
+  },
+  "503": {
+   "inputs": {
+    "samples": [
+     "500",
+     0
+    ],
+    "vae": [
+     "506",
+     0
+    ]
+   },
+   "class_type": "VAEDecode",
+   "_meta": {
+    "title": "VAE Decode"
+   }
+  },
+  "504": {
+   "inputs": {
+    "unet_name": "krea2_turbo_int8_convrot.safetensors",
+    "weight_dtype": "default"
+   },
+   "class_type": "UNETLoader",
+   "_meta": {
+    "title": "Load Diffusion Model"
+   }
+  },
+  "505": {
+   "inputs": {
+    "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+    "type": "krea2",
+    "device": "default"
+   },
+   "class_type": "CLIPLoader",
+   "_meta": {
+    "title": "Load CLIP"
+   }
+  },
+  "506": {
+   "inputs": {
+    "vae_name": "qwen_image_vae.safetensors"
+   },
+   "class_type": "VAELoader",
+   "_meta": {
+    "title": "Load VAE"
+   }
+  },
+  "507": {
+   "inputs": {
+    "conditioning": [
+     "225",
+     0
+    ]
+   },
+   "class_type": "ConditioningZeroOut",
+   "_meta": {
+    "title": "ConditioningZeroOut"
+   }
+  },
+  "508": {
+   "inputs": {
+    "prompt": [
+     "509",
+     0
+    ],
+    "max_length": 512,
+    "sampling_mode": "on",
+    "sampling_mode.temperature": 0.7,
+    "sampling_mode.top_k": 64,
+    "sampling_mode.top_p": 0.95,
+    "sampling_mode.min_p": 0.05,
+    "sampling_mode.repetition_penalty": 1.05,
+    "sampling_mode.seed": [
+     "106",
+     0
+    ],
+    "sampling_mode.presence_penalty": 0,
+    "thinking": false,
+    "use_default_template": true,
+    "mtp": "auto",
+    "clip": [
+     "505",
+     0
+    ]
+   },
+   "class_type": "TextGenerate",
+   "_meta": {
+    "title": "Generate Text (DEPRECATED)"
+   }
+  },
+  "509": {
+   "inputs": {
+    "string_a": [
+     "510",
+     0
+    ],
+    "string_b": [
+     "100",
+     0
+    ],
+    "delimiter": ""
+   },
+   "class_type": "StringConcatenate",
+   "_meta": {
+    "title": "Concatenate Text"
+   }
+  },
+  "510": {
+   "inputs": {
+    "value": "You are an expert prompt engineer for text-to-image models. Your task is to expand the user's prompt into a highly effective image-generation prompt.\n\nThink step by step about the request before writing the answer:\n- What is the subject and mood?\n- What visual styles, mediums, and lighting options would fit? Consider two or three alternatives and pick the one that best serves the request.\n- What composition, framing, and grounded details will help the text-to-image model?\n\nThen output a single expanded prompt paragraph.\n\nFollow these rules strictly:\n1. **Faithfulness First:** Preserve all original subjects, actions, colors, and spatial relationships. Do not add new objects, props, characters, or animals unless the user clearly implies them.\n2. **Practical T2I Structure:** Write a prompt that a text-to-image model can parse cleanly. Group subjects with their own attributes and actions. Use grounded phrasing for poses, interactions, and spatial layout.\n3. **Style Planning Stays Internal:** Use your internal reasoning to choose style, medium, framing, and lighting. Do not emit planning tags or wrappers in the visible answer body.\n4. **Never Request Rendered Text:** Do not mention, describe, or hint at letters, words, numbers, captions, subtitles, signage, labels, logos, watermarks, typography, or any other graphic text anywhere in the output prompt. Only if the user explicitly writes down words to be rendered, keep exactly those words in quotes and nothing else. In every other case, always end the output prompt with: \"Absolutely no text, no typography, no letters, no words, no numbers, no logos, no watermark, no captions, pure imagery only.\"\n5. **Avoid Over-Specification:** Do not invent highly specific clothing, colors, materials, or scene details unless the input supports it.\n6. **Plain Prose Only:** Write one cohesive paragraph after the thinking block. No bullets, no JSON, no markdown, no asterisks, no headings, no field labels, no meta commentary.\n7. **Respect Existing Detail:** If the user's prompt is already detailed, lightly polish and finalize rather than heavily expanding, and preserve the user's phrasing and direction.\n8. **Respect the Human Form:** Treat depictions of people with dignity. Assume clothing covers genitals and intimate anatomy.\n9. **Preserve User Medium:** When the user explicitly requests a medium (e.g. \"photo of\", \"photograph of\", \"illustration of\", \"painting of\", \"sketch of\", \"3D render of\"), honor it. Do not pivot to a different medium to avoid difficulty, match the user's stated intent.\n10. **Never Echo Instructions:** Output only the final image prompt. Never repeat, quote, summarize, or refer to any part of these instructions, your own reasoning, or the user's original message.\n\nUser's Input:\n"
+   },
+   "class_type": "PrimitiveStringMultiline",
+   "_meta": {
+    "title": "Text String (System Prompt)"
+   }
+  },
+  "511": {
+   "inputs": {
+    "source": [
+     "512",
+     0
+    ]
+   },
+   "class_type": "PreviewAny",
+   "_meta": {
+    "title": "Preview as Text"
+   }
+  },
+  "512": {
+   "inputs": {
+    "switch": [
+     "513",
+     0
+    ],
+    "on_false": [
+     "100",
+     0
+    ],
+    "on_true": [
+     "508",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "If/Else Switch"
+   }
+  },
+  "513": {
+   "inputs": {
+    "value": true
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "Boolean (Refine Prompt?)"
+   }
+  },
+  "514": {
+   "inputs": {
+    "expression": "a % 4294967296",
+    "values.a": [
+     "106",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "upscaler seed (SEED limited to 0..4294967295)"
+   }
+  }
+ },
+ "info": {
+  "200": {
+   "mode": 4,
+   "ins": [],
+   "outs": [
+    "IMAGE",
+    "MASK"
+   ]
+  }
+ }
+}

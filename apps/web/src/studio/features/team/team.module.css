@@ -1,0 +1,206 @@
+/* Invite to Studio (inviteDialog.tsx) and the Studio accounts page (pages/team/TeamPage.tsx). The dialogs' width and
+   title row are the one window layout's (Dialog.module.css). */
+.form {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+.form textarea,
+.form input,
+.form select {
+  width: 100%;
+  box-sizing: border-box;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+@media (max-width: 480px) {
+  .pair {
+    grid-template-columns: 1fr;
+  }
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-5);
+}
+.links {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.linkRow {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s, 10px);
+  min-width: 0;
+}
+.linkRow input {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+}
+.linkButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The page: one centred column (Grouped.module.css's .page, Task 26 A4), its parts one under another. */
+.page {
+  display: grid;
+  gap: var(--sp-5);
+}
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.top h1 {
+  margin: 0;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--sp-3);
+}
+.tile {
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  display: grid;
+  gap: var(--sp-1);
+}
+.tile b {
+  font: var(--t-title1);
+}
+.notice {
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-s);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+/* Members, Open invites: a small title, then a grouped list (or a table drawn as one) */
+.section {
+  display: grid;
+  gap: var(--sp-2);
+}
+.section > h2 {
+  margin: 0 var(--sp-3);
+}
+.search {
+  max-width: 320px;
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.search:focus-visible {
+  outline: var(--ring);
+  outline-offset: 1px;
+}
+.tableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--t-body);
+}
+.table th,
+.table td {
+  text-align: left;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.table th {
+  color: var(--muted);
+  font: var(--t-callout);
+}
+.table tr:last-child td {
+  border-bottom: 0;
+}
+/* A member: a line of the list, the name and address on the left, the role and the actions on the right; what the
+   table's columns said (credits, last sign-in, two-step) in a line under the address. */
+.member {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 40px;
+  padding: var(--sp-2) var(--sp-3);
+}
+.who {
+  display: grid;
+  flex: 1 1 auto;
+  gap: calc(var(--sp-1) / 2);
+  min-width: 0;
+}
+.address,
+.facts {
+  color: var(--muted);
+  font: var(--t-callout);
+  overflow-wrap: anywhere;
+}
+.badge {
+  display: inline-block;
+  padding: calc(var(--sp-1) / 2) var(--sp-2);
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text);
+  font: var(--t-caption);
+  font-weight: 600;
+  margin-left: var(--sp-1);
+}
+.off {
+  opacity: 0.55;
+}
+.menuWrap {
+  position: relative;
+}
+/* A member's actions: where the menu sits; its look and rows are the one menu style (Popover.module.css). */
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 200px;
+  display: grid;
+}
+.capRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.capRow input {
+  width: 140px;
+}
+.said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

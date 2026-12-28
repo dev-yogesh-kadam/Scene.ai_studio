@@ -1,0 +1,38 @@
+/* The Premiere window (PremiereDialog.tsx, Task 29 Fix 3): the title row and the buttons stay where they are; only
+   what is between them scrolls, and only up and down. The window is a column within its own height, so nothing in it
+   is taller than the screen. */
+dialog[open]:has(> .premiere) {
+  display: flex;
+  flex-direction: column;
+}
+.premiere {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+}
+.name {
+  margin: calc(-1 * var(--sp-2)) 0 0;
+  overflow-wrap: anywhere;
+}
+/* What it says between the title and the buttons: long words wrap, so it is never wider than the window. The space
+   round it keeps a control's focus ring whole at its edges. */
+.body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  align-content: start;
+  gap: var(--sp-3);
+  margin: calc(-1 * var(--sp-1));
+  padding: var(--sp-1);
+  overflow-wrap: anywhere;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  justify-content: flex-end;
+  margin-top: var(--sp-1);
+}

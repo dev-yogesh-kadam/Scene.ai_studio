@@ -8,7 +8,7 @@
   gap: 6px;
   padding: 8px;
   color: var(--muted);
-  font: 500 12px/16px var(--sans);
+  font: var(--t-callout);
   text-align: center;
   overflow: hidden;
 }
@@ -51,7 +51,17 @@
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow);
   pointer-events: none;
-  animation: pop-in 0.12s var(--ease);
+  /* it grows out of the asset above it (below when there is no room), as a menu does (Popover.module.css .menu) */
+  transform-origin: 0 100%;
+  transition:
+    opacity var(--quick-ms) var(--quick),
+    scale var(--snappy-ms) var(--snappy);
+}
+@starting-style {
+  .use-preview {
+    opacity: 0;
+    scale: var(--pop-scale);
+  }
 }
 .use-preview img {
   width: 100%;
@@ -86,8 +96,8 @@
   color: var(--agent);
 }
 .step-keep svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   flex: none;
 }
 .step-why {
@@ -128,16 +138,22 @@
   flex: 1;
   min-width: 0;
   margin: 0;
+  /* closed: two lines, then an ellipsis (also in a turned-down plan); opened: all of it */
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
   color: var(--text);
   font-size: 13px;
   line-height: 18px;
   cursor: pointer;
 }
 .approval-row.open .approval-prompt {
-  white-space: normal;
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
   font-weight: 600;
 }
 .approval-row.skipped .approval-prompt {
@@ -232,7 +248,7 @@
   display: grid;
   gap: 12px;
   padding-top: 22px;
-  animation: prompt-open 0.22s var(--ease);
+  animation: prompt-open var(--smooth-ms) var(--smooth); /* a panel opening: --smooth */
 }
 .prompt-section {
   display: grid;
@@ -250,7 +266,7 @@
   color: var(--text);
 }
 :root[data-motion='calm'] .prompt-sections {
-  animation: none;
+  animation: fade-in var(--quick-ms) var(--quick);
 }
 .agent-prompt-edit {
   min-height: 120px;
@@ -274,14 +290,17 @@
   color: var(--text);
   font: 500 12px/1 var(--sans);
   cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
 }
 .agent-pill:hover,
 .agent-pill[aria-expanded='true'] {
   background: var(--active);
 }
 .agent-pill :global(.icon) {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   color: var(--muted);
 }
 .pill-caret {
@@ -293,6 +312,91 @@
   margin-left: auto;
   flex: none;
 }
+/* The settings under a step's pictures, always shown: pills that wrap on a narrow panel, then what the server said. */
+.card-settings {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.card-settings .agent-pills {
+  margin-top: 0;
+}
+.agent-pill.pill-plain {
+  cursor: default;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.agent-pill.pill-plain:active {
+  scale: none;
+}
+.agent-pill:focus-visible {
+  outline: var(--ring);
+  outline-offset: 1px;
+}
+.card-notes {
+  display: grid;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.card-notes p {
+  margin: 0;
+}
+.approval-row.updating .card-settings {
+  opacity: 1;
+}
+/* The menus of a card's pills. */
+.menu-keys {
+  display: contents;
+}
+.pop-card-models {
+  width: 300px;
+}
+.model-off {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.model-off b {
+  font-weight: 500;
+}
+.model-why {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 14px;
+}
+.pop-card-models span.model-price {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pop-card-models span.model-price svg {
+  width: 16px;
+  height: 16px;
+}
+.pop-ratios {
+  flex-wrap: wrap;
+  max-width: min(340px, calc(100vw - 16px));
+}
+.pop-lengths {
+  max-height: 228px;
+  overflow-y: auto;
+  max-width: min(300px, calc(100vw - 16px));
+}
+.pop-sound {
+  min-width: 220px;
+}
+.use-all {
+  flex-basis: 100%;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 10px 10px;
+  color: var(--muted);
+}
 /* Global rules of the studio, split by area out of the one stylesheet they were in (app.css, then legacy.css). They
 are global because the markup that uses them names its classes as plain strings (shared controls, the shell, and the
 modules carried over from the classic studio and console). Loaded in their old order: common/styles/global.ts. */
@@ -300,13 +404,7 @@ modules carried over from the classic studio and console). Loaded in their old o
 After Apple's "Designing Fluid Interfaces". Whatever can be pressed answers the moment the pointer goes down, not when
 it lets go. Things that can be dragged lift while they are held; the springs that move them are in js/spring.js. */
 .agent-pill:active {
-  scale: 0.97;
-}
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
+  scale: var(--press);
 }
 @keyframes prompt-open {
   from {
@@ -317,4 +415,9 @@ it lets go. Things that can be dragged lift while they are held; the springs tha
     opacity: 1;
     transform: none;
   }
+}
+.model-pricing {
+  min-width: 18px;
+  justify-content: flex-end;
+  opacity: 0.7;
 }

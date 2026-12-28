@@ -7,29 +7,31 @@ import posixpath
 import re
 import time
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 import httpx
 import psycopg
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
-from . import aftercare, backup, claude, claude_connection, endpoints, health, langfuse_trace, media, motion, phone_site, roles, semantic, sequence, shared, staff, traces, vault
+from . import aftercare, backup, bug_reports, claude, claude_accounts, claude_connection, claude_takeover, endpoints, health, langfuse_trace, media, motion, roles, sharing, semantic, sequence, shared, skills, staff, traces, turns, vault
 from .agent import Agent, AgentError
-from .api import admin, auth, bulk, client_errors, console as console_api, film, film_ops, kit as kit_api, library, mobile, plans as plans_api, providers as providers_api, runs, shares, studio, workspace
+from .api import access as access_api, admin, auth, site_media as site_media_api, invites as invites_api, orgs as orgs_api, team as team_api, bug_reports as bug_reports_api, provider_links as provider_links_api, claude_accounts as claude_accounts_api, client_errors, director, console as console_api, exports as exports_api, project_assets as project_assets_api, film, film_ops, kit as kit_api, library, my_skills, plans as plans_api, providers as providers_api, runs, shares, studio, watch as watch_api, workspace
 from .catalog import Catalog
 from .providers import registry as provider_registry
 from .providers.router import Router
 from .providers.workflows import ProviderWorkflows
 from .comfy import workflows
 from .config import load_settings
-from .credits import Credits
-from .db import as_everyone, open_database
+from .credits import Credits, OverCap
+from .db import as_everyone, offload, open_database
 from .jobs import JobManager
 from .outputs import Outputs
 from . import storage as stores   # (`storage` is create_app's folder)
+from . import payer as payer_lock   # the lock on paid APIs (Task 5)
 from .plans import PlanRunner
 from .security import LoginThrottle, RateLimit, is_https, same_origin
 
@@ -49,6 +51,11 @@ class Hub:
         self.offload = None      # runs a function that queries off the event loop (db.offload; main.create_app sets it)
         self.loop = None         # the app's event loop, once it runs
         self.shared = None       # several processes (shared.py, redis_url): what one sends, every one delivers to its own
+        # Who has which project open now (Part 5, "who's here"): connection -> {"user", "project", "module"}, only after
+        # sharing.require said the user is in it. Kept in memory, in this process: with several processes (redis_url)
+        # each knows only its own connections.
+        self.places = {}
+        self.on_place = None     # called with a project id whose present people changed (main.create_app sets it)
 
     def _everywhere(self, message):
         """With several processes, a message goes through Redis to the one that has the page open: True when it did."""
@@ -83,6 +90,9 @@ class Hub:
     def discard(self, user_id, ws):
         self.sockets.get(user_id, set()).discard(ws)
         self.pages.pop(ws, None)
+        left = self.places.pop(ws, None)
+        if left and self.on_place:
+            self.on_place(left["project"])
         if user_id in self.sockets and not self.sockets[user_id]:
             self.sockets.pop(user_id, None)   # nobody with no connection left counts as online
             self.tell_watchers()
@@ -131,6 +141,37 @@ class Hub:
     def set_page(self, ws, page):
         if ws in self.pages:
             self.pages[ws]["page"] = page
+
+    def set_place(self, ws, user_id, place):
+        """The project (and module) a connection shows now, or None. Tells who is there in each project it changes."""
+        if ws not in self.pages:
+            return
+        old = self.places.pop(ws, None)
+        if place:
+            self.places[ws] = dict(place, user=user_id)
+        if old == self.places.get(ws):
+            return
+        for project in {p["project"] for p in (old, place) if p}:
+            if self.on_place:
+                self.on_place(project)
+
+    def present(self, project_id):
+        """Who has this project open now: user id -> the module of their newest tab there. Three tabs are one person."""
+        found = {}
+        for ws, place in self.places.items():
+            if place["project"] == project_id:
+                found[place["user"]] = place["module"]
+        return found
+
+    def forget(self, user_id, project_id):
+        """Someone taken out of a project: no longer counted there, nor told about it."""
+        if self.elsewhere(self.forget, user_id, project_id):
+            return
+        gone = [ws for ws, place in self.places.items() if place["user"] == user_id and place["project"] == project_id]
+        for ws in gone:
+            self.places.pop(ws, None)
+        if gone and self.on_place:
+            self.on_place(project_id)
 
     def online(self):
         """How many users have the app open: someone with three tabs is one user."""
@@ -216,6 +257,8 @@ def create_app(settings=None):
         print("WARNING: " + warning)
     storage = settings.path("storage_dir")
     vault.configure(settings.path("secret_key_file"))
+    if getattr(settings, "skills_dir", ""):   # a folder of skills of its own (a test studio's copy)
+        skills.FOLDER = settings.path("skills_dir").resolve()
     if hasattr(time, "tzset"):   # Linux, macOS: the app's local time is the studio's (time_zone), not the machine's
         os.environ["TZ"] = settings.time_zone
         time.tzset()
@@ -224,6 +267,7 @@ def create_app(settings=None):
         vault.seal_stored(db)   # secrets saved before they were encrypted
     endpoints.seed(db, settings)   # the servers and APIs of the console's Servers section
     provider_registry.seed(db, settings)   # the providers and keys (migrations 0015-0019): where every model comes from
+    claude_accounts.seed(db)   # the agent's first Claude account, on a new database (migration 0028)
     staff.configure(db)   # the console's roles as an admin last saved them
     catalog = Catalog(ProviderWorkflows(db))   # the providers' models, offered as workflows
     router = Router(db, settings)   # which provider and key run each model
@@ -233,9 +277,17 @@ def create_app(settings=None):
     agent = Agent(settings.agent_model, services=list(filter(None, [
         claude.service(settings.claude_models, settings.claude_timeout, settings.claude_fast_model, storage / "claude-home",
                        settings.claude_context)])))
+    agent.motion_model = settings.claude_motion_model   # who writes the motion pages (agent.builder)
     claude_connection.apply(db, settings)   # how the studio reaches Claude Code, as an admin picked it in the console
-    claude_connection.load_limits(db)   # the plan's limits as last reported, for the console's card
+    # Each account's usage as last reported (claude_accounts.py, migration 0028), for the console's list
+    claude_connection.load_limits(db, claude_accounts.every(db, settings))
     claude.ON_LIMITS = claude_connection.keep_limits(db)
+
+    async def pick_account():
+        """Work with no chat behind it: the API key, else a subscription of the one it runs for (claude_accounts.for_work)."""
+        return await offload(claude_accounts.for_work, db, settings, claude.CALLER.get())
+    claude.PICK = pick_account
+    claude.SPEND = claude_takeover.Spending(db)   # API keys' monthly budgets for the agent (migration 0030)
     hub = Hub()
 
     def queue_counts():
@@ -248,8 +300,10 @@ def create_app(settings=None):
 
     def live_message(user_id, library_changed=False):
         """What a user's open pages are sent whenever something of theirs changes."""
+        # "orgs_credits": the balance of each organization they are in, and what is left of their own limits there
+        # (credits.standings: never another member's use). "credits": their own old credits (closed at go-live).
         return json.dumps({"jobs": app.state.jobs.snapshot(user_id), "credits": credits.balance(user_id),
-                           "library_changed": library_changed})
+                           "orgs_credits": credits.standings(user_id), "library_changed": library_changed})
 
     told, waiting = {}, set()   # when each user was last sent their jobs; who has a send waiting
 
@@ -265,6 +319,58 @@ def create_app(settings=None):
         if hub.is_online(user_id):
             asyncio.ensure_future(send_live(user_id, plans=plans))
     app_tell_plans = tell_plans
+
+    def tell_skills(user_id):
+        """A user's skills changed (an admin published, declined or turned one off): their open pages load them again."""
+        if hub.elsewhere(tell_skills, user_id):
+            return
+        if hub.is_online(user_id):
+            hub.send(user_id, json.dumps({"skills_changed": True}))
+
+    def say(user_id, words):
+        """A word for a user's open pages, as it is ({"access_requests": 12}): a project's requests changed, its canvas
+        changed... Nothing is sent to someone with no page open. Safe to call from a database thread."""
+        if hub.elsewhere(say, user_id, words):
+            return
+        if hub.is_online(user_id):
+            hub.send(user_id, json.dumps(words))
+
+    def presence_of(project_id):
+        """Who is in a project's canvas now, for the people there: name, role, module. Runs on a database thread."""
+        here = hub.present(project_id)
+        if not here:
+            return [], {}
+        roles = {m["user_id"]: m for m in sharing.members(db, project_id)}
+        for user_id in here:   # someone the organization lets in without a place in the project (its Owner, Admins, members of an open one)
+            if user_id not in roles and sharing.role_in(db, user_id, project_id)[0]:
+                with as_everyone():
+                    found = db.one("SELECT name FROM users WHERE id = ?", (user_id,))
+                roles[user_id] = {"user_id": user_id, "name": found["name"] if found else "", "role": sharing.role_in(db, user_id, project_id)[0]}
+        with as_everyone():
+            modules = {r["id"]: r for r in db.all("SELECT id, name, canvas_name, parent_id FROM projects WHERE id = ? OR parent_id = ?",
+                                                  (project_id, project_id))}
+        people = []
+        for user_id, module in here.items():
+            if user_id not in roles:   # taken out meanwhile
+                continue
+            row = modules.get(module) or modules.get(project_id) or {}
+            name = row.get("name") if row.get("parent_id") else (row.get("canvas_name") or "Module 1")
+            people.append({"user_id": user_id, "name": roles[user_id]["name"], "role": roles[user_id]["role"],
+                           "module": module, "module_name": name})
+        return people, roles
+
+    async def tell_presence(project_id):
+        people, roles = await db.offload(presence_of, project_id)
+        words = {"presence": {"project": project_id, "people": people}}
+        for user_id in {p["user_id"] for p in people}:
+            say(user_id, words)
+
+    def presence_changed(project_id):
+        if hub.elsewhere(presence_changed, project_id):
+            return
+        if hub.loop is not None:
+            asyncio.ensure_future(tell_presence(project_id))
+    hub.on_place = presence_changed
 
     def tell(user_id, library_changed=False):
         told[user_id] = time.monotonic()
@@ -305,6 +411,7 @@ def create_app(settings=None):
                                     storage / "assets")
         app.state.jobs.router = router   # which provider and key make each job
         app.state.jobs.storage = app.state.storage   # where the files jobs use are kept (references.keep_reference)
+        app.state.jobs.public_url = settings.public_url   # where a provider fetches a job's file by link (provider_links.py)
         app.state.jobs.agent = agent   # writes the captions some image models need, just before they render
         app.state.jobs.langfuse = app.state.traces.langfuse   # each finished job, as a span of its turn in Langfuse
         aftercare.install(app.state)   # a shot the agent planned is checked once it is made, with its panel open or not
@@ -313,10 +420,16 @@ def create_app(settings=None):
         app.state.jobs.finished.append(app.state.plans.job_ended)
         app.state.jobs.ahead = app.state.plans.ahead   # a plan queueing its next shot keeps its place (jobs.QUEUE_ORDER)
         app.state.plans.start()
+        app.state.bug_sender = bug_reports.Sender(app.state)   # takes reports left waiting by the last run too
+        await app.state.turns.start()   # agent turns a stopped process left running: interrupted, never run again
+        await site_media_api.tidy(app.state)   # site media files no item names (a delete that failed, a stopped upload)
         workers = [asyncio.create_task(app.state.jobs.run_forever()), asyncio.create_task(app.state.jobs.run_forever(local=True)),
                    asyncio.create_task(health.Watcher(app.state).run_forever()),   # alerts, sent while nobody watches
                    asyncio.create_task(app.state.traces.langfuse.run_forever()),   # the agent's calls, to Langfuse when one is set
-                   asyncio.create_task(router.run_forever())]   # each provider key's whoami and models, every 10 minutes
+                   asyncio.create_task(director.supervise(app.state)),
+                   asyncio.create_task(router.run_forever()),   # each provider key's whoami and models, every 10 minutes
+                   asyncio.create_task(app.state.bug_sender.run_forever()),   # bug reports, to Slack when it is set up
+                   asyncio.create_task(app.state.turns.run_forever())]   # the agent turns' beat, stops and cleanup
         if settings.backup_keep > 0:
             copies = (db, app.state.backup_dir, settings.config_file, settings.backup_keep)
             if settings.backup_database:
@@ -333,14 +446,25 @@ def create_app(settings=None):
         db.serving = False
         for worker in workers + list(app.state.plans.tasks.values()):   # a plan goes on after the next start
             worker.cancel()
-        await claude.close_all()   # the conversations' live Claude Code programs
+        try:   # the agent turns still running: stopped and marked interrupted (a turn never goes on by itself)
+            await asyncio.wait_for(app.state.turns.close(), timeout=10)
+        except (asyncio.TimeoutError, Exception):
+            pass
+        try:   # the conversations' live Claude Code programs; one that does not answer never holds the stop
+            await asyncio.wait_for(claude.close_all(), timeout=10)
+        except (asyncio.TimeoutError, Exception):
+            pass
         db.close()
 
     # No /docs, /redoc or /openapi.json: a map of every route is of no use to the studio's users, only to an attacker.
     app = FastAPI(title="Scene.ai", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.db = db
+    app.state.turns = turns.Turns(db)   # the agent's messages, each run in a task of its own (turns.py)
     app.state.tell_plans = app_tell_plans
+    app.state.tell_skills = tell_skills
+    app.state.say = say
+    app.state.presence_changed = presence_changed
     app.state.router = router
     app.state.catalog = catalog
     app.state.hub = hub
@@ -348,8 +472,20 @@ def create_app(settings=None):
     app.state.agent = agent
     app.state.notify = notify
     app.state.live_message = live_message
+
+    def balance_changed(org_id):
+        """An organization's balance changed (a charge, a refund, a grant): the open pages of its people are told, each
+        with their own standing there (live_message)."""
+        from . import orgs as orgs_
+        for person in orgs_.user_ids(db, org_id):
+            notify(person)
+    credits.on_change = balance_changed
+    payer_lock.install(app.state)   # Claude on an API key: only for a saved payer (payer.py)
     app.state.assets_dir = storage / "assets"
     app.state.showcase_dir = storage / "showcase"   # the work an admin picked for the Home page (showcase.py)
+    # the clips and pictures an admin uploaded for the landing page and Home (site_media.py), and where they are converted
+    app.state.site_media_dir = storage / "site_media"
+    app.state.site_media_work = storage / "tmp" / "site-media"
     # What several app processes share, when there are several (redis_url): otherwise in this process, as always.
     app.state.shared = hub.shared = db.shared = shared.open_shared(settings.redis_url)
     app.state.throttle = shared.SharedLoginThrottle(app.state.shared) if app.state.shared.enabled else LoginThrottle()
@@ -374,14 +510,16 @@ def create_app(settings=None):
     # Where the media are kept (storage.py): these folders, one per kind.
     app.state.storage = stores.open_storage(settings, {"outputs": app.state.output_dir, "posters": app.state.output_dir,
                                                          "kit": app.state.assets_dir, "showcase": app.state.showcase_dir,
-                                                         "references": storage / "references"})
+                                                         "references": storage / "references",
+                                                         "bug-reports": storage / "bug-reports"})
     agent.recorder = app.state.traces = traces.Recorder(db, storage / "agent_calls")   # every call to its models
     app.state.traces.langfuse = langfuse_trace.Sender(db, credits)
     roles.apply(db, agent)   # the models an admin chose in the console for the agent's roles, over config.json
     app.state.backup_dir = settings.path("backup_dir") if settings.backup_dir else storage / "backups"
-    # The files a lost disk would take with it: the finished work, the kit's uploads, the motion projects and film pages
-    # (pages.root). Copied into files/ beside the backups.
+    # The files a lost disk would take with it: the finished work, the kit's uploads, the Home page's showcase, the site
+    # media, the motion projects and film pages (pages.root). Copied into files/ beside the backups.
     app.state.backup_files = {"outputs": app.state.output_dir, "assets": app.state.assets_dir, "showcase": app.state.showcase_dir,
+                              "site_media": app.state.site_media_dir,
                               "motion": storage / "motion", "references": storage / "references"}
     # Whether the agent's model, Claude, answered the last time anyone asked, and since when that has been so (health.py).
     app.state.model_seen = {"online": None, "since": time.time()}
@@ -393,6 +531,23 @@ def create_app(settings=None):
         if path == "/console.html" or CONSOLE_FILES.match(path):
             return JSONResponse({"detail": "Not Found"}, status_code=404)
         return await call_next(request)
+
+    @app.middleware("http")
+    async def media_link_as_page(request, call_next):
+        """An old link to a result (/api/m/<id>) opened as a page goes to the video's own page, /v/<id>, before any
+        sign-in: someone signed out reaches it too, and is asked to sign in there. A video, a picture or a fetch keeps
+        getting the file as before, and so does a download. Every id is sent on, made up or not: the answer says
+        nothing about whether the item exists."""
+        found = MEDIA_LINK.match(request.url.path)
+        if (found and request.method in ("GET", "HEAD") and request.headers.get("sec-fetch-dest") == "document"
+                and "download" not in request.query_params):
+            target = "/v/" + quote(found.group(1).split(".", 1)[0].lower()[:64], safe="")
+            return RedirectResponse(target, status_code=302,
+                                    headers={"Cache-Control": "no-store", "Vary": "Sec-Fetch-Dest"})
+        response = await call_next(request)
+        if found:
+            response.headers["Vary"] = ", ".join(v for v in (response.headers.get("Vary"), "Sec-Fetch-Dest") if v)
+        return response
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz():
@@ -415,7 +570,7 @@ def create_app(settings=None):
     _answer_errors(app)
     _guard(app)   # after the one above, so its answers get the headers too
     # The admin routes are not here: they are the admin console's, a site of its own (create_console).
-    for module in (auth, studio, library, workspace, film_ops, film, runs, kit_api, bulk, mobile, shares, plans_api, client_errors):
+    for module in (auth, access_api, invites_api, orgs_api, team_api, studio, library, exports_api, workspace, my_skills, film_ops, film, runs, kit_api, project_assets_api, shares, watch_api, provider_links_api, plans_api, director, client_errors, bug_reports_api, site_media_api):
         app.include_router(module.router)
     app.include_router(providers_api.voices_router)   # the provider's voices, for any signed-in user (Create, the agent)
 
@@ -435,10 +590,19 @@ def create_app(settings=None):
     # /admin, where the console used to be, sends an admin on to it.
     PAGE_PATHS = ("/", "/index.html", "/signin", "/signup", "/home", "/projects", "/library", "/skills", "/create", "/canvas",
                   "/settings", "/admin", "/project", "/analytics", "/guide",
+                  "/settings/team", "/settings/organization", "/join",   # Studio accounts (admins), an organization's settings, an invite's link
+                  "/settings/plan",   # Plan and credits (Task 15)
                   # a project's pages by its id and its module's: /project/PRJ..., /canvas/PRJ.../module/MOD...
                   "/project/{place:path}", "/canvas/{place:path}", "/analytics/{place:path}")
-    phone_site.install(app, settings)   # phones get the studio's phone site (/m/), before the studio's pages answer
-    _built_pages(app, built / "studio", "studio.html", PAGE_PATHS)
+    studio_page = _built_pages(app, built / "studio", "studio.html", PAGE_PATHS)
+
+    @app.get("/v/{ref}", include_in_schema=False)
+    async def video_page(ref: str):
+        """One shared video's page (watch.py): /v/ and a public id only, 12 lowercase hex; anything else under /v/ is a
+        plain 404, never the studio's page (an asset's path asked under it must not get HTML back)."""
+        if not VIDEO_PAGE.fullmatch(ref):
+            raise HTTPException(404, "Not Found")
+        return await studio_page()
     _built_files(app, built / "studio")
     app.state.console = create_console(app) if settings.console_port else None
     return app
@@ -453,6 +617,14 @@ def _answer_errors(app):
     @app.exception_handler(AgentError)
     async def known_error(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.exception_handler(OverCap)
+    async def over_a_limit(request, exc):
+        """A limit stopped it (429): its words, and which limit, so the page can offer "Ask for more" (Task 6)."""
+        body = {"detail": exc.detail}
+        if getattr(exc, "limit", None):
+            body["limit"] = exc.limit
+        return JSONResponse(body, status_code=429, headers=getattr(exc, "headers", None))
 
     @app.exception_handler(httpx.HTTPError)
     async def unreachable(request, exc):
@@ -481,6 +653,15 @@ def _answer_errors(app):
                                        "tell an admin."}, status_code=500)
 
 
+SVG_PATHS = re.compile(r"^/(api/|s/[^/]+/file$)")   # where users' and models' files are served (the app's own icons are not)
+
+
+def svg_download(path, headers):
+    """Whether an answer is an SVG file served from a user's or a model's files (never the web app's own assets)."""
+    kind = str(headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    return kind == "image/svg+xml" and bool(SVG_PATHS.match(str(path or "")))
+
+
 def _guard(app):
     """What both sites do with every request: refuse a change from another site's page, and tell the browser what
     the page may do and to check for newer files."""
@@ -500,7 +681,8 @@ def _guard(app):
             # The build's files (/_app/) have their content's hash in their names, so what one serves never changes:
             # kept a year.
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        elif not request.url.path.startswith(("/api/", "/m/_expo/")):   # the phone site's scripts are named by their content
+        elif not request.url.path.startswith(("/api/", "/p/", "/s/")):
+            # a provider's link and a public link (api/shares.py) keep their own "no-store"
             response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -515,16 +697,31 @@ def _guard(app):
         response = await call_next(request)
         host = re.sub(r"[^\w.:\[\]-]", "", request.headers.get("host", ""))[:255]   # nothing that could end the policy early
         headers = response.headers
+        if svg_download(request.url.path, headers):
+            # An SVG a user or a model made (a Recraft vector picture, filed beside its PNG) can carry scripts: from
+            # the studio's address it is only ever a download, never shown, and sandboxed if a browser opens it anyway.
+            named = re.search(r'filename\*?=[^;]+', headers.get("Content-Disposition", ""))
+            headers["Content-Type"] = "application/octet-stream"
+            headers["Content-Disposition"] = "attachment" + ("; " + named.group(0) if named else "")
+            headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
         # Scripts, styles, pictures, sounds and connections only from this site; nothing may frame the studio.
         # No inline style either: the pages set sizes and colours through the style object (CSSOM), which the policy
-        # allows, never in a style attribute or a <style> element (X2).
-        headers["Content-Security-Policy"] = (
+        # allows, never in a style attribute or a <style> element (X2). A route that sets a stricter one of its own
+        # keeps it (a user's file served to the console: api/bug_reports.report_file).
+        headers["Content-Security-Policy"] = headers.get("Content-Security-Policy") or (
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
             "media-src 'self' blob:; font-src 'self'; connect-src 'self' ws://{0} wss://{0}; object-src 'none'; "
             "base-uri 'self'; form-action 'self'; frame-ancestors 'none'".format(host))
         headers["X-Content-Type-Options"] = "nosniff"   # a file is only ever read as the type it is served as
         headers["X-Frame-Options"] = "DENY"
-        headers["Referrer-Policy"] = "same-origin"
+        if request.url.path.startswith("/s/"):
+            # Every answer of a public link (its page, file, an error, a 429) is never kept, never indexed and sends
+            # no address on, whether or not the route said so (api/shares.PUBLIC).
+            headers.setdefault("Cache-Control", "private, no-store")
+            headers.setdefault("Referrer-Policy", "no-referrer")
+            headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+        # A route that asks for less keeps it: a public link's page and file send no address on (no-referrer).
+        headers["Referrer-Policy"] = headers.get("Referrer-Policy") or "same-origin"
         headers["Cross-Origin-Opener-Policy"] = "same-origin"
         headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
         if is_https(request):
@@ -580,6 +777,8 @@ PAGE_LOOK = 10   # seconds between looks at the page files for a change (page_ve
 LIVE_EVERY = 1.0   # seconds: the most often a user's open pages are sent where their jobs stand (notify)
 # The admin console's scripts, should one ever be asked for on the studio's port (its build is in a folder of its own).
 CONSOLE_FILES = re.compile(r"^/_app/console[-./]")
+MEDIA_LINK = re.compile(r"^/api/m/([^/]+)$")
+VIDEO_PAGE = re.compile(r"[0-9a-f]{12}")   # a shared video's page: /v/<public id> (watch.py)   # the studio's own link to a result (library.media_link)
 SECTION = re.compile(r"^[a-z]{1,30}$")
 
 
@@ -594,9 +793,13 @@ def create_console(studio):
     console.state = studio.state   # request.app.state is the studio's, whichever site the request came to
     _answer_errors(console)
     _guard(console)
-    for module in (console_api, admin, providers_api):
+    for module in (console_api, admin, providers_api, claude_accounts_api):
         console.include_router(module.router)
     console.include_router(client_errors.admin_router)   # the console's read of what browsers reported
+    console.include_router(bug_reports_api.admin_router)   # the bug reports users sent (System section)
+    # Site media: the console's section, and the public read, so its page shows the posters from its own address
+    console.include_router(site_media_api.admin_router)
+    console.include_router(site_media_api.router)
     built = settings.path("web_dist_dir").resolve() / "console"   # a build of its own (apps/web), never in the studio's folder
     page = _built_pages(console, built, "console.html", ("/", "/signin"))
     _built_files(console, built)

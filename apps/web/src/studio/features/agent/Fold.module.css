@@ -42,8 +42,8 @@ button.fold-head:hover .fold-caret {
   color: var(--muted);
 }
 .fold-caret :global(.icon) {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 .fold-body {
   display: grid;
@@ -69,7 +69,7 @@ button.fold-head:hover .fold-caret {
   font-weight: 400;
 }
 .fold.nested .fold-head {
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .work-row {
   display: flex;
@@ -80,17 +80,13 @@ button.fold-head:hover .fold-caret {
   line-height: 20px;
 }
 .work-row :global(.icon) {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   flex: none;
   margin-top: 2px;
 }
 button.fold-head:active .fold-title {
   opacity: 0.7;
-}
-:root[data-motion='calm'] .live-spinner {
-  animation: none;
-  border-top-color: color-mix(in srgb, var(--agent) 25%, transparent);
 }
 /* Global rules of the studio, split by area out of the one stylesheet they were in (app.css, then legacy.css). They
 are global because the markup that uses them names its classes as plain strings (shared controls, the shell, and the
@@ -146,19 +142,9 @@ agent's colour with a turning ring and the clock. */
   font-stretch: 87.5%;
   color: var(--faint);
 }
+/* the one spinner (States.tsx), in the agent's colour */
 .live-spinner {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--agent) 25%, transparent);
-  border-top-color: var(--agent);
-  animation: spin 0.9s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+  color: var(--agent);
 }
 .stretch {
   justify-self: stretch;
@@ -170,6 +156,14 @@ agent's colour with a turning ring and the clock. */
   background: color-mix(in srgb, var(--agent) 7%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 20%, transparent);
 }
+/* The reply is being written: the work is one quiet row above it, as high as the finished turn's, so the reply does
+not move when it is finished. */
+[data-live] .fold.work.writing {
+  padding: 0;
+  margin: 0;
+  background: none;
+  box-shadow: none;
+}
 [data-live] .fold.work .fold-title {
   color: var(--agent);
 }
@@ -180,14 +174,73 @@ agent's colour with a turning ring and the clock. */
   margin-left: auto;
 }
 [data-live] .work-row.row-in {
-  animation: row-in 0.3s var(--ease);
+  animation: row-in var(--smooth-ms) var(--smooth); /* content coming in: --smooth */
 }
 :root[data-motion='calm'] [data-live] .work-row.row-in {
-  animation: none;
+  animation: fade-in var(--quick-ms) var(--quick);
 }
 @keyframes row-in {
   from {
     opacity: 0;
     transform: translateY(3px);
   }
+}
+/* A step of the work (backend/scene/steps.py): the running one turns a small ring where its icon goes and keeps its own
+time at the right; a finished one shows its time when it took a while; a failed one is quiet, in the warning colour
+(the agent often finds another way by itself). */
+.row-spinner {
+  margin: 3.5px 1px 0;
+  color: var(--agent);
+}
+.row-time {
+  margin-left: auto;
+  padding-left: 8px;
+  flex: none;
+  font: 400 11px/20px var(--mono);
+  font-stretch: 87.5%;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+.work-row.failed {
+  color: var(--warn);
+}
+/* Heard, not seen: each new step of the work, said once to a screen reader. */
+.heard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Which skill a message used, and why: its name first, a click shows what it does; the skills it loaded under it. */
+.skill-name {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+button.skill-name {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+button.skill-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.skill-desc {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.work-row.skill-sub {
+  padding-left: 24px;
 }

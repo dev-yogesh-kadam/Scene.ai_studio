@@ -16,9 +16,12 @@ export type PinEntry = {
   title: string;
   about: string; // one sentence: what it is for
   meta: string[]; // its best resolution and its lengths: "1080p", "4–15 s"
+  resolution: string; // "1080p", or ''
+  lengths: string; // "4–15 s", or ''
   sound: boolean; // it can make sound (a speaker first on its meta line)
   featured: boolean;
   isNew: boolean;
+  comfyui: boolean; // a workflow on the studio's own ComfyUI, listed in its own section
 };
 
 export type PinTab = { kind: string; label: string; icon: string; models: PinEntry[] };
@@ -43,14 +46,20 @@ function entryOf(row: WorkflowRow): PinEntry {
     title: row.title,
     about: aboutOf(text),
     meta: [row.resolution || '', lengths].filter(Boolean),
+    resolution: row.resolution || '',
+    lengths,
     sound: !!row.sound,
     featured: !!row.featured,
     isNew: !!row.new,
+    comfyui: row.source === 'comfyui',
   };
 }
 
-/** The tabs of the menu, only the kinds there is something to pick in. In a tab: the models in the order the studio
- * lists them. */
+/** Kinds whose tab shows even with nothing in it, so their ComfyUI section is always there to see. */
+const ALWAYS: string[] = ['image', 'video', 'audio'];
+
+/** The tabs of the menu: Image, Video and Audio always, Upscale when there is one. In a tab: the models in the order
+ * the studio lists them. */
 export function pinTabs(rows: WorkflowRow[]): PinTab[] {
   const usable = rows.filter((w) => !w.error);
   return PIN_KINDS.map((k) => ({
@@ -58,7 +67,7 @@ export function pinTabs(rows: WorkflowRow[]): PinTab[] {
     label: k.label,
     icon: k.icon,
     models: usable.filter((w) => w.kind === k.id).map(entryOf),
-  })).filter((t) => t.models.length);
+  })).filter((t) => t.models.length || ALWAYS.includes(t.kind));
 }
 
 /** The kind of a pin ("video" of "video/@seedance_2_5"). */
@@ -70,3 +79,11 @@ export const togglePin = (pins: string[], value: string) =>
 
 /** The pins without those of one kind: the agent selects that kind again. */
 export const clearKind = (pins: string[], kind: string) => pins.filter((p) => kindOfPin(p) !== kind);
+
+/** The pins still offered in these tabs. A pin to a model that is gone (a retired ComfyUI workflow) is dropped, so its
+ * kind goes back to "Agent selects" instead of a tab with a count and nothing ticked. With no models listed at all (the
+ * catalog could not be read) the pins are kept as they are. */
+export function livePins(pins: string[], tabs: PinTab[]) {
+  const offered = new Set(tabs.flatMap((t) => t.models.map((m) => m.value)));
+  return offered.size ? pins.filter((p) => offered.has(p)) : pins;
+}

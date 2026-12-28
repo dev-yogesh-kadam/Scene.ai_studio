@@ -6,6 +6,7 @@ import { api } from '../../../common/api';
 import { Segmented } from '../../../common/components/Segmented';
 import { useFilters, useSection } from '../shared/context';
 import { Facts, Loaded, Table, ago, failed, number } from '../shared/ui';
+import { shownCredits } from '../../../common/format';
 import { ResolutionSwitches } from './ResolutionSwitches';
 import { WorkflowDrawer } from './WorkflowDrawer';
 import { PILL, Tag, needsAttention, succeeded, type Report } from './workflowData';
@@ -39,11 +40,11 @@ function Offering({ report }: { report: Report }) {
         <h2>Models offered</h2>
       </div>
       <p className="muted small">
-        Each model a provider key unlocks is a workflow of its own. Add or remove keys in Servers &amp; APIs.
+        Each model a provider key unlocks is listed here. Add or remove keys in Servers &amp; APIs.
       </p>
       <Facts
         pairs={[
-          ['Workflows', number(report.workflows.length)],
+          ['Models', number(report.workflows.length)],
           ['Need attention (no price yet)', number(report.workflows.filter(needsAttention).length)],
           ['Offered to admins only', number(report.workflows.filter((w) => w.audience === 'admins').length)],
           ['Switched off', number(report.workflows.filter((w) => w.audience === 'off').length)],
@@ -76,8 +77,8 @@ export default function Workflows() {
                 <h2>Resolutions for everyone</h2>
               </div>
               <p className="muted small">
-                Untick a resolution to switch it off for every workflow of that type. A workflow can switch off more of
-                its own (select it below). A job asked at one that is off is made at the next one allowed, and the reply
+                Untick a resolution to switch it off for every model of that type. A model can switch off more of its
+                own (select it below). A job asked at one that is off is made at the next one allowed, and the reply
                 says so.
               </p>
               <Table
@@ -90,11 +91,11 @@ export default function Workflows() {
             </div>
             <div className={css('card')}>
               <div className={css('card-head')}>
-                <h2>Workflows</h2>
+                <h2>Models</h2>
                 <Segmented choices={SHOW} current={s.show} onPick={(show) => set({ show })} />
               </div>
               <Table
-                head={['Workflow', 'Type', 'Offered to', 'Price', 'Jobs', 'Succeeded', 'Last used']}
+                head={['Model', 'Type', 'Offered to', 'Price', 'Jobs', 'Succeeded', 'Last used']}
                 rows={shown.map((w) => [
                   <div key="t">
                     {w.title}
@@ -103,7 +104,7 @@ export default function Workflows() {
                   w.kind,
                   <Tag key="a" of={PILL[w.audience]} />,
                   w.example ? (
-                    number(w.example) + ' cr'
+                    shownCredits(w.example) + ' cr'
                   ) : (
                     <span key="f" className={css('pill failed')}>
                       Free
@@ -117,8 +118,7 @@ export default function Workflows() {
                 empty="None."
               />
               <p className="muted small" style={{ marginTop: 10 }}>
-                Price: an image, or 5 seconds of video or sound. Select a workflow for a test run and who it is offered
-                to.
+                Price: an image, or 5 seconds of video or sound. Select a model for a test run and who it is offered to.
               </p>
             </div>
             {open && <WorkflowDrawer key={open.id} workflow={open} report={report} onClose={() => setOpened(null)} />}

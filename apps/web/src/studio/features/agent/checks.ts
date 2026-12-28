@@ -8,6 +8,7 @@ import { madeBy } from '@scene/shared/api/items';
 import { reviewItem } from '@scene/shared/api/agent';
 import { api } from '../../../common/api';
 import type { Item } from '../../../common/media/item';
+import { shownCredits } from '../../../common/format';
 import type { AgentChat } from './chat';
 import { redoOpen } from './RedoCard';
 import {
@@ -139,7 +140,8 @@ export function carryOn(chat: AgentChat) {
   void chat.send({
     text:
       `Continue the run. The steps you planned have come to an end:\n${lines.join('\n')}\n` +
-      "Write what they made to the run's state, then go on from its status." +
+      "Write what they made to the run's state (when the run keeps one), then go on from its status: plan what is " +
+      'left of the work now, through to the final video, without waiting to be told.' +
       answers(),
     shown,
     ids: [],
@@ -192,7 +194,7 @@ async function reviewStep(chat: AgentChat, run: Run, take: Take, step: Step, all
     if (found.retaken && take === step && !step.take2) {
       // made again once by itself while the panel was closed
       step.take2 = { prompt: found.verdict.fix?.prompt || step.prompt, queuedAt: Date.now(), job: found.retaken.job };
-      chat.work(run, 'retry', `Retook “${step.name}” on its own · ${found.retaken.credits} cr`);
+      chat.work(run, 'retry', `Retook “${step.name}” on its own · ${shownCredits(found.retaken.credits)} cr`);
       chat.env.onJobs([found.retaken.job]);
       chat.env.queued();
     } else {
@@ -229,7 +231,7 @@ function weigh(chat: AgentChat, run: Run) {
         chat.work(
           run,
           'retry',
-          `Making “${step.name}” again (take ${retakesOf(step) + 2}) · ${step.retake.credits} cr`,
+          `Making “${step.name}” again (take ${retakesOf(step) + 2}) · ${shownCredits(step.retake.credits)} cr`,
         );
         void retake(chat, run, step, true);
         retook = true;

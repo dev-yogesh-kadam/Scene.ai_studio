@@ -5,42 +5,31 @@
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 32px 26px;
 }
+/* The cover is the one media tile (MediaTile.module.css): radius 12, a 2 px lift, no zoom, the name under it. */
 .pcard {
   position: relative;
   display: flex;
   flex-direction: column;
   cursor: pointer;
-  border-radius: 22px;
+  border-radius: var(--radius-media);
   outline: none;
 }
+.pcard-cover:not(:has(img, video)) {
+  background: linear-gradient(135deg, var(--accent-soft), var(--agent-soft));
+  color: var(--accent);
+}
 .pcard-cover {
-  position: relative;
   display: grid;
   place-items: center;
   aspect-ratio: 4 / 3;
   background: var(--surface);
-  border-radius: 22px;
-  box-shadow:
-    0 0 0 1px var(--line),
-    var(--sheen);
   color: var(--muted);
-  font: 650 38px/1 var(--display);
+  font: 650 30px/1 var(--display);
   font-stretch: 125%;
   letter-spacing: 0.02em;
-  overflow: hidden;
-  transition:
-    transform 0.35s var(--ease-out),
-    box-shadow 0.35s var(--ease-out);
-}
-.pcard:hover .pcard-cover,
-.pcard-cover:focus-visible {
-  transform: translateY(-4px);
-  box-shadow:
-    0 0 0 1px var(--line-strong),
-    var(--lift);
 }
 .pcard:focus-visible .pcard-cover {
-  outline: 3px solid color-mix(in srgb, var(--focus) 45%, transparent);
+  outline: var(--ring);
   outline-offset: 2px;
 }
 .pcard-cover img,
@@ -49,24 +38,12 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.6s var(--ease-out);
-}
-.pcard:hover .pcard-cover img {
-  transform: scale(1.035);
 }
 .pcard-info {
   display: grid;
   gap: 2px;
-  padding: 14px 4px 0;
+  padding: 10px 2px 0;
   font-size: 13px;
-}
-.pcard-info b {
-  font: 650 18px/1.25 var(--display);
-  font-stretch: 112%;
-  letter-spacing: -0.02em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .pcard-actions {
   position: absolute;
@@ -76,20 +53,11 @@
   display: flex;
   gap: 6px;
   opacity: 0;
-  transition: opacity 0.2s var(--ease);
+  transition: opacity var(--quick-ms) var(--quick);
 }
 .pcard:hover .pcard-actions,
 .pcard:focus-within .pcard-actions {
   opacity: 1;
-}
-.pcard-actions :global(.icon-btn) {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--material);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  color: var(--text);
 }
 /* ---------------------------------------------------------------- a project's page: its kit and its modules */
 .proj-page {
@@ -100,7 +68,7 @@
 }
 .proj-side {
   position: sticky;
-  top: 24px;
+  top: 62px; /* below the bar across the top (46px, AppShell.module.css), never under it */
   display: grid;
   gap: 22px;
 }
@@ -116,7 +84,7 @@
     0 0 0 1px var(--line),
     var(--sheen);
   color: var(--muted);
-  font: 650 46px/1 var(--display);
+  font: 650 30px/1 var(--display);
   font-stretch: 125%;
 }
 .proj-cover img,
@@ -133,20 +101,19 @@
   right: 0;
   bottom: 0;
   padding: 60px 20px 18px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.78));
-  color: #f4f4f4;
+  background: linear-gradient(transparent, var(--media-shade));
+  color: var(--on-media);
   display: grid;
   gap: 4px;
 }
 .proj-title h1 {
-  font: 700 26px/1.1 var(--display);
-  font-stretch: 118%;
+  font: var(--t-large);
   letter-spacing: -0.02em;
   margin: 0;
 }
 .proj-title span {
   font-size: 12px;
-  color: rgba(244, 244, 244, 0.75);
+  color: var(--on-media-soft);
 }
 .proj-cover:not(:has(img, video)) .proj-title {
   position: static;
@@ -167,9 +134,7 @@
 }
 .proj-fact span {
   color: var(--muted);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font: var(--t-callout); /* a label: sentence case, muted (D3) */
 }
 .proj-fact b {
   font-weight: 500;
@@ -186,8 +151,8 @@
   color: var(--text);
   text-decoration: none;
   transition:
-    background 0.2s var(--ease),
-    border-color 0.2s var(--ease);
+    background var(--quick-ms) var(--quick),
+    border-color var(--quick-ms) var(--quick);
 }
 .proj-analytics:hover {
   background: var(--hover);
@@ -265,7 +230,7 @@
   padding-left: 16px;
 }
 .proj-arrow {
-  font-size: 18px;
+  display: grid;
   color: var(--muted);
 }
 .proj-tint {
@@ -273,13 +238,14 @@
   inset: 0;
   display: grid;
   place-items: center;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--on-media-soft);
   font: 600 14px/1 var(--sans);
   letter-spacing: 0.12em;
 }
 .proj-modules {
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
 }
+/* a label over a picture: a solid dark pill (C1: only floating controls are glass) */
 .proj-badge {
   position: absolute;
   top: 12px;
@@ -288,10 +254,8 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 650;
-  background: var(--material);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  color: var(--text);
+  background: var(--media-chip);
+  color: var(--on-media);
 }
 @media (max-width: 860px) {
   .proj-page {
@@ -315,8 +279,8 @@
   right: 12px;
 }
 .proj-badge.shared :global(.icon) {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
 }
 /* A module's tint and badge say their words from data-label: the cover is the card's button, named "Open …", and
    words drawn this way are not counted as text inside it. */

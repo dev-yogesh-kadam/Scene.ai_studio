@@ -1,14 +1,13 @@
 """A voice track with music or noise under it: the voice is taken out first (jobs._clean_voice_here) by whichever
-provider offers separate_voice through the router (Studio_automation's key; On this PC where it is set up), and the
-provider's lip sync follows it alone. (ComfyUI's own separation went with ComfyUI.)"""
+provider offers separate_voice through the router, and the provider's lip sync follows it alone. Played by the tests'
+fake model provider (fake_models.py)."""
 
 import asyncio
 
 import pytest
 
-from fake_v1 import SEPARATE_VOICE, FakeV1
-from scene.providers import registry, v1
-from test_provider_v1 import a_provider
+import studio_models
+from fake_models import SEPARATE_VOICE, FakeModels
 
 from scene import agent
 
@@ -27,24 +26,14 @@ LIP_SYNC = {"model_id": "lip_sync", "name": "Lip sync", "capability": "lip_sync"
             "input_schema": {"type": "object", "required": ["video", "audio"], "properties": {
                 "video": {"type": "string", "x-file": "video"}, "audio": {"type": "string", "x-file": "audio"}}},
             "limits": {}, "pricing": {"unit": "job", "credits": None}}
-NO_CLEAN_VOICE = ("The voice can't be taken out of the music: voice separation is not set up on this PC. Make it without "
-                  "that, or set it up (docs/servers.md).")
-
-
-@pytest.fixture(autouse=True)
-def quick_polls(monkeypatch):
-    monkeypatch.setattr(v1, "POLL_FIRST", 0.01)
-    monkeypatch.setattr(v1, "POLL_MOST", 0.02)
+NO_CLEAN_VOICE = "The voice can't be taken out of the music: no provider offers voice separation. Make it without that."
 
 
 def provider_job(client, monkeypatch, offers=True):
-    """A lip sync's workflow, its voice track kept, and (when `offers`) Studio_automation offering separate_voice. On
-    this PC is not offered: the test studio's tools' Python is not there (conftest), as on Zoro."""
+    """A lip sync's workflow, its voice track kept, and (when `offers`) a provider offering separate_voice."""
     from scene.providers import workflows as provider_workflows
     from scene.references import keep_reference
-    fake = FakeV1(models=(SEPARATE_VOICE,) if offers else ())
-    if offers:
-        a_provider(client, monkeypatch, fake)
+    fake = studio_models.install(client.app.state, models=[SEPARATE_VOICE]) if offers else FakeModels(models=())
     jobs = client.app.state.jobs
     mix = asyncio.run(keep_reference(jobs.storage, "street.wav", b"voice and music"))
     wf = provider_workflows.build(LIP_SYNC)
@@ -53,7 +42,7 @@ def provider_job(client, monkeypatch, offers=True):
 
 
 def sent_jobs(fake):
-    return [c for c in fake.calls if c["path"] == "/v1/jobs"]
+    return [c for c in fake.calls if c["op"] == "start"]
 
 
 @pytest.mark.no_models
@@ -64,8 +53,8 @@ def test_a_lip_syncs_voice_is_separated_by_the_provider_the_router_picks(client,
     live = {}
     settings = asyncio.run(jobs._clean_voice_here(job, live, wf))
     (sent,) = sent_jobs(fake)
-    assert sent["body"]["model"] == "separate_voice" and sent["idempotency"] == "scene-job-9-clean-voice"
-    assert b"voice and music" in fake.files[sent["body"]["input"]["audio"]]
+    assert sent["model"] == "separate_voice" and sent["idempotency"] == "scene-job-9-clean-voice"
+    assert b"voice and music" in fake.files[sent["input"]["audio"]]
     voice = settings["refs"][slot]["comfy_name"]
     assert voice != mix and jobs.storage.read_bytes(REFERENCES, voice) == b"just the voice"   # the voice, not music_fx
     assert settings["refs"][slot]["name"] == "the voice of street"
@@ -77,14 +66,6 @@ def test_a_lip_syncs_voice_is_separated_by_the_provider_the_router_picks(client,
 def test_with_no_provider_offering_separation_the_job_is_refused_in_the_same_words(client, monkeypatch):
     from scene.providers.base import RequestProblem
     fake, jobs, wf, slot, mix = provider_job(client, monkeypatch, offers=False)
-    db = client.app.state.db
-    # On this PC's models cached from a database made where it ran (LUFI's, copied to Zoro): not offered here, not used
-    registry.seed(db, client.app.state.settings)
-    local = next(p for p in registry.providers(db) if p["kind"] == "local_tools")
-    key = registry.keys(db, local["id"])[0]
-    registry.save_models(db, local["id"], key["id"], [{"id": "separate_voice", "name": "Separate voice", "capability": "separate_voice"}])
-    db.run("UPDATE provider_keys SET status = 'ok' WHERE id = ?", (key["id"],))
-    client.app.state.router.forget()
     plain = {"refs": {slot: {"comfy_name": mix}}}
     assert asyncio.run(jobs._clean_voice_here({"id": 1, "user_id": 1, "name": "x", "settings": plain}, {}, wf)) is plain
     asked = {"id": 2, "user_id": 1, "name": "x", "settings": {"clean_voice": True, "refs": {slot: {"comfy_name": mix}}}}
@@ -110,7 +91,7 @@ def test_nothing_is_separated_unless_asked_and_there_is_a_voice_track(client, mo
 
 @pytest.mark.no_models
 def test_the_separation_runs_on_the_key_the_lip_sync_holds_when_it_is_the_only_one(client, monkeypatch):
-    """One Studio_automation key, one job at a time, held by the lip sync itself: the separation runs on it first
+    """One provider key, one job at a time, held by the lip sync itself: the separation runs on it first
     rather than waiting for the key the job holds."""
     import time
     from scene.references import REFERENCES

@@ -9,6 +9,13 @@ from test_agent_shots import hosted
 from test_api import register
 
 
+
+import pytest
+from orgs_help import into_quick
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
 def test_presets_are_found_by_words_and_category_and_say_what_they_clash_with():
     found = presets.search("golden")
     assert found[0]["id"] == "golden-hour" and "overcast" in found[0]["clashes"]
@@ -43,7 +50,7 @@ def test_a_deep_look_studies_a_picture_and_keeps_its_facts(client, monkeypatch, 
     folder = client.app.state.outputs.folder(me["id"])
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "cafe.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
-    shot = item(client, me["id"], "Cafe", filename="cafe.png")
+    shot = into_quick(client, item(client, me["id"], "Cafe", filename="cafe.png"))   # where this module's agent works
     studied = {"subject": "a small cafe", "expressions": "", "clothing_pose": "", "background": "shelves", "composition": "centred",
                "aspect": "landscape", "lighting": "warm window light from the left", "scene": "interior cafe, morning", "room": "wooden tables",
                "atmosphere": "calm", "props": "a brass bell", "motion": "still", "story": "opening time",

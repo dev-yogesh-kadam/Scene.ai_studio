@@ -2,13 +2,11 @@
 // and which take goes on.
 
 import { useState } from 'react';
-import { oneItem } from '@scene/shared/api/items';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { Reel } from '../../../common/components/Film/Film';
 import { cx } from '../../../common/cx';
-import { phaseOf } from '../../../common/format';
-import { openViewer } from '../../../common/media/Viewer';
-import type { Item } from '../../../common/media/item';
+import { phaseOf, shownCredits } from '../../../common/format';
+import { openLarge as openItemLarge } from '../../../common/media/openLarge';
 import { rate, reroll } from './actions';
 import type { AgentChat } from './chat';
 import { retake } from './checks';
@@ -63,11 +61,7 @@ export const secondsOf = (take: Take, step: Step) =>
   take.madeInfo?.duration || (step.current?.duration || 5) * (step.settings?.clips || 1);
 
 export async function openLarge(id: number | null | undefined) {
-  try {
-    if (id) openViewer(await oneItem<Item>(id), { actions: [] });
-  } catch {
-    // nothing to open
-  }
+  await openItemLarge(id, { actions: [] });
 }
 
 export function ResultMedia({ chat, take, step }: { chat: AgentChat; take: Take; step: Step }) {
@@ -157,13 +151,15 @@ export function Keyframes({ chat, take, step }: { chat: AgentChat; take: Take; s
   );
 }
 
-export function Rating({ chat, take }: { chat: AgentChat; take: Take }) {
+/** The thumbs on a take. `over`: they sit over its picture, as the one button over media (MediaTile.module.css .over). */
+export function Rating({ chat, take, over }: { chat: AgentChat; take: Take; over?: string }) {
   const rated = take.rating ?? 0;
+  const look = over ?? 'icon-btn small';
   return (
     <span className={s.rate}>
       <button
         type="button"
-        className={cx('icon-btn small', rated > 0 && s.on)}
+        className={cx(look, rated > 0 && s.on)}
         aria-pressed={rated > 0}
         title="Good: the agent will reuse it"
         aria-label="Thumbs up"
@@ -173,7 +169,7 @@ export function Rating({ chat, take }: { chat: AgentChat; take: Take }) {
       </button>
       <button
         type="button"
-        className={cx('icon-btn small', rated < 0 && s.on, rated < 0 && s.bad)}
+        className={cx(look, rated < 0 && s.on, rated < 0 && s.bad)}
         aria-pressed={rated < 0}
         title="Not good: the agent will not use it"
         aria-label="Thumbs down"
@@ -226,7 +222,7 @@ export function RollBar({ chat, run, step }: { chat: AgentChat; run: Run; step: 
             void retake(chat, run, step);
           }}
         >
-          {`Make take 2 · ${plan.credits} cr`}
+          {`Make take 2 · ${shownCredits(plan.credits)} cr`}
         </button>
         <button className="btn small quiet" onClick={() => chat.patch(step, { rolling: null })}>
           Cancel

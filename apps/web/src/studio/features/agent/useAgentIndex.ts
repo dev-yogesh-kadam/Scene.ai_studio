@@ -1,8 +1,9 @@
 // The agent's tabs in a project: the index kept on the "agent" board ({tabs, open, active}), the same shape as always.
-// The single conversation kept before there were tabs becomes "Agent 1".
+// The single conversation kept before there were tabs becomes "Agent 1". A list that could not be read is never
+// saved over: the page says so and tries again, and makes a first tab only when the studio answered with none.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { deleteBoard } from '@scene/shared/api/agent';
+import { deleteBoard, forkConversation } from '@scene/shared/api/agent';
 import { getBoard, putBoard } from '@scene/shared/api/canvas';
 import type { Run, Spent } from './types';
 
@@ -26,23 +27,49 @@ function showInAddress(id: string) {
 }
 
 type Saved = Partial<Index> & { runs?: Run[] };
+const EMPTY_INDEX: Index = { tabs: [], open: [], active: null };
 
 export function useAgentIndex(project: number) {
   const [index, setIndexState] = useState<Index>({ tabs: [], open: [], active: null });
   const [seen, setSeen] = useState<string[]>([]); // tabs shown at least once: their conversations are kept mounted
   const [loaded, setLoaded] = useState(false);
+  const [problem, setProblem] = useState(''); // the list could not be read: said, with Try again
+  const [attempt, setAttempt] = useState(0);
   const latest = useRef(index);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const save = useCallback(() => putBoard('agent', project || null, latest.current).catch(() => {}), [project]);
+  const read = useRef(false); // the list was read from the studio: only then is it saved
+  const waiting = useRef(false); // a save is waiting for its 0.6 s
+  const save = useCallback(
+    (keepalive = false) => {
+      waiting.current = false;
+      if (!read.current) return Promise.resolve();
+      return putBoard('agent', project || null, latest.current, keepalive).catch(() => {});
+    },
+    [project],
+  );
   const setIndex = useCallback(
     (next: Index) => {
       latest.current = next;
       setIndexState(next);
       clearTimeout(timer.current);
+      waiting.current = true;
       timer.current = setTimeout(() => void save(), 600);
     },
     [save],
   );
+  // A change in the last 0.6 s before the page is closed or left is still sent (keepalive: the request outlives it).
+  useEffect(() => {
+    const flush = () => {
+      if (!waiting.current) return;
+      clearTimeout(timer.current);
+      void save(true);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush(); // another project, or the panel closed: sent now, not dropped
+    };
+  }, [save]);
 
   const show = useCallback(
     (id: string, from: Index = latest.current) => {
@@ -56,14 +83,29 @@ export function useAgentIndex(project: number) {
 
   useEffect(() => {
     let live = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    read.current = false;
+    if (latest.current.tabs.length) {
+      // another project: its own list, or its own Try again, never the last project's tabs
+      latest.current = EMPTY_INDEX;
+      setIndexState(EMPTY_INDEX);
+      setLoaded(false);
+      setProblem('');
+    }
     void (async () => {
-      let saved: Saved = {};
+      let saved: Saved;
       try {
         saved = (await getBoard<Saved>('agent', project || 0)).data || {};
-      } catch {
-        // starts empty
+      } catch (e) {
+        // Not read: nothing is made or saved (that would hide every conversation), and it is tried again.
+        if (!live) return;
+        setProblem((e as Error).message || 'The studio did not answer.');
+        again = setTimeout(() => setAttempt((n) => n + 1), Math.min(30_000, 2000 * 2 ** Math.min(attempt, 4)));
+        return;
       }
       if (!live) return;
+      read.current = true;
+      setProblem('');
       let next: Index = {
         tabs: Array.isArray(saved.tabs) ? saved.tabs : [],
         open: Array.isArray(saved.open) ? saved.open : [],
@@ -88,9 +130,9 @@ export function useAgentIndex(project: number) {
     })();
     return () => {
       live = false;
-      clearTimeout(timer.current);
+      clearTimeout(again);
     };
-  }, [project, save, show]);
+  }, [project, save, show, attempt]);
 
   const addTab = useCallback(() => {
     const now = latest.current;
@@ -110,6 +152,27 @@ export function useAgentIndex(project: number) {
     }
     show(made.id, { ...now, tabs });
   }, [project, show]);
+
+  /** A copy of a conversation, to go on in by itself: a new tab "Fork of: <name>" beside it, shown. The studio copies
+   *  its turns, run state and Claude session (forked on the copy's first message); the original stays as it was. */
+  const fork = useCallback(
+    async (id: string, other?: { owner: number; name: string }) => {
+      // `other`: someone else's conversation in this shared project (read only to the user); the copy is the user's.
+      const from = other ? { name: other.name } : latest.current.tabs.find((t) => t.id === id);
+      if (!from) return;
+      const made: TabRow = {
+        id: newId(),
+        name: `Fork of: ${from.name}`.slice(0, 40),
+        created: Date.now(),
+        updated: Date.now(),
+        spent: null,
+      };
+      await forkConversation(project || 0, id, made.id, other?.owner);
+      const now = latest.current;
+      show(made.id, { ...now, tabs: [...now.tabs, made] });
+    },
+    [project, show],
+  );
 
   const close = useCallback(
     (id: string) => {
@@ -156,5 +219,6 @@ export function useAgentIndex(project: number) {
     [change],
   );
 
-  return { index, seen, loaded, show, addTab, close, remove, change, saved };
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { index, seen, loaded, problem, retry, show, addTab, fork, close, remove, change, saved };
 }

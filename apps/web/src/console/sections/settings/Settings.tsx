@@ -1,4 +1,4 @@
-// The console's Settings section: who can sign up, credits, the announcement every user sees, phone alerts, and what
+// The console's Settings section: who can sign up, the announcement every user sees, phone alerts, and what
 // goes to Langfuse.
 
 import { useState } from 'react';
@@ -18,8 +18,6 @@ const css = classesOf(css0, css1, css2, css3, css4);
 
 type Current = {
   allow_signup: boolean;
-  signup_credits: number;
-  daily_cap: number;
   admin_mfa: boolean;
   langfuse_words: boolean;
   langfuse_owns_words: boolean;
@@ -37,8 +35,6 @@ function Accounts({
   admins: { name: string; mfa_enabled: boolean | number }[];
 }) {
   const [signup, setSignup] = useState(current.allow_signup);
-  const [welcome, setWelcome] = useState(String(current.signup_credits));
-  const [cap, setCap] = useState(String(current.daily_cap));
   const [mfa, setMfa] = useState(current.admin_mfa);
   const { notice, run } = useNotice();
   const without = admins.filter((a) => !a.mfa_enabled);
@@ -69,18 +65,10 @@ function Accounts({
           : 'Every admin has two-step sign-in.'}
       </p>
       <h3>Credits</h3>
-      <Field label="Credits for a new account">
-        <input type="number" min={0} step={1} value={welcome} onChange={(e) => setWelcome(e.target.value)} />
-      </Field>
-      <Field label="Daily spending limit per user">
-        <input type="number" min={0} step={50} value={cap} onChange={(e) => setCap(e.target.value)} />
-      </Field>
       <p className="muted small" style={{ marginTop: 6 }}>
-        The most credits one user may spend in 24 hours. 0 means no limit. Admins have none, and a user can be given
-        their own limit (Users, select the user).
-      </p>
-      <p className="muted small" style={{ marginTop: 8 }}>
-        What each kind of work costs is set in the Pricing section.
+        A new account gets no credits. Credits belong to organizations: add them in Organizations. Each organization
+        sets its people&apos;s daily and monthly limits in its own settings. What each kind of work costs is set in the
+        Pricing section.
       </p>
       <Notice notice={notice} />
       <button
@@ -88,7 +76,7 @@ function Accounts({
         style={{ marginTop: 12 }}
         onClick={() =>
           void run(async () => {
-            await putSettings({ allow_signup: signup, signup_credits: welcome, daily_cap: cap || 0, admin_mfa: mfa });
+            await putSettings({ allow_signup: signup, admin_mfa: mfa });
             return 'Saved.';
           })
         }

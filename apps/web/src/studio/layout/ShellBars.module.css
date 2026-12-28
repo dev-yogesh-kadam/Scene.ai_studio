@@ -1,23 +1,37 @@
-.viewing-bar {
+/* "Viewing as" and the update: one stack at the top centre, one under the other (A5). */
+.top-bars {
   position: fixed;
-  left: 50%;
-  top: 10px;
-  transform: translateX(-50%);
+  left: 16px;
+  right: 16px;
+  top: 8px;
   z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.top-bars:empty {
+  display: none;
+}
+.top-bars > * {
+  pointer-events: auto;
+}
+.viewing-bar {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 6px 8px 6px 16px;
   border-radius: 999px;
   background: var(--status-warning);
-  color: #1a1400;
+  color: var(--on-warning);
   font-size: 13px;
   box-shadow: var(--shadow-s);
   max-width: calc(100vw - 32px);
 }
 .viewing-bar :global(.btn) {
-  background: rgba(0, 0, 0, 0.15);
-  color: #1a1400;
+  background: color-mix(in srgb, var(--on-warning) 15%, transparent);
+  color: var(--on-warning);
   border-color: transparent;
 }
 .announce-wrap {
@@ -46,10 +60,10 @@
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
   border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow);
+  box-shadow: var(--glass-edge), var(--shadow);
   font-size: 13px;
   font-weight: 500;
-  animation: ready-in 0.45s var(--ease-out);
+  animation: ready-in var(--smooth-ms) var(--smooth); /* a sheet coming up: --smooth */
 }
 .announce span {
   flex: 1;
@@ -62,14 +76,9 @@
   }
 }
 :root[data-motion='calm'] .announce {
-  animation: none;
+  animation: fade-in var(--quick-ms) var(--quick);
 }
 .update-bar {
-  position: fixed;
-  top: 14px;
-  left: 50%;
-  z-index: 80;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -79,12 +88,16 @@
   background: var(--raised);
   box-shadow: var(--shadow);
   font-size: 13px;
-  animation: pop-in 0.2s var(--ease);
+  /* it comes down from the top of the window on --smooth, growing a little as a menu does (Popover.module.css) */
+  transform-origin: 50% 0;
+  transition:
+    opacity var(--quick-ms) var(--quick),
+    scale var(--smooth-ms) var(--smooth);
 }
-@keyframes pop-in {
-  from {
+@starting-style {
+  .update-bar {
     opacity: 0;
-    transform: translateY(-3px) scale(0.97);
+    scale: var(--pop-scale);
   }
 }
 @keyframes ready-in {

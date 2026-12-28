@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.stdout.reconfigure(encoding="utf-8")
 
 from scene.config import load_settings  # noqa: E402
-from scene import schema  # noqa: E402
+from scene import schema, units  # noqa: E402
 from scene.db import ID_TABLES  # noqa: E402
 
 # Users first: every other table that names a user refers to this one.
@@ -168,8 +168,8 @@ def main():
     width = max(len(t) for t in counts)
     for table, n in counts.items():
         print("  {:<{}}  {:>6} rows".format(table, width, n))
-    print("Copied and checked: {} rows in {} tables, every value the same, {} credits held.".format(
-        sum(counts.values()), len(counts), credits[0]))
+    print("Copied and checked: {} rows in {} tables, every value the same, {} held ({} stored units).".format(
+        sum(counts.values()), len(counts), units.credits_text(credits[0]), credits[0]))
 
 
 if __name__ == "__main__":

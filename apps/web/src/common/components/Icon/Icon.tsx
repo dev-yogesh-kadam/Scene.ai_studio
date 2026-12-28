@@ -29,8 +29,9 @@ export function Icon({ name, className = '' }: { name: IconName | string; classN
   );
 }
 
-/** The credit mark: the studio's Clapper Gate on its own, in the colour of the text around it, so it is white on the
- *  dark canvas and black inside a light button. */
+/** The credit mark: the studio's Viewfinder on its own (two corners and the dot, drawn bolder than in the logo's tile
+ *  since it is shown small), in the colour of the text around it, so it is white on the dark canvas and black inside a
+ *  light button. */
 export function CreditMark({ label = '' }: { label?: string }) {
   return (
     <svg
@@ -39,9 +40,21 @@ export function CreditMark({ label = '' }: { label?: string }) {
       className={css('credit-token')}
       {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
     >
-      <path d="M5.5 12.5l35-7.2" stroke="currentColor" strokeWidth="5.6" strokeLinecap="round" />
-      <rect x="5.5" y="19" width="37" height="24" rx="5" stroke="currentColor" strokeWidth="5.2" />
-      <rect x="17.5" y="24.5" width="13" height="13" rx="2.2" fill="currentColor" />
+      <path
+        d="M7.2 20.64V12.8Q7.2 7.2 12.8 7.2H20.64"
+        stroke="currentColor"
+        strokeWidth="5.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M40.8 27.36V35.2Q40.8 40.8 35.2 40.8H27.36"
+        stroke="currentColor"
+        strokeWidth="5.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="24" cy="24" r="6.6" fill="currentColor" />
     </svg>
   );
 }

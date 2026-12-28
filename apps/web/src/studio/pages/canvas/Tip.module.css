@@ -1,10 +1,12 @@
-/* The first-time tip, low on the left of the board; clicks go through it to the frames under it. */
+/* The first-time tip, beside the tool palette (never under it, nor under the map and the zoom at the bottom left):
+   level with the palette's middle, just right of it. Clicks go through it to the frames under it. */
 .tip {
   position: absolute;
-  left: 12px;
-  bottom: 76px;
+  left: 78px; /* the palette: 14px in, 52px wide; then 12px */
+  top: 50%;
+  transform: translateY(-50%);
   z-index: 4;
-  width: min(320px, calc(100% - 24px));
+  width: min(320px, calc(100% - 90px));
   padding: 14px 16px;
   display: grid;
   gap: 8px;
@@ -14,7 +16,7 @@
   backdrop-filter: var(--blur);
   border: 1px solid var(--line);
   border-radius: 16px;
-  box-shadow: var(--lift);
+  box-shadow: var(--glass-edge), var(--lift);
   pointer-events: none;
 }
 .tip p {

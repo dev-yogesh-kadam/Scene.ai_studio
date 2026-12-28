@@ -11,6 +11,12 @@ from scene import langfuse_trace, traces, vault
 from test_api import JOB, console, register
 
 
+
+import pytest
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
 def _attributes(span):
     return {a["key"]: a["value"]["stringValue"] for a in span["attributes"]}
 
@@ -52,9 +58,9 @@ def test_each_call_is_sent_as_a_span_of_its_turn(client):
     assert json.loads(seen["langfuse.observation.input"])[0]["images"] == 2   # how many pictures, not the pictures
     assert json.loads(seen["langfuse.observation.usage_details"]) == {
         "input": 100, "output": 50, "cache_read_input_tokens": 600, "cache_creation_input_tokens": 300}
-    dollars = json.loads(seen["langfuse.observation.cost_details"])   # Sonnet 5.5: 2 / 10 / 0.20 / 4 per million
-    assert dollars == {"input": 0.0002, "output": 0.0005, "cache_read_input_tokens": 0.00012, "cache_creation_input_tokens": 0.0012,
-                       "total": 0.00202}
+    dollars = json.loads(seen["langfuse.observation.cost_details"])   # Sonnet 5.5: 2 / 10 / 0.10 / 4 per million (Task 9: cache read was 0.20)
+    assert dollars == {"input": 0.0002, "output": 0.0005, "cache_read_input_tokens": 0.00006, "cache_creation_input_tokens": 0.0012,
+                       "total": 0.00196}
     assert seen["langfuse.observation.metadata.tool"] == "make_image"
     failed = _attributes(second)
     assert failed["langfuse.observation.level"] == "ERROR" and second["status"]["code"] == 2
@@ -111,9 +117,12 @@ def test_a_turn_is_one_named_trace_with_its_skills_and_what_its_tokens_cost_in_c
     assert first["langfuse.trace.metadata.project_ref"] == "PRJabc" and json.loads(first["langfuse.trace.metadata.skills"]) == ["product-ad"]
     assert "langfuse.trace.metadata.run" not in first   # nothing is sent for what is not known
     assert second["langfuse.trace.name"] == "describe"
-    # $0.00202 at 88 rupees a dollar, a credit worth 0.10 rupees: 1.78 credits, so 2
-    assert first["langfuse.observation.metadata.credits"] == str(credits.token_cost("claude/sonnet", usage)) == "2"
-    assert first["langfuse.observation.metadata.rupees"] == "0.2" and first["langfuse.observation.metadata.inr_per_usd"] == "88.0"
+    # Task 9: $0.00196 at the landed ₹100 a dollar, a unit worth ₹0.10: 1.96 units our cost, so 2; charged with the
+    # agent's markup 1.25: 2.45, so 3 (was 2 at ₹88 with no markup). Our cost is sent beside what is charged.
+    assert first["langfuse.observation.metadata.credits"] == str(credits.token_cost("claude/sonnet", usage)) == "3"
+    assert first["langfuse.observation.metadata.rupees"] == "0.3" and first["langfuse.observation.metadata.inr_per_usd"] == "100.0"
+    assert first["langfuse.observation.metadata.cost_credits"] == "2" and first["langfuse.observation.metadata.cost_rupees"] == "0.2"
+    assert first["langfuse.observation.metadata.agent_markup"] == "1.25"
 
 
 def test_long_words_are_cut_and_with_words_off_only_numbers_go(client):

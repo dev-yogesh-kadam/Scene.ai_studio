@@ -1,32 +1,6 @@
 // The library: a page at a time, one item, rating, renaming and deleting, and the addresses of its files.
 import { apiUrl, request } from './client';
-import type { ItemKind, LibraryItem, LibraryPage } from '../types/api';
-
-export const PAGE = 30;
-
-/** `project` with `exact`: only that module's (or project canvas's) own items. */
-export type LibraryFilter = {
-  kind?: ItemKind | '';
-  starred?: boolean;
-  q?: string;
-  project?: number;
-  exact?: boolean;
-  limit?: number;
-};
-
-export function listLibrary(filter: LibraryFilter, offset = 0) {
-  const params = new URLSearchParams({ offset: String(offset), limit: String(filter.limit ?? PAGE) });
-  if (filter.project) params.set('project', String(filter.project));
-  if (filter.exact) params.set('exact', '1');
-  if (filter.kind) params.set('kind', filter.kind);
-  if (filter.starred) params.set('starred', '1');
-  if (filter.q?.trim()) params.set('q', filter.q.trim());
-  return request<LibraryPage>(`/api/mobile/library?${params}`);
-}
-
-export function getItem(id: number) {
-  return request<LibraryItem>(`/api/mobile/library/${id}`);
-}
+import type { LibraryItem } from '../types/api';
 
 /** 1 = starred (best take), -1 = thumbs down, 0 = clear. */
 export function rateItem(id: number, rating: 1 | 0 | -1) {

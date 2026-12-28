@@ -23,7 +23,14 @@ before are neither sent again by the studio nor read again at the full rate.
 
 A conversation's session runs in one folder that never changes (`home`, with either connection), since Claude Code
 finds a session by its folder. Its owner's memory is off in it, and it is compacted, still the same
-session, when its context is COMPACT full (sessions.py)."""
+session, when its context is COMPACT full (sessions.py).
+
+Accounts (claude_accounts.py): every call runs on one account, a Claude subscription signed in on this PC (its own
+Claude Code folder, CLAUDE_CONFIG_DIR) or an Anthropic API key. The account goes with the call: the `account` argument,
+else ACCOUNT (set for one request or task: a chat's own account), else PICK (work with no chat behind it), else the
+connection the console picked (CONNECTION: a studio with no registry, the tests). Nothing here is swapped before a call:
+calls on two accounts run side by side, each with its own folder, key, limits and words for its errors. A subscription
+is used only by the Studio user who owns it (claude_accounts.may_use), checked again here before every call (guarded)."""
 
 import asyncio
 import codecs
@@ -41,14 +48,15 @@ import time
 import uuid
 from pathlib import Path
 
-from . import claude_policy, guardrails
+from . import claude_policy, drafts, guardrails
 
 try:   # the Claude Agent SDK: every message of the agent runs in a live session of Claude Code (converse); service() refuses to start without it
     import claude_agent_sdk as sdk
 except ImportError:
     sdk = None
 
-PARALLEL = 3   # calls running at once; more wait their turn (each is a program of its own, and all share one account)
+PARALLEL = 6   # calls running at once on this PC, all accounts together; more wait their turn (each is a program of its own).
+#                An account may hold fewer at once (its "limit", the key row's max_concurrent).
 MAX_TURNS = 3  # an answer in a schema takes two turns of Claude Code's (the answer, then its check)
 # Claude Code's own web search, the one of its tools a studio session may use: the search runs at Anthropic, so it
 # reaches nothing on this machine or its network. Reading a page is the studio's own tool (web_fetch, web.py), which
@@ -65,7 +73,8 @@ LEVELS = ("low", "medium", "high", "xhigh", "max")
 NO_MEMORY = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}   # the owner's own notes of the folder never reach a studio session
 # What Claude Code says when it did not answer, read by failure(): only where it gives no structured reason (an HTTP
 # status, a rate limit event, the error of an assistant message).
-LIMITED = re.compile(r"usage limit|rate.?limit|limit reached|out of (extra )?usage|overloaded|try again later|\b(429|529)\b", re.IGNORECASE)
+LIMITED = re.compile(r"usage limit|rate.?limit|limit reached|out of (extra )?usage|\b429\b", re.IGNORECASE)
+OVERLOADED = re.compile(r"overloaded|try again later|\b529\b", re.IGNORECASE)   # Anthropic is busy: no other account helps
 SIGNED_OUT = re.compile(r"\blog ?in\b|logged out|not signed|authenticat|oauth|invalid api key|\b401\b", re.IGNORECASE)
 API_KEY, LOCAL_SIGNIN = "api_key", "this_pc"   # the connections (claude_connection.MODES)
 # How the studio reaches Claude now: claude_connection.apply() sets it from the console's choice (keys included, so it
@@ -74,28 +83,85 @@ CONNECTION = {"mode": LOCAL_SIGNIN, "api_key": ""}
 # Variables that would make Claude Code use an API key or token instead of its sign-in: never given to it on this PC's
 # sign-in, so the subscription is what is used, and never a key that happens to be in the studio's environment.
 KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+# Where Claude Code keeps its sign-in and sessions. Set by LocalProgram from the account alone, never from a call's env:
+# a subscription's own folder; for an account whose folder is "" (the first account, and every API key), Claude Code's
+# own, as the studio was started (its CLAUDE_CONFIG_DIR, else ~/.claude): the folder the first account had all along.
+CONFIG_VARIABLE = "CLAUDE_CONFIG_DIR"
+SUBSCRIPTION, KEY = "subscription", "api_key"   # the kinds of account
+# The account of this request or task: {"id", "kind", "label", "api_key" (a key's, never shown), "config_dir" (a
+# subscription's folder, "" for Claude Code's own), "limit" (its calls at once, or None), "owner_id", "refused" (why it
+# may not be used now, in words for the user; "" when it may)}. None: PICK, else CONNECTION.
+ACCOUNT = contextvars.ContextVar("claude_account", default=None)
+# What Claude Code does by itself in a message, told as it happens (a web search, a compaction in the middle of a turn):
+# heard(kind, name, data), the turn's steps.Steps.heard, set for one message of a conversation (workspace._planning).
+STEPS = contextvars.ContextVar("claude_steps", default=None)
+# Who the request is for ({"id", "role"}), set as it signs its user in (api/deps.py), or by a task working for someone
+# (the queue's captions): whose subscription a call may run on.
+CALLER = contextvars.ContextVar("claude_caller", default=None)
+# async function() -> an account, for a call that names none and has no ACCOUNT (work with no chat behind it):
+# claude_accounts.for_work, set by main.py. None: the connection the console picked (CONNECTION).
+PICK = None
 # Called before every call that runs Claude Code, or None: raises Failed when the user of the request may not use the
 # agent now (claude_connection.guard: only admins, while the studio tests on a personal subscription).
 GUARD = None
+# Who pays for the work a call runs in (a credits.Payer saved when it started, payer.STUDIO for a Studio admin's console
+# tool, None: nobody), set where a person's work starts (an agent turn, the Director, a job's captions and review).
+PAYER = contextvars.ContextVar("claude_payer", default=None)
+# async function(payer) raising Failed, or None: the lock on paid APIs (payer.py), asked by guarded() before a call on an
+# API key (billed per token to its owner). A subscription (a flat plan) is not locked here: a message on it is charged
+# to the person's organization by the agent's route, which asks for a payer first. main.py sets it.
+PAYER_CHECK = None
 NOT_INSTALLED = ("Claude Code is not installed on this PC: install it (claude.ai/code), so `claude` is on PATH or in "
                  "~/.local/bin.")
 NO_API_KEY = "Paste an Anthropic API key, or pick Claude on this PC, in Servers & APIs → Providers."
 SIGNED_OUT_HERE = "Signed out. Press Sign in on Claude on this PC, in Servers & APIs → Providers."
 
 
-def signed_out_said():
-    """What the user is told when Claude Code is not signed in, by the connection in use."""
-    if CONNECTION.get("mode") == LOCAL_SIGNIN:
+def connection_account():
+    """The account of the connection the console picked (CONNECTION): what a call runs on when nothing names one."""
+    if CONNECTION.get("mode") == API_KEY:
+        return {"id": 0, "kind": KEY, "label": "API key", "api_key": CONNECTION.get("api_key") or "", "config_dir": "",
+                "limit": None, "owner_id": None, "refused": ""}
+    return {"id": 0, "kind": SUBSCRIPTION, "label": "Claude on this PC", "api_key": "", "config_dir": "", "limit": None,
+            "owner_id": None, "refused": ""}
+
+
+def account_now(account=None):
+    """The account a call runs on, with no waiting: the one given, else this task's (ACCOUNT), else the connection's."""
+    return account or ACCOUNT.get() or connection_account()
+
+
+def account_key(account):
+    """What tells an account apart in what is kept per account (limits, places at once, sign-ins)."""
+    account = account or {}
+    return "{}:{}:{}".format(account.get("kind") or "", account.get("id") or 0, account.get("config_dir") or "")
+
+
+def signed_out_said(account=None):
+    """What the user is told when Claude Code is not signed in, by the account the call ran on."""
+    account = account_now(account)
+    if account["kind"] == SUBSCRIPTION:
+        if account.get("id"):
+            return "{} is not signed in to Claude: an admin signs it in again in Servers & APIs → Providers.".format(account["label"])
         return "Claude Code on this PC is not signed in: press Sign in on Claude on this PC, in Servers & APIs → Providers."
-    return ("Claude Code is not signed in: the Anthropic API key is missing or was refused. Check it in Servers & APIs, "
-            "Claude connection.")
+    return ("Claude Code is not signed in: the Anthropic API key{} is missing or was refused. Check it in Servers & APIs → "
+            "Providers.".format(" ({})".format(account["label"]) if account.get("id") else ""))
 
 
-class Busy(Exception):
+class _Said(Exception):
+    """What a failed call is known to mean, for takeover (claude_takeover.py): `reason` ("limit": the account's usage
+    limit; "overloaded": Anthropic is busy; "billing": the account can't pay; "signed_out": signed out, or the key
+    refused; "budget": the key's monthly budget for the agent is spent; "": anything else, never taken over), `resets_at`
+    (when the account's limit lifts, as Claude reported it, or None), `account` (the one the call ran on) and `called`
+    (the studio's tools the turn had called before it stopped: work that must not be done twice)."""
+    reason, resets_at, account, called = "", None, None, ()
+
+
+class Busy(_Said):
     """Claude is at a usage limit or overloaded for now."""
 
 
-class Failed(Exception):
+class Failed(_Said):
     """Claude Code could not answer; the message says what to do."""
 
 
@@ -103,30 +169,51 @@ class Lost(Failed):
     """The session a thread goes on with is gone (Claude Code cleaned it up): the conversation starts a new one."""
 
 
-def failure(said="", limits=None, status=None, kind=None, default="Claude could not answer: {}"):
+def failure(said="", limits=None, status=None, kind=None, default="Claude could not answer: {}", account=None):
     """What Claude Code not answering means, as the exception to raise: Busy (a usage limit, or Anthropic overloaded),
     Lost (the session is gone), or Failed (signed out, or anything else). The one place its words are read.
     said: what it said (a result's text, an error's message, what it printed); limits: its last rate limit event;
     status: the HTTP status of the call that failed (a result's api_error_status); kind: the error of an assistant
     message (the SDK's AssistantMessageError: "rate_limit", "authentication_failed", "billing_error" ...). The
     structured reasons come first; words are read only without them. default: the message of a Failed nothing here
-    knows, with {} for what was said (quoted, at most 300 characters)."""
+    knows, with {} for what was said (quoted, at most 300 characters). account: the account the call ran on (its words)."""
     said = " ".join(str(said or "").split())
-    if kind == "rate_limit" or (limits or {}).get("status") == "rejected" or status in (429, 529):
-        return Busy("Claude is at its usage limit{}".format(resets(limits)))
+    account = account_now(account)
+
+    def tagged(error, reason):
+        error.reason, error.account = reason, account
+        when = (limits or {}).get("resetsAt")
+        error.resets_at = float(when) if isinstance(when, (int, float)) and not isinstance(when, bool) else None
+        return error
+    if status == 529 or kind == "overloaded":
+        return tagged(Busy(OVERLOADED_SAID), "overloaded")
+    if kind == "rate_limit" or (limits or {}).get("status") == "rejected" or status == 429:
+        return tagged(Busy("{} is at its usage limit{}".format(_named(account), resets(limits))), "limit")
     if "no conversation found" in said.lower():
         return Lost("The conversation's Claude session is gone.")
     if kind == "authentication_failed" or status == 401:
-        return Failed(signed_out_said())
-    if kind == "billing_error":
-        return Failed("Claude Code's account could not pay for this message: check its plan and extra usage on claude.ai."
-                      if CONNECTION.get("mode") != API_KEY else
-                      "The Anthropic API key's account could not pay for this message: check its credit on console.anthropic.com.")
+        return tagged(Failed(signed_out_said(account)), "signed_out")
+    if kind == "billing_error" or status == 402:
+        return tagged(Failed("{} could not pay for this message: check its plan and extra usage on claude.ai.".format(
+                                 account["label"] if account.get("id") else "Claude Code's account")
+                             if account["kind"] == SUBSCRIPTION else
+                             "The Anthropic API key{} could not pay for this message: check its credit on console.anthropic.com.".format(
+                                 " ({})".format(account["label"]) if account.get("id") else "")), "billing")
     if LIMITED.search(said):
-        return Busy("Claude is at its usage limit{}".format(resets(limits)))
+        return tagged(Busy("{} is at its usage limit{}".format(_named(account), resets(limits))), "limit")
+    if OVERLOADED.search(said):
+        return tagged(Busy(OVERLOADED_SAID), "overloaded")
     if SIGNED_OUT.search(said):
-        return Failed(signed_out_said())
+        return tagged(Failed(signed_out_said(account)), "signed_out")
     return Failed(default.format(said[:300] or "Claude Code stopped without an answer."))
+
+
+OVERLOADED_SAID = "Anthropic is overloaded right now. Try again in a minute."
+
+
+def _named(account):
+    """An account as a sentence names it: its label, or "Claude" for the connection's own."""
+    return account["label"] if account.get("id") and account.get("label") else "Claude"
 
 
 def find():
@@ -161,8 +248,9 @@ def service(models, timeout=600, fast="", home="", window=WINDOW):
 
 def efforts(model):
     """The effort levels `model` takes, and the one it uses when none is chosen: (levels, default). No levels: it has
-    no effort setting. The names Claude Code takes stand for the newest of their family: "opus" is Opus 5.5, "sonnet"
-    Sonnet 5.5, "haiku" Haiku 5.5."""
+    no effort setting. The short names Claude Code takes stand for the newest of their family; they are read as they were
+    when the studio offered them ("opus" Opus 5.5, "sonnet" Sonnet 5.5, "haiku" Haiku 5.5), which old chats still name.
+    Opus 5.6 takes every level and defaults to medium, as Opus 5.5 does."""
     name = str(model or "").lower().rsplit("/", 1)[-1]
     if re.search(r"haiku-(3|4)|claude-3|sonnet-(3|4-[0-5])|opus-(3|4-[0-4]|4$)", name):
         return [], None                                     # Haiku 4.5, Sonnet 4.5 and older: none
@@ -170,11 +258,24 @@ def efforts(model):
         return ["low", "medium", "high"], "high"
     if re.search(r"4-6", name):
         return ["low", "medium", "high", "max"], "high"     # xhigh came with Opus 4.7
-    if name in ("opus", "haiku") or re.search(r"opus-5-5|haiku-5", name):
-        return list(LEVELS), "medium"                       # Opus 5.5 and Haiku 5.5 default to medium
+    if name in ("opus", "haiku") or re.search(r"opus-5-[56](?!\d)|haiku-5", name):
+        return list(LEVELS), "medium"                       # Opus 5.5, Opus 5.6 and Haiku 5.5 default to medium
     if re.search(r"opus|sonnet|fable|mythos", name):
         return list(LEVELS), "high"
     return list(LEVELS), None
+
+
+def label(model):
+    """A Claude model's name for people: "claude/claude-opus-5-5" is "Opus 5.5", "claude/claude-fable-5-2" "Fable 5.2",
+    and the short names of older chats and records ("claude/opus") just "Opus". Empty for no model."""
+    name = str(model or "").strip().rsplit("/", 1)[-1]
+    name = re.sub(r"^claude-", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"-\d{8}$", "", name)   # a dated id (claude-haiku-4-5-20251001)
+    found = re.match(r"^([a-z]+)((?:-\d+)*)$", name, re.IGNORECASE)
+    if not found:
+        return name[:1].upper() + name[1:]
+    family, version = found.group(1), found.group(2).strip("-").replace("-", ".")
+    return (family.capitalize() + (" " + version if version else "")).strip()
 
 
 def chosen_effort(model, wanted):
@@ -206,28 +307,61 @@ gate = None   # made on first use, inside the event loop that uses it
 
 
 @contextlib.asynccontextmanager
-async def answering():
-    """One of the PARALLEL places, held while a call to Claude runs (more wait their turn): the calls a subscription
-    takes at once are shared by everyone. RUNNING["answering"] counts the calls holding one, for the console's card."""
+async def answering(account=None):
+    """One of the PARALLEL places of this PC, held while a call to Claude runs (more wait their turn), and one of the
+    account's own places when it has a lower limit. RUNNING["answering"] counts the calls holding one, and
+    RUNNING[("answering", account_key)] those of each account, for the console's list."""
     global gate
     gate = gate or asyncio.Semaphore(PARALLEL)
-    async with gate:
-        RUNNING["answering"] += 1
-        try:
-            yield
-        finally:
-            RUNNING["answering"] -= 1
+    account = account_now(account)
+    limit = account.get("limit")
+    own = _slots("account " + account_key(account), int(limit)) if isinstance(limit, int) and 0 < limit < PARALLEL else None
+    async with (own or contextlib.nullcontext()):
+        async with gate:
+            RUNNING["answering"] += 1
+            RUNNING[("answering", account_key(account))] += 1
+            try:
+                yield
+            finally:
+                RUNNING["answering"] -= 1
+                RUNNING[("answering", account_key(account))] -= 1
 
 
-async def ask(s, model, messages, schema, images=(), thread=None, web=False):
+# The monthly budgets of API keys (claude_takeover.Spending; main.py sets it), or None: reserve(account, model, size)
+# before a call (raises Failed, reason "budget", when the key's budget has no room) and settle(held, model, tokens) after
+# it (tokens None: the call failed, its reservation is let go).
+SPEND = None
+
+
+@contextlib.asynccontextmanager
+async def spending(account, model, size):
+    """A call's reservation on its key's budget, held while it runs. Yields a dict the call puts its "tokens" in."""
+    held = await SPEND.reserve(account, model, size) if SPEND is not None else None
+    used = {"tokens": None}
+    try:
+        yield used
+    finally:
+        if held is not None:
+            await SPEND.settle(held, model, used["tokens"])
+
+
+def running_on(account):
+    """The calls answering now on this account (the console's "calls running")."""
+    return RUNNING[("answering", account_key(account))]
+
+
+async def ask(s, model, messages, schema, images=(), thread=None, web=False, effort="", timeout=None, account=None):
     """Ask Claude through Claude Code. Returns (the answer as JSON text, {"prompt", "cached", "answer"} tokens, the
     account's usage limits as Claude Code reported them or None). Raises Busy, Lost or Failed.
     thread: the conversation's session ({"id", "sent"}), or None for a call of its own. With an id, only the messages
     after the first `sent` go, and only the user's: the session already holds Claude's own answers. Its id and `sent`
-    are kept up to date here. web: Claude may search the web (WEB_TOOLS) before it answers."""
+    are kept up to date here. web: Claude may search the web (WEB_TOOLS) before it answers. effort: how hard this one
+    call thinks (a call of its own the studio sets, as the page writer's "high"); else a conversation's message takes the
+    effort the user picked (EFFORT) and every other call its model's default. timeout: seconds this call may take, in
+    place of the service's claude_timeout. account: the account it runs on (see the module's notes)."""
     global gate
     gate = gate or asyncio.Semaphore(PARALLEL)
-    await guarded()
+    account = await guarded(account)
     going_on = bool(thread and thread.get("id"))
     if going_on:
         system = str(messages[0].get("content") or "") if messages and messages[0].get("role") == "system" else ""
@@ -243,10 +377,14 @@ async def ask(s, model, messages, schema, images=(), thread=None, web=False):
             "--max-turns", str(MAX_TURNS + (WEB_TURNS if web else 0)), "--settings", session_settings(s)]
     if web:
         args += ["--allowedTools", " ".join(WEB_TOOLS)]
-    if thread is not None and EFFORT.get():
+    if effort and chosen_effort(model, effort):
+        args += ["--effort", chosen_effort(model, effort)]   # set for this call (the page writer's)
+    elif thread is not None and EFFORT.get():
         args += ["--effort", EFFORT.get()]   # a conversation's message: the effort the user picked
     if going_on:
         args += ["--resume", thread["id"]]
+        if thread.get("fork"):
+            args += ["--fork-session"]   # a forked tab's first message: a session of its own, the original's untouched
     elif thread is None:
         args += ["--no-session-persistence"]   # a call of its own: nothing is kept
     if isinstance(schema, dict):
@@ -258,27 +396,31 @@ async def ask(s, model, messages, schema, images=(), thread=None, web=False):
     # in `home`, always the same, where Claude Code keeps its sessions.
     args += ["--system-prompt-file", "@system_prompt"]
     where = s["home"] if thread is not None else None
-    async with answering():
-        run = await _run(args, line, where, s["timeout"], {"system_prompt": system})
-    got = read(run.stdout, run.stderr)
+    async with spending(account, model, "call") as used:
+        async with answering(account):
+            run = await _run(args, line, where, timeout or s["timeout"], {"system_prompt": system}, account=account)
+        got = read(run.stdout, run.stderr, account)
+        used["tokens"] = got["tokens"]
     if thread is not None:
         thread.update(id=got["session"] or thread.get("id"), sent=len(messages), size=got["size"])
+        if got["session"]:
+            thread.pop("fork", None)
     return got["answer"], got["tokens"], got["limits"]
 
 
 Ran = collections.namedtuple("Ran", "stdout stderr code")
 
 
-async def _run(args, line, room, timeout, files=None, program=None):
+async def _run(args, line, room, timeout, files=None, program=None, account=None):
     """One run of Claude Code to its end, through the connection in use: `line` on its stdin, which is then closed.
     Returns what it printed (Ran). args: claude's arguments, without the program; files: {name: text} for the
     arguments "@name" (_placed); room: the folder it runs in with a local connection (None: an empty one, thrown
-    away after); program: the program to run instead of the connection's (a check of `claude -v`). Raises Busy or
-    Failed, also when it takes longer than `timeout` seconds."""
+    away after); program: the program to run instead of the account's (a check of `claude -v`); account: the account
+    it runs on. Raises Busy or Failed, also when it takes longer than `timeout` seconds."""
     with tempfile.TemporaryDirectory(prefix="scene-claude-") as spare:
         if room:
             Path(room).mkdir(parents=True, exist_ok=True)
-        program = program or connected()
+        program = program or connected(account)
         out, err = [], []
 
         async def whole():
@@ -297,10 +439,10 @@ async def _run(args, line, room, timeout, files=None, program=None):
     return Ran("".join(out), "".join(err), program.code)
 
 
-def read(stdout, stderr=""):
+def read(stdout, stderr="", account=None):
     """What one run of Claude Code printed (stream-json, one event a line): {"answer" (JSON text), "tokens" (of the
     whole run), "limits", "session" (its id), "size" (the tokens its last call to the model read: how long the
-    session has grown)}."""
+    session has grown)}. account: the account it ran on (its limits, its words for an error)."""
     result, limits, last_call = None, None, None
     for raw in str(stdout or "").splitlines():
         try:
@@ -311,12 +453,13 @@ def read(stdout, stderr=""):
             continue
         if event.get("type") == "rate_limit_event" and isinstance(event.get("rate_limit_info"), dict):
             limits = event["rate_limit_info"]
-            note_limits(limits)
+            note_limits(limits, account)
         elif event.get("type") == "assistant" and not event.get("parent_tool_use_id")                 and isinstance((event.get("message") or {}).get("usage"), dict):
             last_call = event["message"]["usage"]
         elif event.get("type") == "result":
             result = dict(event, last_call=last_call)
-    return judged(result, limits, " ".join([str(stderr or "")] + [line for line in str(stdout or "").splitlines() if not line.startswith("{")]))
+    return judged(result, limits, " ".join([str(stderr or "")] + [line for line in str(stdout or "").splitlines() if not line.startswith("{")]),
+                  account=account)
 
 
 def call_size(result, usage, number):
@@ -330,12 +473,12 @@ def call_size(result, usage, number):
     return sum(number(last.get(k)) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
 
 
-def judged(result, limits, printed="", kind=None):
+def judged(result, limits, printed="", kind=None, account=None):
     """read() of Claude Code's result event (a dict) and its last rate limit event: raises Busy, Lost or Failed when it
     did not answer (failure()). printed: what else it said, for the error; kind: the error an assistant message gave."""
     if result is None or result.get("is_error") or result.get("subtype") != "success":
         said = " ".join(str((result or {}).get("result") or "").split()) or " ".join(str(printed or "").split())[-300:]
-        raise failure(said, limits, (result or {}).get("api_error_status"), kind)
+        raise failure(said, limits, (result or {}).get("api_error_status"), kind, account=account)
     answer = result.get("structured_output")
     usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
     number = lambda v: int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
@@ -361,25 +504,59 @@ RUNNING = collections.Counter()   # "now": the programs running for this studio 
 RUN_WITH = ()      # what runs the claude program: nothing, it is one (the tests' fake claude is a Python script: Python)
 
 
-async def guarded():
-    """Raises Failed when this request's user may not use the agent now (GUARD)."""
+async def guarded(account=None):
+    """The account a call runs on (the one given, else ACCOUNT, else PICK's, else the connection's), checked: raises
+    Failed when it may not be used now ("refused": a subscription that is not the caller's, an account switched off or
+    removed, none set up) or this request's user may not use the agent (GUARD). The one place every call passes."""
+    account = account or ACCOUNT.get()
+    if account is None and PICK is not None:
+        account = await PICK()
+    account = account or connection_account()
+    if account.get("refused"):
+        raise Failed(account["refused"])
+    caller = CALLER.get()
+    if account["kind"] == SUBSCRIPTION and account.get("id") and caller is not None and not may_run(account, caller):
+        raise Failed(NOT_YOURS)
     if GUARD is not None:
         await GUARD()
+    if account["kind"] == KEY and PAYER_CHECK is not None:   # a paid API: only for a saved payer (payer.py)
+        await PAYER_CHECK(PAYER.get())
+    return account
 
 
-def connection_mark():
-    """A short mark of the connection in use, keys included: it changes whenever the connection does."""
-    return hashlib.sha1(json.dumps(CONNECTION, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+NOT_YOURS = "This Claude subscription serves only the Studio user who owns it. Pick another account for this chat."
 
 
-def connected():
-    """A program of the connection in use (CONNECTION), not started yet. The API key connection with no key is refused,
-    never run on whatever account Claude Code here is signed in with: a subscription is used only when it is picked."""
-    if CONNECTION.get("mode") == API_KEY:
-        if not CONNECTION.get("api_key"):
+def may_run(account, caller):
+    """Whether `caller` ({"id", "role"}) may use this account: an API key, anyone; a subscription, its owner or all signed-in users if shared (an admin,
+    while it has none). The same rule as claude_accounts.may_use, kept here so the last check needs no database."""
+    if (account or {}).get("kind") != SUBSCRIPTION:
+        return True
+    owner = account.get("owner_id")
+    if owner is None:
+        if (account.get("info") or {}).get("shared") is True:
+            return bool(caller and caller.get("id"))
+        return (caller or {}).get("role") == "admin"
+    return str(owner) == str((caller or {}).get("id"))
+
+
+def connection_mark(account=None):
+    """A short mark of the account a call runs on, its key and folder included: it changes whenever they do, and a live
+    session opened on another is opened again."""
+    account = account_now(account)
+    shown = [account.get("kind"), account.get("id"), account.get("api_key"), account.get("config_dir")]
+    return hashlib.sha1(json.dumps(shown).encode("utf-8")).hexdigest()[:12]
+
+
+def connected(account=None):
+    """A program of the account (account_now), not started yet. A key account with no key is refused, never run on
+    whatever account Claude Code here is signed in with: a subscription is used only when it is picked."""
+    account = account_now(account)
+    if account["kind"] == KEY:
+        if not account.get("api_key"):
             raise Failed(NO_API_KEY)
-        return LocalProgram(CONNECTION["api_key"])
-    return LocalProgram(api_key="")   # Claude on this PC: its sign-in
+        return LocalProgram(account["api_key"])
+    return LocalProgram(api_key="", config_dir=account.get("config_dir") or "")   # a subscription: its own sign-in
 
 
 def _placed(args, files, folder):
@@ -408,8 +585,9 @@ class LocalProgram:
     before it starts and each line written to its stdin; a control request it refuses is answered here, on claude's
     stdout at a line's end, and the session goes on."""
 
-    def __init__(self, api_key=""):
+    def __init__(self, api_key="", config_dir=""):
         self.api_key, self.process, self.code, self.folder, self.readers = api_key, None, None, None, []
+        self.config_dir = str(config_dir or "")   # a subscription's own Claude Code folder ("": Claude Code's own)
         self.pieces = asyncio.Queue()
         self.plan, self.pending = None, ""
         self.mid_line, self.answers = False, []   # claude's stdout stopped inside a line; answers waiting for its end
@@ -432,6 +610,8 @@ class LocalProgram:
             environment.pop(name, None)
         if self.api_key:
             environment["ANTHROPIC_API_KEY"] = self.api_key
+        if self.config_dir:   # a subscription's own folder; "" keeps Claude Code's own, as the studio was started
+            environment[CONFIG_VARIABLE] = self.config_dir
         try:
             self.process = await asyncio.create_subprocess_exec(
                 *RUN_WITH, program, *placed, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -543,7 +723,7 @@ class LocalProgram:
 # their turn, and they never count against LIVE, so a burst of them never pushes a tab's session out.
 
 IDLE = 15 * 60   # seconds
-LIVE = 6         # live sessions of tabs at once: each is a program of its own, holding a few hundred MB of memory
+LIVE = 10        # live sessions of tabs at once: each is a program of its own, holding about 0.5 GB of memory
 ONEOFF = "oneoff:"   # the key of a session opened for one message outside a tab (oneoff())
 ONEOFF_LIVE = 2      # such sessions at once; more wait for one to end. Each also takes a place of PARALLEL as it answers.
 WATCH = 1.0      # seconds between looks at a turn that may have gone quiet (_next)
@@ -564,6 +744,7 @@ class _Live:
         self.running = 0         # the studio's tools running now for it (Claude Code is quiet while they work)
         self.seen = []           # the session ids Claude Code named in it (its start, its result), oldest first
         self.error_kind = None   # the error an assistant message of the turn gave (the SDK's AssistantMessageError)
+        self.account = None      # the account its program runs on (converse sets it for each message)
 
 
 live = {}   # a conversation's key (thread["key"]) -> its _Live
@@ -612,7 +793,8 @@ def _handlers(entry, names):
                 else:
                     try:   # at most guard_tool_calls in a message, each within its time (guardrails.py)
                         text = await guardrails.run_tool(name, entry.called, guardrails.known("guard_tool_calls"),
-                                                         lambda: asyncio.get_running_loop().create_task(tool(dict(args or {})), context=entry.context))
+                                                         lambda: asyncio.get_running_loop().create_task(tool(dict(args or {})), context=entry.context),
+                                                         limited=bool(getattr(tool, "own_limits", False)))
                     except (KeyError, ValueError, TypeError):
                         text = "That call could not be run. Check its fields."
             finally:
@@ -620,7 +802,10 @@ def _handlers(entry, names):
                 entry.heard = time.monotonic()
             chars = entry.result_chars(name) if callable(entry.result_chars) else entry.result_chars
             from .agent import fit_result   # agent.py builds on this module: found once both are loaded
-            return {"content": [{"type": "text", "text": fit_result(text, chars, name)}]}
+            if hasattr(text, "pictures") and text.pictures:   # sight.Seen: its words, then each picture as an image block
+                from . import sight
+                return {"content": sight.blocks(text, fit_result(text.text, chars, name))}
+            return {"content": [{"type": "text", "text": fit_result(str(text), chars, name)}]}
         return run
     return {name: one(name) for name in names}
 
@@ -649,7 +834,8 @@ def _options(s, settings):
         allowed_tools=["mcp__{}__{}".format(TOOLS_SERVER, name) for name in settings["tools"]] + web,
         mcp_servers={TOOLS_SERVER: sdk.create_sdk_mcp_server(TOOLS_SERVER, tools=tools)} if tools else {},
         strict_mcp_config=True, setting_sources=[], cwd=s["home"], resume=settings["resume"] or None,
-        max_turns=settings["max_turns"], output_format={"type": "json_schema", "schema": settings["schema"]},
+        fork_session=bool(settings.get("fork") and settings["resume"]), max_turns=settings["max_turns"], output_format={"type": "json_schema", "schema": settings["schema"]},
+        include_partial_messages=True,   # the answer as it is written, for the chat (drafts.py)
         settings=session_settings(s), env=dict(NO_MEMORY), effort=settings.get("effort") or None)
 
 
@@ -667,15 +853,15 @@ def sdk_arguments(options):
 
 if sdk is not None:
     class _Through(sdk.Transport):
-        """The SDK's way to Claude Code for one live session: a program of the connection in use (connected()),
-        started with the arguments the SDK builds (sdk_arguments) and its options' env (NO_MEMORY), in its cwd."""
+        """The SDK's way to Claude Code for one live session: a program of its account (connected()), started with
+        the arguments the SDK builds (sdk_arguments) and its options' env (NO_MEMORY), in its cwd."""
 
-        def __init__(self, options):
-            self.options, self.program, self.ready = options, None, False
+        def __init__(self, options, account=None):
+            self.options, self.program, self.ready, self.account = options, None, False, account
 
         async def connect(self):
             args, files = sdk_arguments(self.options)
-            self.program = connected()
+            self.program = connected(self.account)
             await self.program.start(args, files, dict(self.options.env or {}), str(self.options.cwd or "") or None)
             self.ready = True
 
@@ -717,10 +903,11 @@ if sdk is not None:
 
 
 async def _open(s, settings):
-    """A connected client for one conversation (settings: see _options), through the connection in use (_Through)."""
+    """A connected client for one conversation (settings: see _options, and "account": the account it runs on),
+    through a program of that account (_Through)."""
     Path(s["home"]).mkdir(parents=True, exist_ok=True)
     options = _options(s, settings)
-    client = sdk.ClaudeSDKClient(options, transport=_Through(options))
+    client = sdk.ClaudeSDKClient(options, transport=_Through(options, settings.get("account")))
     await asyncio.wait_for(client.connect(), 60)
     return client
 
@@ -804,17 +991,36 @@ def _session_named(message):
     return None
 
 
+def _drafted(listener, message):
+    """A piece of the answer as it is written: the reply so far goes to the chat (steps.Steps.heard), and nowhere else."""
+    heard = STEPS.get()
+    if heard is None or message.parent_tool_use_id:
+        return
+    try:
+        text = listener.heard(message.event or {})
+        if text is not None:
+            heard("draft", text, None)
+    except Exception as error:   # a draft is only shown: a failure there never stops the answer
+        print("The reply could not be shown as it was written: {}".format(error))
+
+
 def _told(entry, message):
     named = _session_named(message)
     if named and named not in entry.seen:
         entry.seen.append(named)
     if isinstance(message, sdk.AssistantMessage) and getattr(message, "error", None):
         entry.error_kind = message.error
+    heard = STEPS.get()   # the chat's steps, told as it happens (steps.Steps.heard)
     for kind, text, data in _events_of(message):
         if kind == "compact":
             entry.compacted.append(data)
         if kind == "tool_call" and text in WEB_TOOLS:   # Claude Code's own tool: it is not one of the studio's handlers
             entry.called.append(text)
+        if heard is not None:
+            try:
+                heard(kind, text, data)
+            except Exception as error:   # the chat's rows: a failure there never stops the answer
+                print("A step of the agent's work was not shown: {}".format(error))
         if entry.record:
             try:
                 entry.record(kind, text, data)
@@ -845,8 +1051,8 @@ async def _next(entry, stream, quiet):
 async def _turn(entry, text, quiet=0):
     """One message to the live session; returns (its result as a result event, the last rate limit event). quiet: see
     _next."""
-    result, limits, last_call = None, None, None
-    async with answering():
+    result, limits, last_call, listener = None, None, None, drafts.Listener()
+    async with answering(entry.account):
         entry.heard, entry.error_kind = time.monotonic(), None
         await entry.client.query(text)
         stream = entry.client.receive_response().__aiter__()
@@ -856,11 +1062,14 @@ async def _turn(entry, text, quiet=0):
             except StopAsyncIteration:
                 break
             entry.heard = time.monotonic()
+            if isinstance(message, sdk.StreamEvent):
+                _drafted(listener, message)
+                continue
             _told(entry, message)
             if isinstance(message, sdk.RateLimitEvent):
                 info = message.rate_limit_info
                 limits = dict(info.raw or {"status": info.status, "resetsAt": info.resets_at})
-                note_limits(limits)
+                note_limits(limits, entry.account)
             elif isinstance(message, sdk.AssistantMessage) and not message.parent_tool_use_id and isinstance(message.usage, dict):
                 last_call = message.usage   # the context the session's latest call to the model read (call_size)
             elif isinstance(message, sdk.ResultMessage):
@@ -870,7 +1079,8 @@ async def _turn(entry, text, quiet=0):
     return result, limits
 
 
-async def converse(s, model, system, text, schema, thread, tools, about, finish_now, max_turns, result_chars=8000, web=False):
+async def converse(s, model, system, text, schema, thread, tools, about, finish_now, max_turns, result_chars=8000, web=False,
+                   account=None):
     """One message of a conversation in its live session. Returns (the answer as JSON text, {"prompt", "cached",
     "answer"} tokens, the usage limits or None, the names of the tools it called in order). Raises Busy, Lost or Failed.
     thread: the conversation's {"key", "id", ...}; its id (the session) and size are kept up to date here. A one-off
@@ -879,15 +1089,18 @@ async def converse(s, model, system, text, schema, thread, tools, about, finish_
     its input schema)}, every tool the session offers. A turn that runs out of max_turns is asked finish_now.
     result_chars: how much of a tool's result Claude is given, in characters: a number, or a function of the tool's name
     (agent.result_chars). web: Claude Code's web search is on in the session (WEB_TOOLS). A turn in which Claude Code
-    says nothing for the service's timeout (claude_timeout) while no tool runs is stopped (Failed)."""
+    says nothing for the service's timeout (claude_timeout) while no tool runs is stopped (Failed). account: the account
+    it runs on (see the module's notes)."""
     global gate
     gate = gate or asyncio.Semaphore(PARALLEL)
-    await guarded()
+    account = await guarded(account)
     key = key_of(thread)
+    if key.startswith(ONEOFF):   # its files are removed from this account's folder once it ends (_discard)
+        thread["account_used"] = account
     effort = EFFORT.get()
     # A session opened with another effort is opened again (going on with the same conversation): it is set as it starts.
-    # So is one opened by another connection (switched in the console): its program runs that way.
-    signature = json.dumps([model, system, schema, sorted(about), max_turns, bool(web), effort, connection_mark()], sort_keys=True)
+    # So is one opened on another account, or with another key or folder: its program runs that way.
+    signature = json.dumps([model, system, schema, sorted(about), max_turns, bool(web), effort, connection_mark(account)], sort_keys=True)
     if text.lstrip().startswith("/"):   # a message is never taken for a command of Claude Code's (/compact): command() runs those
         text = "Message:\n" + text
     quiet = int(s.get("timeout") or 0)
@@ -909,32 +1122,37 @@ async def converse(s, model, system, text, schema, thread, tools, about, finish_
                     live[key] = entry
                 if entry.client is not None and (entry.signature != signature or entry.session != thread.get("id")):
                     await _shut(entry)   # opened for another prompt, shape or session: opened again, going on with the session
-                entry.signature = signature
+                entry.signature, entry.account = signature, account
                 entry.tools, entry.called, entry.context, entry.result_chars = tools, [], contextvars.copy_context(), result_chars
                 entry.record, entry.compacted, entry.seen = thread.get("record"), [], []
                 try:
                     if entry.client is None:
                         entry.session = thread.get("id")
                         entry.client = await _open(s, {"model": model, "system": system, "schema": schema, "tools": about,
-                                                       "handlers": _handlers(entry, about), "resume": thread.get("id"),
-                                                       "max_turns": max_turns, "web": web, "effort": effort})
-                    result, limits = await _turn(entry, text, quiet)
-                    tokens = None
-                    if (result or {}).get("subtype") == "error_max_turns":   # still working when its turns ran out: it answers now
-                        tokens = judged(dict(result, subtype="success", is_error=False), limits)["tokens"]
-                        result, limits = await _turn(entry, finish_now, quiet)
-                    got = judged(result, limits, kind=entry.error_kind)
+                                                       "handlers": _handlers(entry, about), "resume": thread.get("id"), "fork": thread.get("fork"),
+                                                       "max_turns": max_turns, "web": web, "effort": effort, "account": account})
+                    async with spending(account, model, "turn") as used:
+                        result, limits = await _turn(entry, text, quiet)
+                        tokens = None
+                        if (result or {}).get("subtype") == "error_max_turns":   # still working when its turns ran out: it answers now
+                            tokens = judged(dict(result, subtype="success", is_error=False), limits, account=account)["tokens"]
+                            result, limits = await _turn(entry, finish_now, quiet)
+                        got = judged(result, limits, kind=entry.error_kind, account=account)
+                        used["tokens"] = {k: got["tokens"][k] + (tokens or {}).get(k, 0) for k in got["tokens"]}
                 except asyncio.CancelledError:   # the user stopped it: the program goes, the session stays for the next message
                     await asyncio.shield(_let_go(key, entry))
                     raise
-                except (Busy, Failed):
+                except (Busy, Failed) as error:
+                    error.called = [name for name in entry.called if name not in WEB_TOOLS]   # done before it stopped: never again
                     await _let_go(key, entry)
                     raise
                 except Exception as error:   # the SDK's own errors: the program could not be started, or stopped
                     await _let_go(key, entry)
                     if sdk is not None and isinstance(error, getattr(sdk, "CLINotFoundError", ())):
                         raise Failed("Claude Code can't be started ({}). {}".format(error, NOT_INSTALLED)) from error
-                    raise failure(str(error), kind=entry.error_kind, default="Claude Code stopped: {}") from error
+                    said = failure(str(error), kind=entry.error_kind, default="Claude Code stopped: {}", account=account)
+                    said.called = [name for name in entry.called if name not in WEB_TOOLS]
+                    raise said from error
                 finally:
                     entry.used = time.monotonic()
                     if key.startswith(ONEOFF):
@@ -943,6 +1161,8 @@ async def converse(s, model, system, text, schema, thread, tools, about, finish_
         finally:
             entry.users -= 1
     thread.update(id=entry.session, size=got["size"], compacted=len(entry.compacted) + (thread.get("compacted") or 0))
+    if got["session"]:
+        thread.pop("fork", None)   # a forked tab's own session now: resumed as itself from here on
     total = {k: got["tokens"][k] + (tokens or {}).get(k, 0) for k in got["tokens"]}
     return got["answer"], total, got["limits"], list(entry.called)
 
@@ -973,21 +1193,22 @@ async def _discard(s, thread):
     for session in dict.fromkeys([thread.get("id"), *(thread.get("opened") or [])]):
         if session:
             try:
-                await asyncio.to_thread(forget, s, session)
+                await asyncio.to_thread(forget, s, session, thread.get("account_used"))
             except OSError as error:   # a file in use stays: nothing reads it again
                 print("A one-off Claude session's file was not removed: {}".format(error))
 
 
-async def command(s, thread, text):
+async def command(s, thread, text, account=None):
     """A command of Claude Code's (/compact, /rename ...) in a conversation's session: in its live program when it has
     one, else in a run of its own that goes on with the session. Returns {"compacted": the compact_metadata of a
-    compaction (pre_tokens, post_tokens) or None, "session": its id}."""
+    compaction (pre_tokens, post_tokens) or None, "session": its id}. account: the account of the conversation."""
     global gate
     gate = gate or asyncio.Semaphore(PARALLEL)
-    await guarded()
+    account = await guarded(account)
     key, name = key_of(thread), text.split()[0]
     entry = live.get(key)
-    if entry is not None and entry.client is not None and entry.session == thread.get("id"):
+    if entry is not None and entry.client is not None and entry.session == thread.get("id") \
+            and connection_mark(entry.account) == connection_mark(account):
         with holding(key):
             entry.users += 1
             try:
@@ -999,13 +1220,14 @@ async def command(s, thread, text):
                             if result is not None and (result.get("is_error") or result.get("subtype") != "success"):
                                 said = " ".join(str(result.get("result") or "").split())
                                 raise failure(said, limits, result.get("api_error_status"), entry.error_kind,
-                                              default="Claude Code could not do " + name + ": {}")
+                                              default="Claude Code could not do " + name + ": {}", account=account)
                         except (Busy, Failed):
                             await _let_go(key, entry)
                             raise
                         except Exception as error:
                             await _let_go(key, entry)
-                            raise failure(str(error), kind=entry.error_kind, default="Claude Code could not do " + name + ": {}") from error
+                            raise failure(str(error), kind=entry.error_kind, default="Claude Code could not do " + name + ": {}",
+                                          account=account) from error
                         finally:
                             entry.used = time.monotonic()
                         done = entry.compacted[-1] if entry.compacted else None
@@ -1018,10 +1240,12 @@ async def command(s, thread, text):
     # command line only for these commands, and the SDK sends them so too).
     args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--resume", thread["id"],
             "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--settings", session_settings(s)]
+    if thread.get("fork"):
+        args += ["--fork-session"]   # a forked tab not yet answered: the command makes its own session, never the original's
     # As the SDK sends one to a live session (query("/compact")): a message whose content is the command's text.
     line = json.dumps({"type": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False)
-    async with answering():
-        run = await _run(args, line, s["home"], s["timeout"])
+    async with answering(account):
+        run = await _run(args, line, s["home"], s["timeout"], account=account)
     done, session = None, thread["id"]
     for raw in str(run.stdout or "").splitlines():
         try:
@@ -1038,14 +1262,17 @@ async def command(s, thread, text):
             session = event.get("session_id") or session
             if event.get("is_error"):
                 raise failure(event.get("result"), None, event.get("api_error_status"),
-                              default="Claude Code could not do " + name + ": {}")
+                              default="Claude Code could not do " + name + ": {}", account=account)
+    if thread.get("fork") and session != thread["id"]:
+        thread["id"] = session   # the forked tab's own session from here on
+        thread.pop("fork", None)
     return {"compacted": done, "session": session}
 
 
-async def compact(s, thread):
+async def compact(s, thread, account=None):
     """Compact a conversation's session now: Claude Code sums up the turns so far and goes on from that, in the same
     session. Returns the tokens its context holds after (None when Claude Code did not say)."""
-    done = (await command(s, thread, "/compact"))["compacted"]
+    done = (await command(s, thread, "/compact", account))["compacted"]
     after = (done or {}).get("post_tokens")
     if isinstance(after, int):
         thread["size"] = after
@@ -1053,20 +1280,27 @@ async def compact(s, thread):
     return after
 
 
-async def rename(s, thread, title):
+async def rename(s, thread, title, account=None):
     """Give a conversation's session its title, as Claude Code's other places list it (VS Code)."""
     clean = " ".join(str(title or "").split())[:120]
     if clean and thread.get("id"):
-        await command(s, thread, "/rename " + clean)
+        await command(s, thread, "/rename " + clean, account)
 
 
-def forget(s, session):
+def config_home(account=None):
+    """The folder Claude Code keeps an account's sign-in and sessions in: a subscription's own, else Claude Code's own
+    as the studio was started (CLAUDE_CONFIG_DIR, else ~/.claude), as LocalProgram runs it."""
+    folder = account_now(account).get("config_dir") or os.environ.get(CONFIG_VARIABLE) or ""
+    return Path(folder) if folder else Path.home() / ".claude"
+
+
+def forget(s, session, account=None):
     """Remove the file Claude Code keeps a thread's session in (the conversation was deleted), from where Claude Code
-    files a session: under its folder's path, every character but letters and digits made a dash, in its own home
-    (~/.claude, or CLAUDE_CONFIG_DIR). It waits on the disk: run it off the event loop (asyncio.to_thread)."""
+    files a session: under its folder's path, every character but letters and digits made a dash, in the account's
+    Claude Code folder (config_home). It waits on the disk: run it off the event loop (asyncio.to_thread)."""
     if not s or not re.fullmatch(r"[0-9A-Za-z-]{8,64}", str(session or "")):
         return
-    kept = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects" / re.sub(
+    kept = config_home(account) / "projects" / re.sub(
         r"[^A-Za-z0-9]", "-", str(Path(s["home"]).resolve()))
     (kept / (session + ".jsonl")).unlink(missing_ok=True)
     shutil.rmtree(kept / session, ignore_errors=True)
@@ -1075,12 +1309,17 @@ def forget(s, session):
 # ---------------------------------------------------------------- the plan's limits
 #
 # On a Claude subscription, Claude Code reports how much of the plan is used in its rate_limit_event: the 5-hour session
-# and the week, each a utilization (0..1) and when it resets. The last seen of each window is kept here, for the
-# console's card (claude_connection.status), and handed to ON_LIMITS, which keeps it in the database so it is there
-# after a restart and in the app's other processes. Ported from the SceneCloude bridge (usage.Ledger.limits).
+# and the week, each a utilization (0..1) and when it resets. The last seen of each window is kept here, per account,
+# for the console's list (claude_connection.status), and handed to ON_LIMITS, which keeps it in the database (the
+# account's row) so it is there after a restart and in the app's other processes. Ported from the SceneCloude bridge.
 
-LIMITS = {}        # a window's name ("five_hour", "seven_day") -> {"utilization", "status", "resets_at", "seen"}
-ON_LIMITS = None   # called with LIMITS whenever they change (claude_connection.keep_limits), or None
+LIMITS = {}        # account_key(account) -> {a window's name ("five_hour", "seven_day") -> {"utilization", "status", "resets_at", "seen"}}
+ON_LIMITS = None   # called with (the account, its windows) whenever they change (claude_connection.keep_limits), or None
+
+
+def limits_of(account=None):
+    """The windows kept for an account (a dict that is LIMITS' own: changes to it are kept)."""
+    return LIMITS.setdefault(account_key(account_now(account)), {})
 
 
 def fraction(value):
@@ -1090,24 +1329,27 @@ def fraction(value):
     return round(value / 100 if value > 1 else value, 4)
 
 
-def note_limits(info):
-    """Keep what a rate_limit_info says of each window: all of them (unifiedWindows), or at least the one it is about."""
+def note_limits(info, account=None):
+    """Keep what a rate_limit_info says of each window of the account it came from: all of them (unifiedWindows), or
+    at least the one it is about."""
     if not isinstance(info, dict):
         return
+    account = account_now(account)
+    kept = limits_of(account)
     now = time.time()
     windows = info.get("unifiedWindows") if isinstance(info.get("unifiedWindows"), dict) else {}
     for name, window in windows.items():
         if isinstance(window, dict):
-            LIMITS[str(name)[:40]] = {"utilization": fraction(window.get("utilization")), "status": str(window.get("status") or "")[:20],
+            kept[str(name)[:40]] = {"utilization": fraction(window.get("utilization")), "status": str(window.get("status") or "")[:20],
                                       "resets_at": window.get("resetsAt") or window.get("resets_at"), "seen": now}
     name = info.get("rateLimitType")
     if isinstance(name, str) and name not in windows:
-        before = LIMITS.get(name[:40], {})
-        LIMITS[name[:40]] = {"utilization": fraction(info.get("utilization")) if "utilization" in info else before.get("utilization"),
+        before = kept.get(name[:40], {})
+        kept[name[:40]] = {"utilization": fraction(info.get("utilization")) if "utilization" in info else before.get("utilization"),
                              "status": str(info.get("status") or "")[:20], "resets_at": info.get("resetsAt"), "seen": now}
     if ON_LIMITS is not None:
         try:
-            ON_LIMITS(dict(LIMITS))
+            ON_LIMITS(account, dict(kept))
         except Exception as error:   # the card's numbers only: a failure to keep them never stops a call
             print("The plan's limits were not kept: {}".format(error))
 
@@ -1115,7 +1357,7 @@ def note_limits(info):
 def plan_windows(kept=None):
     """{"session", "week"}: the 5-hour window and the week as last reported, {"utilization", "resets_at"}, or None
     until a call has reported one. A window whose reset time has passed shows as 0, with no reset time."""
-    kept, now, found = LIMITS if kept is None else kept, time.time(), {}
+    kept, now, found = limits_of() if kept is None else kept, time.time(), {}
     for window, called in (("five_hour", "session"), ("seven_day", "week")):
         seen = kept.get(window)
         if not isinstance(seen, dict):

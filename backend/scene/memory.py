@@ -84,28 +84,36 @@ def clean_shot(shot):
     return {"id": ident, "take": take if isinstance(take, int) and 1 <= take <= 9 else 1} if ident else None
 
 
-def keep_made(db, folder, user_id, item_id, source, kind, keep):
+def keep_made(db, folder, user_id, item_id, source, kind, keep, maker=None, checked=False, any_entry=False):
     """Keep what a step made in its project's kit under the name it was planned with ("Maya", a character), so every
     agent tab and the user's pickers know it. The file is copied, so deleting either leaves the other. A retake under
-    the same name and type replaces the entry the agent made before. Returns the entry's id."""
-    keep = clean_keep(keep, kind)
+    the same name and type replaces the entry the agent made before (in a project's Assets, a newer version of it).
+    Returns the entry's id. maker: who made the item, when the kit is kept under someone else (a project's Assets, under
+    its maker: project_assets.keep_result); checked: `keep` is a {"tag", "name"} already checked; any_entry: the entry
+    of that name and type is replaced whoever made it (an uploaded asset too: a project's Assets, where a made asset with
+    an asset's name is its newer version, never a second one)."""
+    from . import project_assets
+    keep = keep if checked else clean_keep(keep, kind)
     if not keep:
         return None
-    made = db.one("SELECT project_id FROM generations WHERE id = ? AND user_id = ?", (item_id, user_id))
+    made = db.one("SELECT project_id FROM generations WHERE id = ? AND user_id = ?", (item_id, maker or user_id))
     project = made["project_id"] if made else None
     if not project:
         return None   # made outside a project: there is no kit to keep it in
     where, params = ("project_id = ?", (project,))
-    before = db.one("SELECT id, filename FROM assets WHERE user_id = ? AND tag = ? AND lower(name) = lower(?) AND made_from IS NOT NULL AND "
-                    + where, (user_id, keep["tag"], keep["name"], *params))
+    before = db.one("SELECT id, filename FROM assets WHERE user_id = ? AND tag = ? AND lower(name) = lower(?) AND "
+                    + ("" if any_entry else "made_from IS NOT NULL AND ") + where + " ORDER BY look_of NULLS FIRST, id LIMIT 1",
+                    (user_id, keep["tag"], keep["name"], *params))
     if before:
         stored = "made_{}_{}".format(item_id, safe_name(source.name))
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, folder / stored)
-        db.run("UPDATE assets SET kind = ?, filename = ?, size = ?, made_from = ?, about = '', created = ? WHERE id = ?",
+        # a new picture: what the old one showed, and the facts noted of it, go with it
+        db.run("UPDATE assets SET kind = ?, filename = ?, size = ?, made_from = ?, about = '', facts = NULL, created = ? WHERE id = ?",
                (kind, stored, (folder / stored).stat().st_size, item_id, time.time(), before["id"]))
         if before["filename"] != stored and not db.one("SELECT 1 FROM assets WHERE user_id = ? AND filename = ?", (user_id, before["filename"])):
             (folder / before["filename"]).unlink(missing_ok=True)
+        project_assets.bump(db, before["id"])   # a project's asset with a new file: its modules are offered Update
         return before["id"]
     return kit.add(db, folder, user_id, project, source.read_bytes(), source.name, kind, keep["name"], keep["tag"], made_from=item_id)
 
@@ -216,6 +224,8 @@ def _asset_entry(row):
     if made and not made.get("passed"):   # a sheet that failed its review: made again before shots lean on it
         entry["review"] = review.summary(made)
     _add_facts(entry, row)
+    if row.get("source_asset_id"):   # a copy of a project asset: its description comes only from its asset
+        entry["_copy"] = row["source_asset_id"]
     return entry
 
 
@@ -242,7 +252,8 @@ def _add_facts(entry, row):
         facts = json.loads(row.get("facts") or "{}")
     except ValueError:
         facts = {}
-    if isinstance(facts, dict) and facts:
+    facts = {k: v for k, v in facts.items() if not str(k).startswith("_")} if isinstance(facts, dict) else {}
+    if facts:   # never the studio's own keys ("_taken": project_assets.py)
         entry["facts"] = facts
 
 
@@ -311,10 +322,24 @@ def kit_row(row):
             "url": "/api/kit/{}/file".format(row["id"]),
             # how it hangs together with the other entries (kit.py): a look or time of day, a palette, relatives as stored
             "look_of": row.get("look_of"), "variant": row.get("variant") or "", "from_scene": row.get("from_scene"),
-            "palette": row.get("palette") or "", "relations": kit.relations_of(row)}
+            "palette": row.get("palette") or "", "relations": kit.relations_of(row),
+            # a module's copy of one of the project's Assets (project_assets.py): the asset it came from, and its version
+            "source": row.get("source_asset_id"), "version": row.get("version") or 1}
 
 
 # ---------------------------------------------------------------- looking at pictures
+
+def item_entry(row):
+    """A book entry of one library item the book did not hold (one made in this very message: book() was read when it
+    began), from its row of generations as kit.item_in_module gives it. "_owner": whose folder its file is in (the
+    owner of a shared project may have made it)."""
+    return dict(_item_entry(row, set()), _owner=row["user_id"])
+
+
+def path_of(state, user_id, entry):
+    """Where an entry's file is: in its owner's folder (item_entry), else in the user's."""
+    return _path(state, entry.get("_owner") or user_id, entry["_file"])
+
 
 def _path(state, user_id, where):
     table, filename = where
@@ -330,7 +355,7 @@ async def _picture(path):
 async def analyse(state, user_id, entry, model=None):
     """A close study of one picture or clip of the book (agent.analyse), its facts kept in the catalogue (core.py):
     photoreal, has_person, scene, and what must be preserved and avoided. Raises AgentError or OSError."""
-    path = await offload(_path, state, user_id, entry["_file"])
+    path = await offload(path_of, state, user_id, entry)
     if not path.is_file():
         raise OSError("its file is gone")
     found = await state.agent.analyse(await _picture(path), entry["name"], entry["kind"], **({"model": model} if model else {}))
@@ -356,7 +381,9 @@ async def describe_missing(state, user_id, entries, limit=DESCRIBE_AT_ONCE, seco
     tried = getattr(state, "described_tried", None)
     if tried is None:
         tried = state.described_tried = set()
-    waiting = sorted((e for e in entries if not e["shows"] and e["kind"] in ("image", "video")
+    # a module's copy of a project asset is never read by a model: what it shows comes from its asset (copied, or
+    # shown from the asset until an Update copies it: kit.entries)
+    waiting = sorted((e for e in entries if not e["shows"] and e["kind"] in ("image", "video") and not e.get("_copy")
                       and (e["_table"], e.get("asset") or e.get("item")) not in tried), key=lambda e: bool(e.get("brief")))[:limit]
     if not waiting:
         return 0
@@ -365,7 +392,7 @@ async def describe_missing(state, user_id, entries, limit=DESCRIBE_AT_ONCE, seco
         key = (entry["_table"], entry.get("asset") or entry.get("item"))
         tried.add(key)
         try:
-            path = await offload(_path, state, user_id, entry["_file"])
+            path = await offload(path_of, state, user_id, entry)
             if not path.is_file():
                 return False
             shows = await state.agent.describe(await _picture(path), entry["name"], entry["kind"], **({"model": model} if model else {}))

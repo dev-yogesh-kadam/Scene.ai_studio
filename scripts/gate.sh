@@ -12,7 +12,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-STEPS="typecheck lint tokens unit pytest order evals build mobile playwright smoke models"
+STEPS="typecheck lint tokens unit pytest order evals build playwright smoke models"
 ONLY="" SKIP="" MODELS=0 COVERAGE=0 STOP=0 LOGDIR=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -94,7 +94,6 @@ command_of() {   # dir|command of a step
     order) echo "$ROOT/backend|$PY -m pytest -q -p no:cacheprovider tests/test_claude_sdk.py tests/test_claude.py" ;;
     evals) echo "$ROOT/backend|$PY -m evals.run --json $LOGDIR/evals.json" ;;
     build) echo "$ROOT|npm run build -w apps/web" ;;
-    mobile) echo "$ROOT|npm run build -w apps/mobile" ;;
     playwright) echo "$ROOT/apps/web|npx playwright test" ;;
     smoke) echo "$ROOT|node apps/web/tests/smoke/smoke.mjs --fake-comfy" ;;
     models) echo "$ROOT|$PY scripts/check_models.py" ;;
@@ -134,7 +133,6 @@ for name in $STEPS; do
   if [ -n "$ONLY" ] && ! case " $ONLY " in *" $name "*) true ;; *) false ;; esac; then why="not asked"
   elif case " $SKIP " in *" $name "*) true ;; *) false ;; esac; then why="skipped (--skip)"
   elif [ "$name" = models ] && [ "$MODELS" != 1 ]; then why="off (--models: it calls Claude for real)"
-  elif [ "$name" = mobile ] && [ -f "$ROOT/apps/mobile/dist/index.html" ]; then why="already built"
   elif [ "$FAILED" = 1 ] && [ "$STOP" = 1 ]; then why="not run (a step before failed)"
   fi
   if [ -n "$why" ]; then ROWS="$ROWS$name|SKIP||$why"$'\n'; continue; fi

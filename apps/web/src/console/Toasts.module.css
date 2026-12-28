@@ -19,7 +19,7 @@
   border: 1px solid var(--line-strong);
   border-left: 4px solid var(--status-warning);
   box-shadow: var(--shadow-s);
-  animation: toast-in 0.25s var(--ease);
+  animation: toast-in var(--smooth-ms) var(--smooth); /* a panel coming in: --smooth */
   touch-action: pan-y;
 }
 .toast-body {
@@ -36,7 +36,7 @@
   cursor: pointer;
 }
 :root[data-motion='calm'] .toast {
-  animation: none;
+  animation: fade-in var(--quick-ms) var(--quick);
 }
 .toast b {
   font-weight: 500;

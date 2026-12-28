@@ -35,7 +35,7 @@ def judge_brain():
     claude.CONNECTION = dict(claude.CONNECTION, api_key=os.environ.get("SCENE_ANTHROPIC_API_KEY", ""))
     if not claude.find():
         raise SystemExit("The judge needs Claude Code on this machine (`claude` on PATH), signed in or with SCENE_ANTHROPIC_API_KEY.")
-    return Agent("claude/opus", services=[claude.service("sonnet, opus, haiku", settings.claude_timeout, "haiku")])
+    return Agent("claude/claude-opus-5-5", services=[claude.service("claude-sonnet-5-5, claude-opus-5-5, haiku", settings.claude_timeout, "haiku")])
 
 
 def kept(path=CALIBRATION):

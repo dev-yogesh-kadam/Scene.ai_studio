@@ -11,6 +11,7 @@ import { Loaded, failed, sure } from '../shared/ui';
 import { classesOf } from '../../../common/cx';
 import { type ConnectionData } from './ClaudeConnection';
 import { ProvidersPart } from './Providers';
+import { RenderMachine } from './RenderMachine';
 import { type ProvidersData } from './providerWords';
 import css0 from '../../../common/components/Shared.module.css';
 import css1 from '../../../common/components/Shared2.module.css';
@@ -198,6 +199,73 @@ function Line({ e, kinds }: { e: Endpoint; kinds: Record<string, string> }) {
   );
 }
 
+const COMFY = '/api/admin/comfyui';
+
+function ComfyConnection({ initial }: { initial: string }) {
+  const [saved, setSaved] = useState(initial);
+  const [url, setUrl] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const submit = async (test: boolean) => {
+    setBusy(true);
+    setStatus('');
+    setError('');
+    const json = { url: url.trim() };
+    try {
+      if (test) {
+        const result = await api<{ version: string; device: string; remaining: number }>(COMFY + '/test', {
+          method: 'POST',
+          json,
+        });
+        setStatus(
+          'Connected · ComfyUI ' + result.version + ' · ' + result.device + ' · ' + result.remaining + ' remaining',
+        );
+      } else {
+        const result = await api<{ url: string }>(COMFY, { method: 'PUT', json });
+        setSaved(result.url);
+        setUrl(result.url);
+        setStatus(result.url ? 'Address saved.' : 'Address cleared.');
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className={css('card')} style={{ marginTop: 16 }} aria-label="ComfyUI">
+      <h2>ComfyUI</h2>
+      <p className="muted small">Connect a GPU computer on your LAN. Saving the address does not enable generation.</p>
+      <div className="row" style={{ marginTop: 12 }}>
+        <input
+          type="url"
+          aria-label="ComfyUI server URL"
+          placeholder="http://192.168.1.50:8188"
+          autoComplete="off"
+          style={{ flex: '1 1 240px', minWidth: 0, height: 34 }}
+          disabled={busy}
+          value={url}
+          onChange={(e) => {
+            setUrl(e.target.value);
+            setError('');
+            setStatus('');
+          }}
+        />
+        <button className="btn" disabled={busy || !url.trim()} onClick={() => void submit(true)}>
+          Test connection
+        </button>
+        <button className="btn primary" disabled={busy || url.trim() === saved} onClick={() => void submit(false)}>
+          {saved && !url.trim() ? 'Clear address' : 'Save address'}
+        </button>
+      </div>
+      <div role="status" className={error ? 'error' : 'muted small'}>
+        {busy ? 'Working…' : error || status}
+      </div>
+    </section>
+  );
+}
+
 export default function Servers() {
   const fresh = useRef(false); // Check again: every server is asked now, not what was found a few seconds ago
   const { refresh } = useConsole();
@@ -205,12 +273,13 @@ export default function Servers() {
   const query = useSection('endpoints', [], async () => {
     const again = fresh.current ? '?fresh=1' : '';
     fresh.current = false;
-    const [servers, claude, providers] = await Promise.all([
+    const [servers, claude, providers, comfy] = await Promise.all([
       api<Omit<Data, 'claude' | 'providers'>>('/api/admin/endpoints' + again),
       api<ConnectionData>('/api/admin/claude-connection' + again),
       api<ProvidersData>('/api/admin/providers'),
+      api<{ url: string }>(COMFY),
     ]);
-    return { ...servers, claude, providers };
+    return { ...servers, claude, providers, comfy };
   });
   return (
     <Loaded query={query}>
@@ -218,7 +287,7 @@ export default function Servers() {
         <>
           <div className="row">
             <p className="muted" style={{ flex: 1 }}>
-              Add a server here and the studio uses it at once, no restart.
+              Manage connections and provider keys without restarting Studio.
             </p>
             <button
               className="btn small"
@@ -230,6 +299,8 @@ export default function Servers() {
               Check again
             </button>
           </div>
+          <ComfyConnection initial={d.comfy.url} />
+          <RenderMachine />
           <ProvidersPart data={d.providers} claude={d.claude.status} refresh={refresh} />
           {Object.entries(d.kinds)
             .filter(([kind]) => LISTED.has(kind))

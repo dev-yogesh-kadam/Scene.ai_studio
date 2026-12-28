@@ -1,6 +1,8 @@
 """The workflows a message is given: in full only those of the kinds it is about, every other one in a line, and any of
 them in full on demand (workflow_info). The list was about 28,000 characters of every first message, whatever it asked."""
 
+import pytest
+from orgs_help import into_quick
 import asyncio
 import json
 
@@ -8,6 +10,10 @@ from scene import agent, prompters
 from scene.api import workspace
 from test_api import register
 
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 def _offer(wid, guide=None, **more):
     return {"id": wid, "title": wid.split("/")[1].title(), "makes": wid.split("/")[0], "about": "Makes things. " * 20,
@@ -127,8 +133,8 @@ def test_the_answers_shape_names_the_same_workflows_whatever_this_message_is_off
     folder = client.app.state.outputs.folder(me["id"])
     folder.mkdir(parents=True)
     _asyncio.run(_media._ffmpeg("-loglevel", "error", "-f", "lavfi", "-i", "color=blue:s=64x64", "-frames:v", "1", folder / "kite.png"))
-    kite = client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
-                                   "VALUES (?, 'upload/file', 'image', 'kite', 'kite.png', '{}', '{}', 1)", (me["id"],))
+    kite = into_quick(client, client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
+                                   "VALUES (?, 'upload/file', 'image', 'kite', 'kite.png', '{}', '{}', 1)", (me["id"],)))
     attached, listed_attached, _ = _turn(client, monkeypatch, {"instruction": "Make a video of this kite", "selection": [kite]})
     assert set(listed_plain) < set(listed_attached)   # a picture to work from: more workflows are offered...
     assert plain["ids"] == attached["ids"] == sorted(plain["ids"])   # ...and the answer's shape is the same

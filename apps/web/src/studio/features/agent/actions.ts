@@ -1,11 +1,13 @@
 // What the user does with a plan. Approve hands the plan to the studio, which carries it out on the server with the
 // page open or not (backend/scene/plans.py); where each step stands comes back on the live connection (applyPlans).
-// A step can be changed before that (the server builds it again and prices it), and stages drawn: stills first, then
-// the clips.
+// A step can be changed before that (cardChanges.ts: the server builds it again and prices it), and stages drawn:
+// stills first, then the clips.
 
+import { limitStopOf } from '../credits/credits';
+import { creditsText } from '../../../common/format';
+import { CREDIT_WORDS } from './oldCredits';
 import {
   animate as animateShots,
-  changeStep as sendStep,
   compactSession,
   getPlan,
   makePlan,
@@ -16,8 +18,10 @@ import {
   storyboard as boardShots,
 } from '@scene/shared/api/agent';
 import { api } from '../../../common/api';
+import { ApiError } from '@scene/shared/api/client';
+import { changeStep, keptOf, keptWords, settled } from './cardChanges';
 import type { AgentChat } from './chat';
-import { GO, eligible, questionsOf, recount, usedTake } from './shots';
+import { eligible, questionsOf, recount, usedTake } from './shots';
 import type { Retake, Run, RunContext, ServerPlan, Step, Take, Typed } from './types';
 
 export function applyPlan(chat: AgentChat, run: Run, plan: ServerPlan) {
@@ -74,12 +78,18 @@ export function followPlans(chat: AgentChat) {
  *  reserved again. */
 /** `auto`: the page approves it by itself, under the user's permission; refused by the server, it waits for Approve. */
 export async function approve(chat: AgentChat, run: Run, auto = false) {
+  if (run.steps.some((step) => step.updating)) {
+    await settled(run); // a change still on its way: its price first, never an old one
+    if (run.state !== 'proposed') return;
+  }
   const was = run.state;
   chat.working = true;
   chat.halted = false;
   run.state = 'approved';
   run.approvedAt = run.approvedAt || Date.now();
   chat.changed();
+  const fresh = !run.plan; // a plan the studio has not been given yet (or one changed on its card since)
+  let again = false;
   try {
     if (!run.plan) {
       const made = await makePlan({
@@ -91,17 +101,35 @@ export async function approve(chat: AgentChat, run: Run, auto = false) {
       run.plan = made.id;
       void chat.save();
     }
-    const again = run.steps.some((step) => step.job || step.made || step.error);
-    const plan = await startPlan<ServerPlan>(run.plan, again, auto);
+    // made again only what a plan that ran left: never because a change on the card was refused (step.cardError)
+    again =
+      !fresh &&
+      (run.steps.some((step) => step.job || step.made) || ['failed', 'stopped'].includes(run.planState ?? ''));
+    // the total the card showed: the studio prices the plan again and never charges more than that
+    const plan = await startPlan<ServerPlan>(run.plan, again, auto, run.total);
     chat.plans.set(plan.id, plan);
     for (const step of run.steps) if (step.error && !step.made) step.error = null; // tried again
     run.seenPlan = plan;
+    run.limit = null;
     applyPlan(chat, run, plan);
     chat.env.queued();
   } catch (e) {
     chat.working = false;
-    if (auto) run.state = was; // not started by itself: Approve is still there
-    chat.work(run, 'warn', `The plan was not started: ${(e as Error).message}`);
+    if (e instanceof ApiError && e.status === 409 && !again) {
+      // The price went up since the card was priced: the plan waits again, each step priced anew, so what is approved
+      // is a price the user has seen.
+      run.state = 'proposed';
+      run.plan = undefined;
+      run.approvedAt = undefined;
+      chat.work(run, 'warn', `${(e as Error).message} The new price is on the card.`);
+      run.steps.forEach((step, i) => {
+        if (step.settings && step.menu && !step.skipped) void changeStep(chat, run, i, {});
+      });
+    } else {
+      if (auto) run.state = was; // not started by itself: Approve is still there
+      run.limit = limitStopOf(e); // a daily or monthly limit stopped it: Ask for more beside it (Task 6)
+      chat.work(run, 'warn', `The plan was not started: ${(e as Error).message}`);
+    }
   }
   void chat.save();
   chat.changed();
@@ -119,35 +147,6 @@ export async function stopGeneration(chat: AgentChat) {
   chat.changed();
 }
 
-/** Change one step on its card. The server builds it again with the same checks as a planned step, and prices it. */
-export async function changeStep(
-  chat: AgentChat,
-  run: Run,
-  index: number,
-  change: Record<string, unknown>,
-): Promise<void> {
-  const step = run.steps[index];
-  step.updating = true;
-  step.error = null;
-  chat.changed();
-  try {
-    const made = await sendStep<Step>(step, change);
-    run.steps[index] = { ...made, name: step.name, open: step.open };
-    // A shot that starts on this one takes its shape: a different shape would be stretched.
-    if (change.orientation) {
-      for (const [later, other] of run.steps.entries())
-        if (other.after && other.after.step === index && other.menu?.shapes)
-          await changeStep(chat, run, later, { orientation: change.orientation });
-    }
-  } catch (e) {
-    step.error = (e as Error).message;
-  }
-  step.updating = false;
-  recount(run);
-  void chat.save();
-  chat.changed();
-}
-
 export function toggleSkip(chat: AgentChat, run: Run, step: Step) {
   step.skipped = !step.skipped;
   recount(run);
@@ -156,24 +155,37 @@ export function toggleSkip(chat: AgentChat, run: Run, step: Step) {
 }
 
 /** What the user typed under a plan instead of approving it: the plan is set aside and the agent plans again with the
- *  change. A note that only says to go ahead is the Approve button. */
-export function revise(chat: AgentChat, run: Run) {
+ *  change. Never an approval, whatever the words ("ok" here is a change for the agent; Generate approves). A change on
+ *  the card still being priced is waited for, so the settings chosen by hand go with the note. */
+export async function revise(chat: AgentChat, run: Run) {
   const note = String(run.ui.note || '').trim();
   if (!note || chat.busy || chat.working || run.state !== 'proposed') return;
   run.ui.note = '';
-  if (GO.test(note)) {
-    if (run.total <= chat.credits) void approve(chat, run);
-    return;
+  chat.changed();
+  if (run.steps.some((step) => step.updating)) {
+    await settled(run); // the plan still waits meanwhile: its answers are kept, not dropped
+    if (run.state !== 'proposed' || chat.busy) return;
   }
   run.state = 'dismissed';
   run.revised = note;
   void chat.save();
+  // The settings chosen by hand on the card stay, unless the note changes them: the agent is told, and the new plan
+  // is given them again once it comes (useAgentStream, reapply).
+  const keep = keptOf(run, note);
+  const kept = keptWords(keep);
   void chat.send({
-    text: `Change the plan you just proposed (it was not run): ${note}`,
+    text:
+      `Change the plan you just proposed (it was not run): ${note}` +
+      (kept
+        ? `
+
+${kept}`
+        : ''),
     shown: note,
     ids: [],
     parts: [{ text: note }],
     from: run,
+    keep,
   });
 }
 
@@ -239,6 +251,7 @@ function propose(chat: AgentChat, run: Partial<Run> & Pick<Run, 'instruction' | 
     at: Date.now(),
     ui: {},
     llm: null,
+    credit_words: CREDIT_WORDS,
     ...run,
   };
   chat.runs.push(made);
@@ -265,7 +278,7 @@ export async function storyboard(chat: AgentChat, run: Run) {
     propose(chat, {
       instruction: 'Storyboard first',
       reply:
-        `Here are ${made.steps.length} stills, one for each shot, for ${made.total} credits. Approve to draw them, ` +
+        `Here are ${made.steps.length} stills, one for each shot, for ${creditsText(made.total)}. Approve to draw them, ` +
         `then choose the ones to animate.${leftOut(made)}`,
       steps: made.steps,
       rest,
@@ -293,7 +306,7 @@ export async function animate(chat: AgentChat, run: Run) {
       instruction: 'Animate the stills',
       reply:
         `Each still starts its clip: ${made.steps.length} ` +
-        `${made.steps.length === 1 ? 'shot' : 'shots'} for ${made.total} credits. Approve to make them.${leftOut(made)}`,
+        `${made.steps.length === 1 ? 'shot' : 'shots'} for ${creditsText(made.total)}. Approve to make them.${leftOut(made)}`,
       steps: [...made.steps, ...(run.rest || [])],
     });
   } catch (e) {

@@ -2,7 +2,9 @@
 // actions all describe a job with a JobForm and send it through these functions, so a new workflow field, reference
 // slot or pricing input is added in one place. The server still checks and prices what it is sent (studio.create_job).
 
+import type { Priced } from '../credits/credits';
 import { api } from '../../../common/api';
+import { currentOrgRef } from '../../orgs';
 
 export type Choice = { id: string | number; label: string; hint?: string };
 export type Control = {
@@ -63,6 +65,8 @@ export type Workflow = {
   hints: string[];
   replaces?: string[];
   ref_naming?: RefNaming | null;
+  /** The lengths its model makes, as its provider says; `allowed`: only these (Veo: 4, 6 or 8 s). {} when not said. */
+  seconds?: { min?: number; max?: number; allowed?: number[] };
 };
 
 /** One row of GET /api/workflows: one provider model, a workflow of its own ("video/@seedance_2_5"). */
@@ -73,7 +77,7 @@ export type WorkflowRow = {
   description?: string;
   error?: string;
   replaces?: string[];
-  source?: 'generation';
+  source?: 'generation' | 'comfyui'; // comfyui: a workflow run on the studio's own ComfyUI (Zoro)
   provider?: boolean;
   model?: string; // the provider's id of the model
   picture_refs?: number; // how many reference pictures it takes (0: it makes pictures from words only)
@@ -110,9 +114,7 @@ export type JobForm = {
   keep?: { as: string; name: string };
 };
 
-export type Quote = {
-  credits: number;
-  balance: number;
+export type Quote = Priced & {
   text: string;
   minutes?: number;
   choices?: Record<string, Record<string, number>>;
@@ -151,9 +153,15 @@ export const inUse = (slot: Slot, options: Record<string, string>) => matches(sl
 export const pickerEntries = (rows: WorkflowRow[], label: (w: WorkflowRow) => string = (w) => w.title) =>
   rows.map((w) => ({ value: w.id, label: label(w) }));
 
-/** The lengths to offer: 5, 10 and 15 seconds, and the one set now. The server says when a model can't make one. */
-export const lengthChoices = (current: number) =>
-  [...new Set([5, 10, 15, current])].filter((d) => Number.isFinite(d) && d > 0).sort((a, b) => a - b);
+/** The lengths to offer: 5, 10 and 15 seconds, and the one set now. The server says when a model can't make one. A
+ *  model of a few lengths only (`seconds.allowed`: Veo's 4, 6 or 8 s) offers those and nothing else. */
+export const lengthChoices = (current: number, seconds?: Workflow['seconds']) =>
+  seconds?.allowed?.length
+    ? [...seconds.allowed].sort((a, b) => a - b)
+    : [...new Set([5, 10, 15, current])].filter((d) => Number.isFinite(d) && d > 0).sort((a, b) => a - b);
+
+/** Whether a length may be typed in: not for a model of a few lengths only. */
+export const lengthTyped = (seconds?: Workflow['seconds']) => !seconds?.allowed?.length;
 
 const matches = (when: When, options: Record<string, string>) =>
   Object.entries(when).every(([k, v]) => ([] as string[]).concat(v).includes(options[k]));
@@ -196,6 +204,8 @@ export function jobSettings(form: JobForm) {
     seed: seed ? Number(seed) : null,
     clips: form.wf.chain ? form.clips : 1,
     project_id: form.projectId,
+    // with no project: the person's Quick creations in the organization shown now (the server checks they are in it)
+    org: currentOrgRef() || undefined,
     parent: form.parent,
     refs,
     keep: form.keep,
@@ -208,7 +218,7 @@ export const estimate = (form: JobForm) => api<Quote>('/api/estimate', { method:
 /** The warnings of the workflow that apply to these settings ("a 15 s clip at 1080p takes an hour"). */
 export function warningsOf(form: JobForm) {
   const dur = byRole(form.wf, 'duration');
-  const res = byRole(form.wf, 'resolution'); // a workflow with a RESOLUTION field instead of a size (H3 All In One)
+  const res = byRole(form.wf, 'resolution'); // a workflow with a RESOLUTION field instead of a size (MiniMax H3)
   const ctx: Record<string, unknown> = {
     ...form.options,
     resolution: form.resolution ?? (res ? Number(form.values[res.id]) : null),

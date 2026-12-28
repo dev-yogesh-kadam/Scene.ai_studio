@@ -1,0 +1,17 @@
+{
+ "title": "Z-Image Turbo",
+ "description": "Z-Image Turbo, 8 steps: a fast picture.",
+ "pick_when": "A fast draft picture. Needs z_image_turbo_bf16, qwen_3_4b and ae.safetensors on the server.",
+ "capability": "image",
+ "labels": {
+  "57:27:text": "Prompt"
+ },
+ "defaults": {
+  "57:27:text": ""
+ },
+ "hide": [
+  "57:3:steps",
+  "57:3:cfg"
+ ],
+ "output_name": "9.filename_prefix"
+}

@@ -1,4 +1,4 @@
-# Scene.ai in one image: the web studio and admin console (apps/web) and the phone site (apps/mobile) built with Node,
+# Scene.ai in one image: the web studio and admin console (apps/web) built with Node,
 # HyperFrames (motion graphics) with the Chrome it renders in, and Claude Code for the agent, then served by the Python
 # backend from a slim image.
 # Every setting comes from SCENE_* environment variables (the names of backend/scene/config.py's settings); nothing is
@@ -13,12 +13,11 @@ WORKDIR /src
 # The workspaces' package files first, so `npm ci` is cached until a dependency changes.
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
-COPY apps/mobile/package.json apps/mobile/
 COPY packages/shared/package.json packages/shared/
 RUN npm ci --no-audit --no-fund
 COPY apps apps
 COPY packages packages
-RUN npm run build -w apps/web && npm run build -w apps/mobile
+RUN npm run build -w apps/web
 
 # ---------------------------------------------------------------- 2. HyperFrames and its Chrome (motion graphics)
 # motion/'s packages as its lock pins them, and the chrome-headless-shell HyperFrames renders in, fetched here once so
@@ -77,7 +76,6 @@ COPY backend backend
 COPY workflows workflows
 COPY scripts/migrate.py scripts/backfill_embeddings.py scripts/
 COPY --from=web /src/apps/web/dist apps/web/dist
-COPY --from=web /src/apps/mobile/dist apps/mobile/dist
 COPY apps/web/public/fonts apps/web/public/fonts
 COPY --from=motion /usr/local/bin/node /usr/local/bin/node
 COPY --from=motion /app/motion motion

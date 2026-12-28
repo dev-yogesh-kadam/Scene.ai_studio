@@ -8,5 +8,5 @@
   backdrop-filter: var(--blur);
   border: 1px solid var(--line-strong);
   border-radius: 14px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--glass-edge), var(--shadow); /* glass you can see: its hairline of light along the top (C2) */
 }

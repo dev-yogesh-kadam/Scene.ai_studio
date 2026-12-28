@@ -1,9 +1,12 @@
-// A window for the fields of one row of the Pricing section. A number left empty is sent as null.
+// A window for the fields of one row of the Pricing section. A number left empty is sent as null. A field of type
+// 'credits' is typed in credits (one decimal; `decimals: 2` for rates) and sent in stored units (Task 8): saved
+// unchanged, it sends exactly what was stored.
 
 import { useState, type ReactNode } from 'react';
 import { Field } from '../../../common/components/AuthForm';
-import { Modal } from '../../../common/components/Dialog';
+import { DialogHead, Modal } from '../../../common/components/Dialog';
 import { sure } from '../shared/ui';
+import { creditsInput, unitsFromTyped } from '../../../common/creditTyping';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared.module.css';
 import css1 from '../../../common/components/Shared2.module.css';
@@ -13,8 +16,9 @@ const css = classesOf(css0, css1, css2);
 export type EditField = {
   id: string;
   label: string;
-  type: 'text' | 'number' | 'check' | 'choice';
+  type: 'text' | 'number' | 'check' | 'choice' | 'credits';
   hint?: string;
+  decimals?: 1 | 2; // a 'credits' field: decimals a person may type (two for rates)
   choices?: { id: string; label: string }[];
 };
 export type Values = Record<string, unknown>;
@@ -30,18 +34,49 @@ export type Editing = {
 export function EditDialog({ editing, onClose }: { editing: Editing; onClose: () => void }) {
   const { title, about, fields, values, save, remove } = editing;
   const [state, setState] = useState<Values>(() =>
-    Object.fromEntries(fields.map((f) => [f.id, f.type === 'check' ? !!values[f.id] : (values[f.id] ?? '')])),
+    Object.fromEntries(
+      fields.map((f) => [
+        f.id,
+        f.type === 'check'
+          ? !!values[f.id]
+          : f.type === 'credits'
+            ? creditsInput(values[f.id] as number | null | undefined)
+            : (values[f.id] ?? ''),
+      ]),
+    ),
   );
   const [error, setError] = useState('');
   const set = (id: string, value: unknown) => setState((was) => ({ ...was, [id]: value }));
+  const credits = (f: EditField) => {
+    const found = unitsFromTyped(String(state[f.id]), {
+      decimals: f.decimals ?? 1,
+      was: values[f.id] as number | null | undefined,
+    });
+    if (found.error) throw new Error(`${f.label}: ${found.error}`);
+    return found.units;
+  };
   const read = () =>
     Object.fromEntries(
       fields.map((f) => [
         f.id,
-        f.type === 'number' ? (String(state[f.id]).trim() === '' ? null : Number(state[f.id])) : state[f.id],
+        f.type === 'number'
+          ? String(state[f.id]).trim() === ''
+            ? null
+            : Number(state[f.id])
+          : f.type === 'credits'
+            ? credits(f)
+            : state[f.id],
       ]),
     );
-  const run = (work: Promise<unknown>) => work.then(onClose, (e: Error) => setError(e.message));
+  const run = (work: () => Promise<unknown>) => {
+    let started: Promise<unknown>;
+    try {
+      started = work();
+    } catch (e) {
+      started = Promise.reject(e as Error);
+    }
+    return started.then(onClose, (e: Error) => setError(e.message));
+  };
   const control = (f: EditField): ReactNode => {
     if (f.type === 'check')
       return (
@@ -62,9 +97,9 @@ export function EditDialog({ editing, onClose }: { editing: Editing; onClose: ()
           </select>
         ) : (
           <input
-            type={f.type}
-            min={0}
-            step="any"
+            {...(f.type === 'credits'
+              ? { type: 'text', inputMode: 'decimal' as const }
+              : { type: f.type, min: 0, step: 'any' })}
             style={{ width: '100%' }}
             placeholder={f.hint || ''}
             value={String(state[f.id])}
@@ -76,7 +111,7 @@ export function EditDialog({ editing, onClose }: { editing: Editing; onClose: ()
   };
   return (
     <Modal onClose={onClose}>
-      <h2>{title}</h2>
+      <DialogHead title={title} />
       {about && <p className="muted">{about}</p>}
       <div className={css('grid2')}>{fields.filter((f) => f.type !== 'check').map(control)}</div>
       {fields.filter((f) => f.type === 'check').map(control)}
@@ -88,7 +123,7 @@ export function EditDialog({ editing, onClose }: { editing: Editing; onClose: ()
             style={{ marginRight: 'auto' }}
             onClick={() => {
               void sure("Delete this? It can't be undone.").then((yes) => {
-                if (yes) void run(remove());
+                if (yes) void run(remove);
               });
             }}
           >
@@ -98,7 +133,7 @@ export function EditDialog({ editing, onClose }: { editing: Editing; onClose: ()
         <button className="btn" onClick={onClose}>
           Cancel
         </button>
-        <button className="btn primary" onClick={() => void run(save(read()))}>
+        <button className="btn primary" onClick={() => void run(() => save(read()))}>
           Save
         </button>
       </div>

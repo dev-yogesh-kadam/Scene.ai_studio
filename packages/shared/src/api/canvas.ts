@@ -4,13 +4,19 @@
 import { api } from './client';
 
 /** The saved layout of a project's canvas (backend/scene/api/boards.py); `data` is the page's own JSON. */
+/** A saved board and its version (`rev`, counted up by every save). */
 export function getBoard<T>(name: string, project: number | null) {
-  return api<{ data: T | null }>(`/api/boards/${name}?project=${project ?? 0}`);
+  return api<{ data: T | null; rev?: number }>(`/api/boards/${name}?project=${project ?? 0}`);
 }
 
-/** keepalive: the page may be going away (it is closed, or left), and the save must still reach the studio. */
-export function putBoard(name: string, project: number | null, data: unknown, keepalive = false) {
-  return api<{ ok: true }>(`/api/boards/${name}`, { method: 'PUT', keepalive, json: { project, data } });
+/** keepalive: the page may be going away (it is closed, or left), and the save must still reach the studio. `rev`: the
+ *  version this save started from (the canvas): a newer kept one answers 409 and nothing changes. */
+export function putBoard(name: string, project: number | null, data: unknown, keepalive = false, rev?: number) {
+  return api<{ ok: true; rev?: number }>(`/api/boards/${name}`, {
+    method: 'PUT',
+    keepalive,
+    json: rev == null ? { project, data } : { project, data, rev },
+  });
 }
 
 /** Every item of a project, settings and all (`all=1`), the newest first; project 0: everything. */

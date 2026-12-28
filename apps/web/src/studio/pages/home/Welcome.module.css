@@ -1,0 +1,239 @@
+/* Welcome: the whole window, over the studio's frame (above its bars, under its menus and windows). */
+.screen {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px 64px;
+  overflow: hidden;
+  background: var(--bg);
+}
+/* The light falls off toward the edges, so the card reads first. */
+.screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(70% 65% at 50% 50%, color-mix(in srgb, var(--bg) 18%, transparent), var(--bg) 100%),
+    color-mix(in srgb, var(--bg) 26%, transparent);
+  pointer-events: none;
+}
+
+.wall {
+  position: absolute;
+  inset: -30% -20%;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(220px, 1fr));
+  gap: 22px;
+  rotate: -9deg;
+  pointer-events: none;
+}
+.column {
+  display: grid;
+  align-content: start;
+  gap: 22px;
+  animation: home-wall-down 70s linear infinite alternate;
+}
+.column:nth-child(even) {
+  margin-top: -90px;
+  animation-name: home-wall-up;
+  animation-duration: 84s;
+}
+.column img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--radius);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift);
+}
+@keyframes home-wall-down {
+  from {
+    translate: 0 -6%;
+  }
+  to {
+    translate: 0 6%;
+  }
+}
+@keyframes home-wall-up {
+  from {
+    translate: 0 6%;
+  }
+  to {
+    translate: 0 -6%;
+  }
+}
+:root[data-motion='calm'] .column {
+  animation: none;
+}
+/* the computer's own wish is read here too, with any Motion setting (as before the setting came back) */
+@media (prefers-reduced-motion: reduce) {
+  .column {
+    animation: none;
+  }
+}
+
+/* The glass card. */
+.card {
+  position: relative;
+  z-index: 1;
+  width: min(560px, 100%);
+  padding: 32px 28px 24px;
+  text-align: center;
+  background: var(--material);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow);
+}
+.logo {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 16px;
+  display: block;
+}
+.card h1,
+.card h2 {
+  font: 650 clamp(24px, 3vw, 30px) / 1.15 var(--display);
+  letter-spacing: -0.02em;
+  outline: none;
+}
+.line {
+  margin: 10px auto 0;
+  max-width: 44ch;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 22px;
+  text-align: left;
+}
+.create,
+.join {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-height: 112px;
+  padding: 16px;
+  border-radius: var(--radius);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    transform var(--quick-ms) var(--quick),
+    box-shadow var(--quick-ms) var(--quick),
+    background var(--quick-ms) var(--quick);
+}
+.create svg,
+.join svg {
+  width: 20px;
+  height: 20px;
+}
+.create b,
+.join b {
+  font-size: 15px;
+}
+.create span,
+.join span {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.create {
+  border: 1px solid transparent;
+  background: var(--brand);
+  color: var(--on-brand);
+  box-shadow: var(--brand-glow);
+}
+.create:hover {
+  background: var(--brand-hover);
+  box-shadow: var(--brand-glow-hover);
+  transform: translateY(-2px);
+}
+.join {
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+}
+.join span {
+  color: var(--muted);
+}
+.join:hover {
+  background: var(--hover);
+  transform: translateY(-2px);
+}
+:root[data-motion='calm'] .create:hover,
+:root[data-motion='calm'] .join:hover {
+  transform: none;
+}
+.after {
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.after a {
+  color: var(--accent);
+}
+
+/* Settings and signing out stay in reach, quietly, under the card. */
+.corner {
+  position: absolute;
+  z-index: 1;
+  bottom: 18px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  font-size: 13px;
+}
+.corner a,
+.corner button {
+  color: var(--muted);
+  background: none;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+.corner a:hover,
+.corner button:hover {
+  color: var(--text);
+}
+
+/* On All projects, above the older projects: the card alone. */
+.inline {
+  display: grid;
+  place-items: center;
+  margin: 8px 0 28px;
+}
+.inline .card {
+  width: min(640px, 100%);
+  box-shadow: var(--shadow-s);
+}
+
+@media (max-width: 560px) {
+  .choices {
+    grid-template-columns: 1fr;
+  }
+  .create,
+  .join {
+    min-height: 0;
+  }
+  .card {
+    padding: 24px 18px 18px;
+  }
+  .wall {
+    grid-template-columns: repeat(7, minmax(150px, 1fr));
+    gap: 14px;
+  }
+  .column {
+    gap: 14px;
+  }
+}

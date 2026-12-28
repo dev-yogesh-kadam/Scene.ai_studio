@@ -60,7 +60,7 @@ pace, sound), then make one fresh choice so it is yours. For each kind of scene 
 - **Camera:** handheld, eye level, reframing as life happens; interviews framed off-centre, eyeline just off lens.
 - **Pace:** follows life; B-roll of hands, places and details over the voice.
 - **Fresh choice:** a single long observational shot where most would cut.
-- **Studio note:** for a real person's own testimony use the user's voice track and the talking-head workflow; never
+- **Studio note:** for a real person's own testimony use the user's voice track on MiniMax H3 (its lips follow it); never
   invent a real person's words.
 
 ## Mixing genres

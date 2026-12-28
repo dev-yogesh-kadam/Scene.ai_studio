@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>India Map</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+    <script src="india-states.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #0e1420; }
+    </style>
+  </head>
+  <body>
+    <div
+      id="inm-root"
+      data-composition-id="india-map"
+      data-width="1920"
+      data-height="1080"
+      data-start="0"
+      data-duration="8"
+      data-composition-variables='[
+        {"id":"title","type":"string","label":"Title","default":"Where we deliver"},
+        {"id":"subtitle","type":"string","label":"Subtitle","default":"Cities live in 2026"},
+        {"id":"highlight","type":"string","label":"States to fill (comma separated)","default":"Maharashtra, Karnataka"},
+        {"id":"cities","type":"string","label":"Cities to light (comma separated; Name@lat,lon for one not in the list)","default":"Mumbai, Pune, Bengaluru, Delhi"},
+        {"id":"bubbles","type":"string","label":"Bubbles (one per line: City: value)","default":""},
+        {"id":"flows","type":"string","label":"Flows (one per line: From to To, or From → To)","default":""},
+        {"id":"valuePrefix","type":"string","label":"Value prefix","default":""},
+        {"id":"valueSuffix","type":"string","label":"Value suffix","default":""},
+        {"id":"accent","type":"color","label":"Accent","default":"#ff8a3d"},
+        {"id":"land","type":"color","label":"Land","default":"#253047"},
+        {"id":"lines","type":"color","label":"State lines","default":"#3d4a66"},
+        {"id":"background","type":"color","label":"Background","default":"#0e1420"},
+        {"id":"ink","type":"color","label":"Text","default":"#f4f1ea"}
+      ]'
+    >
+      <div id="inm-stage" class="clip" data-start="0" data-duration="8" data-track-index="0">
+        <svg id="inm-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          <g id="inm-states"></g>
+          <g id="inm-flows"></g>
+          <g id="inm-bubbles"></g>
+          <g id="inm-cities"></g>
+        </svg>
+        <div id="inm-head">
+          <h1 id="inm-title">Where we deliver</h1>
+          <p id="inm-subtitle">Cities live in 2026</p>
+        </div>
+        <p id="inm-source">Boundaries: Survey of India</p>
+      </div>
+
+      <style>
+        #inm-root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: "Noto Sans Devanagari", "Mukta", Inter, system-ui, sans-serif; }
+        #inm-stage { position: absolute; inset: 0; }
+        #inm-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+        #inm-head { position: absolute; left: 120px; top: 150px; width: 640px; }
+        #inm-title { font-size: 76px; line-height: 1.05; font-weight: 800; letter-spacing: -0.01em; }
+        #inm-subtitle { margin-top: 22px; font-size: 34px; line-height: 1.3; font-weight: 500; opacity: 0.86; }
+        #inm-source { position: absolute; left: 120px; bottom: 70px; font-size: 22px; opacity: 0.8; }
+        .inm-state { stroke-width: 1.2; stroke-linejoin: round; }
+        .inm-city-label { font-size: 30px; font-weight: 700; paint-order: stroke; stroke-width: 7px; stroke-linejoin: round; }
+        .inm-value { font-size: 26px; font-weight: 700; paint-order: stroke; stroke-width: 6px; }
+      </style>
+
+      <script>
+        (function () {
+          "use strict";
+          var ROOT = document.getElementById("inm-root");
+
+          function readVars() {
+            var out = {};
+            try {
+              JSON.parse(ROOT.getAttribute("data-composition-variables")).forEach(function (d) { out[d.id] = d.default; });
+            } catch (err) {}
+            var hf = window.__hyperframes;
+            var given = hf && typeof hf.getVariables === "function" ? hf.getVariables() : null;
+            if (given && typeof given === "object") {
+              Object.keys(given).forEach(function (k) { if (given[k] !== undefined && given[k] !== null) out[k] = given[k]; });
+            }
+            return out;
+          }
+          var V = readVars();
+          var str = function (v, d) { return typeof v === "string" ? v : v === undefined || v === null ? d : String(v); };
+          var colour = function (v, d) { v = str(v, d).trim(); return /^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla)\([0-9.%,\s\/+-]+\)|[a-z]{3,20})$/.test(v) ? v : d; };
+          var ACCENT = colour(V.accent, "#ff8a3d"), LAND = colour(V.land, "#253047"), LINES = colour(V.lines, "#3d4a66");
+          var BG = colour(V.background, "#0e1420"), INK = colour(V.ink, "#f4f1ea");
+          ROOT.style.background = BG;
+          ROOT.style.color = INK;
+          document.getElementById("inm-title").textContent = str(V.title, "");
+          document.getElementById("inm-subtitle").textContent = str(V.subtitle, "");
+
+          // Names as people write them, matched to the boundary file's (which has diacritics and capitals).
+          var plain = function (s) { return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/&/g, "and").replace(/[^a-z]/g, ""); };
+          var ALIAS = { odisha: "odisha", orissa: "odisha", jk: "jammuandkashmir", jammukashmir: "jammuandkashmir", kashmir: "jammuandkashmir",
+            nctdelhi: "delhi", newdelhi: "delhi", pondicherry: "puducherry", andaman: "andamanandnicobar", andamanandnicobarislands: "andamanandnicobar",
+            uttaranchal: "uttarakhand", dadraandnagarhaveli: "dadraandnagarhavelianddamananddiu", damananddiu: "dadraandnagarhavelianddamananddiu",
+            tamilnadu: "tamilnadu", chhattisgarh: "chhattisgarh" };
+          var stateKey = function (s) { var k = plain(s); return ALIAS[k] || k; };
+
+          // Cities: [longitude, latitude].
+          var CITIES = { mumbai: [72.8777, 19.076], pune: [73.8567, 18.5204], delhi: [77.209, 28.6139], newdelhi: [77.209, 28.6139],
+            bengaluru: [77.5946, 12.9716], bangalore: [77.5946, 12.9716], chennai: [80.2707, 13.0827], kolkata: [88.3639, 22.5726],
+            hyderabad: [78.4867, 17.385], ahmedabad: [72.5714, 23.0225], jaipur: [75.7873, 26.9124], lucknow: [80.9462, 26.8467],
+            kanpur: [80.3319, 26.4499], nagpur: [79.0882, 21.1458], indore: [75.8577, 22.7196], bhopal: [77.4126, 23.2599],
+            surat: [72.8311, 21.1702], patna: [85.1376, 25.5941], vadodara: [73.1812, 22.3072], nashik: [73.7898, 19.9975],
+            aurangabad: [75.3433, 19.8762], chhatrapatisambhajinagar: [75.3433, 19.8762], kolhapur: [74.2433, 16.705], thane: [72.9781, 19.2183],
+            navimumbai: [73.0297, 19.033], panaji: [73.8278, 15.4909], goa: [73.8278, 15.4909], kochi: [76.2673, 9.9312],
+            thiruvananthapuram: [76.9366, 8.5241], coimbatore: [76.9558, 11.0168], madurai: [78.1198, 9.9252], mysuru: [76.6394, 12.2958],
+            mangaluru: [74.856, 12.9141], visakhapatnam: [83.2185, 17.6868], vijayawada: [80.648, 16.5062], bhubaneswar: [85.8245, 20.2961],
+            raipur: [81.6296, 21.2514], ranchi: [85.3096, 23.3441], guwahati: [91.7362, 26.1445], shillong: [91.8933, 25.5788],
+            chandigarh: [76.7794, 30.7333], amritsar: [74.8723, 31.634], ludhiana: [75.8573, 30.901], dehradun: [78.0322, 30.3165],
+            shimla: [77.1734, 31.1048], srinagar: [74.7973, 34.0837], jammu: [74.857, 32.7266], leh: [77.5771, 34.1526],
+            varanasi: [82.9739, 25.3176], agra: [78.0081, 27.1767], prayagraj: [81.8463, 25.4358], gurugram: [77.0266, 28.4595],
+            noida: [77.391, 28.5355], udaipur: [73.7125, 24.5854], jodhpur: [73.0243, 26.2389], rajkot: [70.8022, 22.3039],
+            gangtok: [88.6138, 27.3389], imphal: [93.9368, 24.817], agartala: [91.2868, 23.8315], aizawl: [92.7176, 23.7271],
+            kohima: [94.1086, 25.6751], itanagar: [93.6053, 27.0844], portblair: [92.7265, 11.6234], puducherry: [79.8083, 11.9416],
+            solapur: [75.9064, 17.6599], amravati: [77.7523, 20.9374], kozhikode: [75.7804, 11.2588], tiruchirappalli: [78.7047, 10.7905],
+            gwalior: [78.1828, 26.2183], jabalpur: [79.9864, 23.1815], meerut: [77.7064, 28.9845], ghaziabad: [77.4538, 28.6692],
+            faridabad: [77.3178, 28.4089], dhanbad: [86.4304, 23.7957], jamshedpur: [86.2029, 22.8046], cuttack: [85.8828, 20.4625],
+            siliguri: [88.3953, 26.7271], hubballi: [75.124, 15.3647], belagavi: [74.4977, 15.8497], warangal: [79.5941, 17.9689],
+            guntur: [80.4365, 16.3067], nellore: [79.9865, 14.4426], tirupati: [79.4192, 13.6288], ajmer: [74.6399, 26.4499],
+            kota: [75.8648, 25.2138], bikaner: [73.3119, 28.0229], jalandhar: [75.5762, 31.326], ayodhya: [82.1998, 26.7922] };
+          // A city: its name, or Name@lat,lon for one not in the list.
+          function city(spec) {
+            var s = str(spec, "").trim();
+            if (!s) return null;
+            var at = s.match(/^(.*?)@\s*(-?[0-9.]+)\s*,\s*(-?[0-9.]+)\s*$/);
+            if (at) return { name: at[1].trim(), lonlat: [parseFloat(at[3]), parseFloat(at[2])] };
+            var found = CITIES[plain(s)];
+            return found ? { name: s, lonlat: found } : null;
+          }
+          var list = function (s) { return str(s, "").split(/[,\n]/).map(function (x) { return x.trim(); }).filter(Boolean); };
+          var lines = function (s) { return str(s, "").split(/\n/).map(function (x) { return x.trim(); }).filter(Boolean); };
+          var number = function (s) { var n = parseFloat(String(s).replace(/[^0-9.\-]/g, "")); return isFinite(n) ? n : null; };
+
+          var topo = window.INDIA_STATES;
+          var states = topojson.feature(topo, topo.objects.states).features;
+          var projection = d3.geoMercator().fitExtent([[880, 60], [1840, 1030]], { type: "FeatureCollection", features: states });
+          var path = d3.geoPath(projection);
+          var NS = "http://www.w3.org/2000/svg";
+          var make = function (tag, attrs, parent) {
+            var el = document.createElementNS(NS, tag);
+            Object.keys(attrs).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+            parent.appendChild(el);
+            return el;
+          };
+
+          var wanted = {};
+          list(V.highlight).forEach(function (s) { wanted[stateKey(s)] = true; });
+          var gStates = document.getElementById("inm-states");
+          var shapes = [], lit = [];
+          states.forEach(function (f) {
+            var el = make("path", { d: path(f), class: "inm-state", fill: LAND, stroke: LINES }, gStates);
+            shapes.push(el);
+            if (wanted[stateKey(f.properties.STATE)]) lit.push(el);
+          });
+
+          var gCities = document.getElementById("inm-cities");
+          var gBubbles = document.getElementById("inm-bubbles");
+          var cities = [], taken = [], dots = [];
+          // A city's words read as its own only when they are nearer its dot than any other lit city's.
+          var nearestIsOwn = function (box, xy) {
+            var cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2, mine = Math.hypot(cx - xy[0], cy - xy[1]);
+            return dots.every(function (o) { var d = Math.hypot(o[0] - xy[0], o[1] - xy[1]); return d < 2 || Math.hypot(cx - o[0], cy - o[1]) > mine; });
+          };
+          var clearOf = function (box) { return taken.every(function (t) { return box[2] < t[0] || box[0] > t[2] || box[3] < t[1] || box[1] > t[3]; }); };
+          list(V.cities).forEach(function (spec) {
+            var c = city(spec);
+            if (!c) return;
+            c.xy = projection(c.lonlat);
+            dots.push(c.xy);
+            c.r = 12;
+            taken.push([c.xy[0] - 12, c.xy[1] - 12, c.xy[0] + 12, c.xy[1] + 12]);   // the dot itself
+            cities.push(c);
+          });
+
+          // Bubbles first, so the words go around them. Close cities (Mumbai and Pune) get smaller bubbles: every size
+          // is scaled by one factor until no two overlap (sizes stay in proportion); past a third of their size they
+          // may touch, and the smaller is drawn on top.
+          var rows = lines(V.bubbles).map(function (row) {
+            var at = row.lastIndexOf(":");
+            return at < 0 ? null : { c: city(row.slice(0, at)), v: number(row.slice(at + 1)) };
+          }).filter(function (b) { return b && b.c && b.v !== null && b.v >= 0; });
+          var most = Math.max.apply(null, rows.map(function (b) { return b.v; }).concat([1]));
+          rows.forEach(function (b) { b.xy = projection(b.c.lonlat); b.r = 14 + 56 * Math.sqrt(b.v / most); });
+          var fit = 1;
+          rows.forEach(function (b, i) {
+            rows.slice(i + 1).forEach(function (o) {
+              var d = Math.hypot(b.xy[0] - o.xy[0], b.xy[1] - o.xy[1]);
+              if (b.r + o.r + 6 > d) fit = Math.min(fit, Math.max(0.34, (d - 6) / (b.r + o.r)));
+            });
+          });
+          rows.forEach(function (b) {
+            b.r *= fit;
+            var mine = cities.filter(function (c) { return Math.hypot(c.xy[0] - b.xy[0], c.xy[1] - b.xy[1]) < 2; })[0];
+            if (mine) mine.r = Math.max(mine.r, b.r);
+          });
+          rows.sort(function (p, q) { return q.r - p.r; });
+
+          // A label goes where it overlaps no word placed before it and no other city's bubble: beside its own bubble,
+          // then above or below it, then further out.
+          var others = function (c) {
+            return rows.filter(function (b) { return Math.hypot(c.xy[0] - b.xy[0], c.xy[1] - b.xy[1]) >= 2; })
+              .map(function (b) { return [b.xy[0] - b.r, b.xy[1] - b.r, b.xy[0] + b.r, b.xy[1] + b.r]; });
+          };
+          function place(c) {
+            var w = c.name.length * 17 + 8, h = 36, r = c.r + 8, far = r + 46;
+            var sides = [[r, -6, "start"], [-r, -6, "end"], [0, -r - 6, "middle"], [0, r + 30, "middle"], [r, 30, "start"],
+                         [-r, 30, "end"], [far, -6, "start"], [-far, -6, "end"], [0, -far, "middle"], [0, far + 24, "middle"]];
+            var blocked = others(c);
+            for (var i = 0; i < sides.length; i++) {
+              var s = sides[i], x0 = s[2] === "start" ? c.xy[0] + s[0] : s[2] === "end" ? c.xy[0] + s[0] - w : c.xy[0] + s[0] - w / 2;
+              var box = [x0, c.xy[1] + s[1] - h + 8, x0 + w, c.xy[1] + s[1] + 8];
+              var free = clearOf(box) && nearestIsOwn(box, c.xy) && blocked.every(function (t) { return box[2] < t[0] || box[0] > t[2] || box[3] < t[1] || box[1] > t[3]; });
+              if (free || i === sides.length - 1) { taken.push(box); return s; }
+            }
+          }
+          cities = cities.map(function (c) {
+            var side = place(c);
+            var g = make("g", { transform: "translate(" + c.xy[0].toFixed(1) + "," + c.xy[1].toFixed(1) + ")" }, gCities);
+            var halo = make("circle", { r: 26, fill: ACCENT, opacity: 0 }, g);
+            var dot = make("circle", { r: 9, fill: ACCENT, stroke: BG, "stroke-width": 3 }, g);
+            var label = make("text", { x: side[0], y: side[1], "text-anchor": side[2], class: "inm-city-label", fill: INK, stroke: BG }, g);
+            label.textContent = c.name;
+            return { g: g, halo: halo, dot: dot, label: label };
+          });
+
+          var bubbles = [];
+          rows.forEach(function (b) {
+            var xy = b.xy, r = b.r;
+            var circle = make("circle", { cx: xy[0], cy: xy[1], r: r, fill: ACCENT, "fill-opacity": 0.35, stroke: ACCENT, "stroke-width": 3 }, gBubbles);
+            var words = str(V.valuePrefix, "") + b.v.toLocaleString("en-IN") + str(V.valueSuffix, "");
+            // The value where it overlaps no word: below the bubble, above it, to its left or right, then further out.
+            var w = words.length * 15 + 8, spots = [[0, r + 30, "middle"], [0, -r - 12, "middle"], [-r - 12, 9, "end"], [r + 12, 9, "start"],
+                                                    [0, r + 64, "middle"], [0, -r - 46, "middle"], [-r - 12, 43, "end"], [r + 12, 43, "start"]];
+            var pick = spots[0];
+            for (var i = 0; i < spots.length; i++) {
+              var s = spots[i], x0 = s[2] === "middle" ? xy[0] + s[0] - w / 2 : s[2] === "end" ? xy[0] + s[0] - w : xy[0] + s[0];
+              var box = [x0, xy[1] + s[1] - 26, x0 + w, xy[1] + s[1] + 6];
+              if ((clearOf(box) && nearestIsOwn(box, xy)) || i === spots.length - 1) { pick = s; taken.push(box); break; }
+            }
+            var value = make("text", { x: xy[0] + pick[0], y: xy[1] + pick[1], "text-anchor": pick[2], class: "inm-value", fill: INK, stroke: BG }, gBubbles);
+            value.textContent = words;
+            bubbles.push({ circle: circle, value: value, r: r });
+          });
+
+          var gFlows = document.getElementById("inm-flows");
+          var flows = [];
+          lines(V.flows).forEach(function (row) {
+            var parts = row.split(/\s*→\s*|\s+to\s+/i);
+            var a = city(parts[0]), b = city(parts[1]);
+            if (!a || !b) return;
+            var p = projection(a.lonlat), q = projection(b.lonlat);
+            var mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2, dx = q[0] - p[0], dy = q[1] - p[1];
+            var bend = 0.28, cx = mx - dy * bend, cy = my + dx * bend;
+            var d = "M" + p[0].toFixed(1) + "," + p[1].toFixed(1) + " Q" + cx.toFixed(1) + "," + cy.toFixed(1) + " " + q[0].toFixed(1) + "," + q[1].toFixed(1);
+            var line = make("path", { d: d, fill: "none", stroke: ACCENT, "stroke-width": 4, "stroke-linecap": "round" }, gFlows);
+            var length = line.getTotalLength();
+            line.setAttribute("stroke-dasharray", length);
+            line.setAttribute("stroke-dashoffset", length);
+            var head = make("circle", { r: 8, fill: INK, opacity: 0 }, gFlows);
+            flows.push({ line: line, head: head, length: length });
+          });
+
+          var tl = gsap.timeline({ paused: true });
+          tl.from("#inm-title", { y: 30, opacity: 0, duration: 0.7, ease: "power3.out" }, 0.1)
+            .from("#inm-subtitle", { y: 20, opacity: 0, duration: 0.6, ease: "power3.out" }, 0.3)
+            .from("#inm-source", { opacity: 0, duration: 0.5 }, 0.5)
+            .from(shapes, { opacity: 0, duration: 0.5, stagger: 0.02, ease: "power1.out" }, 0.2);
+          if (lit.length) tl.to(lit, { attr: { fill: ACCENT }, fillOpacity: 0.85, duration: 0.6, stagger: 0.12, ease: "power2.out" }, 1.4);
+          var at = 1.8;
+          cities.forEach(function (c, i) {
+            var t = at + i * 0.25;
+            tl.from(c.dot, { attr: { r: 0 }, duration: 0.4, ease: "back.out(2)" }, t)
+              .fromTo(c.halo, { attr: { r: 9 }, opacity: 0.7 }, { attr: { r: 44 }, opacity: 0, duration: 1.2, ease: "power2.out" }, t)
+              .from(c.label, { opacity: 0, x: 10, duration: 0.45, ease: "power2.out" }, t + 0.1);
+          });
+          at += cities.length * 0.25 + 0.2;
+          bubbles.forEach(function (b, i) {
+            tl.from(b.circle, { attr: { r: 0 }, duration: 0.7, ease: "back.out(1.6)" }, at + i * 0.15)
+              .from(b.value, { opacity: 0, y: 10, duration: 0.4 }, at + i * 0.15 + 0.3);
+          });
+          at += bubbles.length * 0.15 + 0.3;
+          flows.forEach(function (f, i) {
+            var t = at + i * 0.3, o = { p: 0 };
+            tl.to(f.line, { attr: { "stroke-dashoffset": 0 }, duration: 1.2, ease: "power2.inOut" }, t)
+              .to(f.head, { opacity: 1, duration: 0.1 }, t)
+              .to(o, { p: 1, duration: 1.2, ease: "power2.inOut", onUpdate: function () {
+                var pt = f.line.getPointAtLength(o.p * f.length);
+                f.head.setAttribute("cx", pt.x); f.head.setAttribute("cy", pt.y);
+              } }, t);
+          });
+          tl.to({}, { duration: 0.01 }, 7.99);
+          window.__timelines = window.__timelines || {};
+          window.__timelines["india-map"] = tl;
+        })();
+      </script>
+    </div>
+  </body>
+</html>

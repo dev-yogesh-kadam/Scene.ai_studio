@@ -59,5 +59,4 @@ def test_the_answer_is_as_it_was(client):
     item = page["items"][0]
     assert "search" not in item and isinstance(item["settings"], dict) and item["settings"]["prompt"].startswith("a slow")
     assert "search" not in client.get("/api/library/{}".format(item["id"])).json()
-    phone = client.get("/api/mobile/library", params={"q": "chai"}).json()
-    assert [i["name"] for i in phone["items"]] == ["Chai stall"]
+    assert "Chai stall" in [i["name"] for i in client.get("/api/library", params={"q": "chai", "limit": 10}).json()["items"]]

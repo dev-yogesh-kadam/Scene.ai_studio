@@ -1,0 +1,59 @@
+/* The states of a link before its page opens (PlaceGate in place.tsx): centred in the free space, on a phone too. */
+.gate {
+  flex: 1;
+  min-height: min(70vh, 640px);
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  box-sizing: border-box;
+  width: 100%;
+}
+.card {
+  width: min(100%, 460px);
+}
+.loading {
+  width: min(100%, 460px);
+  display: grid;
+  gap: 12px;
+}
+.title {
+  margin: 0;
+  font-size: 22px;
+  color: var(--text);
+}
+/* It takes the focus so a screen reader starts here; it is not a tab stop, so it shows no ring. */
+.title:focus,
+.title:focus-visible {
+  outline: none;
+}
+.text {
+  margin: 0;
+  line-height: 1.5;
+}
+.email {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sent {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-s, 10px);
+  background: var(--accent-soft);
+  color: var(--text);
+  line-height: 1.45;
+}
+.ask {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+.ask textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}

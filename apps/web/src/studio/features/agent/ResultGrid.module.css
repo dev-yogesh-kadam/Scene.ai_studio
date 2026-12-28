@@ -26,6 +26,10 @@ panel has room for. A single picture is larger, but never fills the panel. */
 .result-grid.one .res-tile {
   height: 240px;
 }
+/* the tile cuts what lies outside it (overflow: hidden): the focus ring of what is in it is drawn inside */
+.res-tile :focus-visible {
+  outline-offset: -3px;
+}
 .res-tile.wait {
   display: grid;
   place-items: center;
@@ -55,34 +59,16 @@ panel has room for. A single picture is larger, but never fills the panel. */
   background: none;
   cursor: pointer;
 }
+/* A result is the one media tile (MediaTile.module.css): radius 12, a 2 px lift, no zoom; its buttons are the one
+   button over media. */
 .tile-media img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.25s var(--ease);
-}
-.res-tile:hover .tile-media img {
-  transform: scale(1.03);
 }
 .tile-btn {
   position: absolute;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-  cursor: pointer;
-}
-.tile-btn:hover {
-  background: rgba(0, 0, 0, 0.82);
-}
-.tile-btn :global(.icon) {
-  width: 15px;
-  height: 15px;
 }
 .tile-btn.info {
   left: 6px;
@@ -97,18 +83,11 @@ panel has room for. A single picture is larger, but never fills the panel. */
   right: 6px;
   top: 6px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--quick-ms) var(--quick);
 }
 .res-tile:hover .tile-rate,
 .res-tile:focus-within .tile-rate {
   opacity: 1;
-}
-.tile-rate :global(.icon-btn) {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
 }
 .grid-review {
   display: grid;
@@ -166,8 +145,8 @@ panel has room for. A single picture is larger, but never fills the panel. */
   gap: 4px;
   padding: 3px 8px;
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.62);
-  color: #fff;
+  background: var(--media-chip);
+  color: var(--on-media);
   font: 600 11px/1 var(--sans);
 }
 .clip-badge :global(.icon) {

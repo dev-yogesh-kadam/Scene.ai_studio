@@ -246,8 +246,10 @@ def test_an_approved_plan_is_an_approved_score_on_the_turn_it_was_planned_in(cli
     register(client)
     sender = langfuse_on(client)
     hosted(monkeypatch, client, {"tool": "finish", "reply": "One shot.", "steps": [STEP]})
-    step = client.post("/api/agent/plan", json={"instruction": "a dog in a park"}).json()["steps"][0]
-    made = client.post("/api/agent/plans", json={"steps": [step]}).json()
+    from orgs_help import quick_id
+    project = quick_id(client)   # since 0039 the agent and plans work only in a project: Quick creations, as the page sends
+    step = client.post("/api/agent/plan", json={"instruction": "a dog in a park", "project_id": project}).json()["steps"][0]
+    made = client.post("/api/agent/plans", json={"steps": [step], "project_id": project}).json()
     assert client.post("/api/agent/plans/{}/approve".format(made["id"])).status_code == 200
     approved = scores_of(sender, "approved")
     assert len(approved) == 1 and approved[0]["value"] == 1 and approved[0]["id"] == "plan-approved-{}".format(made["id"])

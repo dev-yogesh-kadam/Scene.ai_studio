@@ -3,15 +3,18 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { openDialog } from '../../../common/components/Dialog';
+import { DialogHead, openDialog } from '../../../common/components/Dialog';
 import { CreditMark, Icon } from '../../../common/components/Icon/Icon';
 import { cx } from '../../../common/cx';
+import { AskForMore } from '../credits/credits';
 import { compactContext } from './actions';
 import type { AgentChat } from './chat';
 import { Fold, WorkRows, glyphsOf } from './Fold';
 import { Chip, Markdown, type OnPick } from './Markdown';
 import { PlanView, Waiting } from './PlanView';
 import { LONG_REPLY, questionsOf, span, spentBy } from './shots';
+import { lineWords, replyWords } from './oldCredits';
+import { creditsText, shownCredits } from '../../../common/format';
 import type { Run, Spent } from './types';
 import f from './Fold.module.css';
 import s from './Message.module.css';
@@ -57,7 +60,7 @@ export function SpendCard({
       {SPEND_KINDS.map(([k, label]) => (
         <div key={k} className={spent[k] ? '' : s.none}>
           <span>{label}</span>
-          <b>{(spent[k] || 0) + ' cr'}</b>
+          <b>{`${shownCredits(spent[k])} cr`}</b>
         </div>
       ))}
     </div>,
@@ -74,39 +77,39 @@ function TurnCost({ chat, run }: { chat: AgentChat; run: Run }) {
     <span
       className={s['turn-cost']}
       tabIndex={0}
-      aria-label={`This turn cost ${spent.total} credits`}
+      aria-label={`This turn cost ${creditsText(spent.total)}`}
       onPointerEnter={show}
       onFocus={show}
       onPointerLeave={() => setOver(null)}
       onBlur={() => setOver(null)}
     >
       <CreditMark />
-      {String(spent.total)}
+      {shownCredits(spent.total)}
       {over && <SpendCard anchor={over} spent={spent} above />}
     </span>
   );
 }
 
-/** A NeuralCore picture named in a reply, opened; an item goes to the canvas. */
+/** A NeuralCore picture named in a reply, opened; an item goes to the canvas (Show on canvas), and a name in a reply
+ *  whose frame is not there opens it large. */
 export function usePick(chat: AgentChat): OnPick {
-  return (table, id) => {
-    if (table === 'item') return chat.env.onFocus(id);
+  return (table, id, how) => {
+    if (table === 'item') return chat.env.onFocus(id, how === 'canvas' ? undefined : { orOpen: true });
     void openDialog(
       (close) => (
         <>
+          <DialogHead title="NeuralCore picture" onClose={() => close()} />
           <div className={css('asset-preview-media')}>
             <img src={`/api/kit/${id}/file`} alt="" />
           </div>
-          <div className={css('asset-preview-words')}>
-            <div className={css('dialog-buttons')}>
-              <button className="btn small primary" onClick={() => close()}>
-                Close
-              </button>
-            </div>
+          <div className={css('dialog-buttons')}>
+            <button className="btn primary" onClick={() => close()}>
+              Close
+            </button>
           </div>
         </>
       ),
-      { className: css('asset-preview') },
+      { size: 'l', label: 'NeuralCore picture' },
     );
   };
 }
@@ -175,13 +178,27 @@ export function Said({
 function Reply({ chat, run, onPick }: { chat: AgentChat; run: Run; onPick: OnPick }) {
   // The newest reply is shown in full; once a newer message is sent, a long one folds under Show more.
   const newest = run === chat.runs[chat.runs.length - 1] && !chat.pending;
-  const long = !newest && (run.reply.length > LONG_REPLY || run.reply.split('\n').length > 10);
+  const reply = replyWords(run); // Studio's own sentences saved before Task 8, in credits
+  const long = !newest && (reply.length > LONG_REPLY || reply.split('\n').length > 10);
   const more = !!run.ui.more;
   return (
     <div className={cx(s['turn-reply'], run.error && 'error')}>
       <div className={cx(s.md, long && !more && s.clamped)}>
-        <Markdown text={run.reply} chips={run.chips || {}} onPick={onPick} />
+        <Markdown text={reply} chips={run.chips || {}} onPick={onPick} />
       </div>
+      {run.out && newest && (
+        // the chat's account ran out: the message is back in the box, to send on the key offered or another model
+        <div className={s['account-out']} data-testid="account-out">
+          {run.out.offer && (
+            <button type="button" className="btn small primary" onClick={() => chat.continueOn(run.out!.offer!.id)}>
+              {`Continue on ${run.out.offer.label}`}
+            </button>
+          )}
+          <button type="button" className="btn small" onClick={() => chat.openModels?.()}>
+            Choose another model
+          </button>
+        </div>
+      )}
       {long && (
         <button type="button" className={s['more-btn']} onClick={() => chat.patch(run.ui, { more: !more })}>
           {more ? 'Show less' : 'Show more'}
@@ -258,24 +275,26 @@ function ContextNote({ chat, run }: { chat: AgentChat; run: Run }) {
   );
 }
 
-/** The words of a reply without the [[item:12]] marks, for copying. */
+/** The words of a reply without the [[item:12]] marks (nor a module link's [[module:12]]), for copying. */
 const plain = (run: Run) =>
-  String(run.reply || '').replace(/\[\[(?:show:)?(item|asset):(\d+)\]\]/g, (_, t: string, n: string) => {
-    const known = (run.chips || {})[`${t}:${n}`];
-    return known?.link ? `${known.name} (${new URL(known.link, location.origin).href})` : known?.name || '';
-  });
+  replyWords(run)
+    .replace(/\[\[(?:show:)?(item|asset):(\d+)\]\]/g, (_, t: string, n: string) => {
+      const known = (run.chips || {})[`${t}:${n}`];
+      return known?.link ? `${known.name} (${new URL(known.link, location.origin).href})` : known?.name || '';
+    })
+    .replace(/\[\[module:(\d+|new)\]\]/g, '');
 
 export function Message({ chat, run }: { chat: AgentChat; run: Run }) {
   const onPick = usePick(chat);
   const [copied, setCopied] = useState(false);
-  const done = run.activity || [];
+  const done = (run.activity || []).map((e) => (e.text ? { ...e, text: lineWords(run, e.text) } : e));
   // Thinking and working are one quiet row above the reply; what the model read and wrote, in tokens, is at its foot.
   const tally = done.filter((e) => e.type === 'activity' && e.icon === 'info');
   const steps = done.filter((e) => !tally.includes(e));
   const lastAny = [...done].reverse().find((e) => e.type === 'activity');
   const lastStep = [...steps].reverse().find((e) => e.type === 'activity');
   const onlyThought = steps.length === 1 && steps[0].type === 'thought';
-  const after = run.work || [];
+  const after = (run.work || []).map((w) => ({ ...w, text: lineWords(w.credit_words ? w : run, w.text) }));
   return (
     <div className={s.turn}>
       <Said chat={chat} run={run} onPick={onPick} />
@@ -307,6 +326,12 @@ export function Message({ chat, run }: { chat: AgentChat; run: Run }) {
       {run === chat.runs[chat.runs.length - 1] && <ContextNote chat={chat} run={run} />}
       {questionsOf(run).length > 0 && <Asked chat={chat} run={run} />}
       {run.steps.length > 0 && <PlanView chat={chat} run={run} />}
+      {run.limit && run === chat.runs[chat.runs.length - 1] && (
+        // a daily or monthly limit stopped this message or its plan's approval (Task 6)
+        <div className={s['account-out']} data-testid="agent-limit-stop">
+          <AskForMore stop={run.limit} />
+        </div>
+      )}
       {after.length > 0 && (
         <Fold
           chat={chat}

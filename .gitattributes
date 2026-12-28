@@ -1,1 +1,4 @@
 *.sh text eol=lf
+# Files whose SHA-256 the library lock pins (motion/library.lock.json "own"): kept byte for byte, never given
+# CRLF on checkout, so every copy (live too) holds the bytes the lock names.
+motion/library/items/** -text

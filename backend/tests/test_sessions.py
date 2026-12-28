@@ -76,13 +76,13 @@ def test_a_tabs_messages_go_on_in_one_session_that_is_recorded_and_compacted(cli
 
     compacted, renamed = [], []
 
-    async def compact(s, thread):
+    async def compact(s, thread, account=None):
         compacted.append(thread["id"])
         thread["record"]("compact", "Compacted the context (manual)", {"pre_tokens": thread["size"], "post_tokens": 30_000})
         thread["size"] = 30_000
         return 30_000
 
-    async def rename(s, thread, title):
+    async def rename(s, thread, title, account=None):
         renamed.append(title)
 
     monkeypatch.setattr(brain, "ask_with_tools", ask_with_tools)

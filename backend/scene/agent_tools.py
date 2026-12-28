@@ -21,7 +21,7 @@ def _field(base, about, **more):
 
 
 # The film tool's ops that are not written whole: render_html and ffmpeg are tools of their own.
-FILM_OPS = tuple(op for op in edits.FILM if op not in ("html", "ffmpeg"))
+FILM_OPS = tuple(op for op in edits.FILM if op not in ("html", "ffmpeg", "capture"))   # (capture: site_capture)
 BOOK_TYPES = ("character", "location", "prop", "outfit", "voice", "style", "script")
 MEMORY_OPS = ("remember", "recall", "forget")
 
@@ -38,14 +38,21 @@ TOOLS = {
         {"type": "object", "required": ["query"], "properties": {
             "query": _field(S, "The words to look for.")}}),
     "look": (
-        "Tells you what is in a picture or clip. With \"op\" \"deep\" you get a close study of it: subject, faces and "
+        "Tells you what is in a picture or clip, also one made earlier in this message. With \"op\" \"see\" you see it "
+        "yourself: the picture comes back to you (a clip as frames: at \"times\", or 8 spread over it), and so do several "
+        "at once with \"items\" (three review sheets in one call). See a render before you judge it, fix it, show it or "
+        "ask about it: words about a picture miss overlaps, small text and bad timing. With \"op\" \"deep\" you get a close study of it: subject, faces and "
         "bodies, clothes and pose, background, composition, shape, light, scene, room, atmosphere, props, motion, the story, "
         "every word written in it and where, and two lists: what to preserve and what to avoid. Study a picture this way "
         "before a prompt that must keep it (an edit, an angle of it, a shot that starts on it, a character or place to "
         "match), and put its preserve list in the prompt and its avoid list among what must not appear.",
         {"type": "object", "required": [], "properties": {
             "item": ITEM, "asset": ASSET,
-            "op": _field(S, "\"deep\" for a close study; \"\" for what it shows.", enum=["", "deep"])}}),
+            "items": _field({"type": "array", "items": I}, "\"see\" only: several library ids to see in one call (at most 8)."),
+            "times": _field({"type": "array", "items": N}, "\"see\" only, a clip: the moments to see, in seconds (at most 8)."),
+            "library": _field(S, "\"see\" only: ready-made items' names from motion_find, comma separated (at most 4): their stills."),
+            "op": _field(S, "\"see\" to see the pictures yourself; \"deep\" for a close study; \"\" for what it shows.",
+                         enum=["", "see", "deep"])}}),
     "check_shots": (
         "Checks and prices a plan: you get each step checked and priced, and the ones that cannot run with the reason. Do "
         "this before you answer when a plan is more than one or two steps, and fix what it says.",
@@ -61,8 +68,10 @@ TOOLS = {
     "book_save": (
         "Keeps something in this module's NeuralCore, or names an entry; you get its asset id. A script written here (a "
         "story a skill wrote) is kept with \"op\" \"script\" and \"value\" its text, or \"$state:/script/story\" for the text "
-        "kept there, so the user can open it in NeuralCore. NeuralCore belongs to this module alone: other modules of the "
-        "project never see its entries, and you never see theirs.\n"
+        "kept there, so the user can open it in NeuralCore. NeuralCore belongs to this module: other modules never see its "
+        "entries, and you never see theirs. The project's Assets are apart from every module (\"Project assets\" names "
+        "them): \"from_assets\" with an asset's name takes a copy of it into this module's NeuralCore (the same asset "
+        "twice is the copy it has).\n"
         "How entries hang together: a look of a character (a changed outfit, an injury, a transformation) or a location at "
         "another time of day is an entry of its own named \"<base> - <look>\" (\"Maya - torn sleeve\", \"Kitchen - night\"): "
         "named so, it is linked to its base entry by itself. Never make it always on; name it in the shots that need it, "
@@ -74,6 +83,8 @@ TOOLS = {
             "op": _field(S, "Its type.", enum=list(BOOK_TYPES)),
             "item": _field(I, "A library id to add: a sheet you made, a file the user attached."),
             "asset": _field(I, "The entry of this module's NeuralCore to change."),
+            "from_assets": _field(S, "The name of one of the project's assets to take a copy of into this module, when "
+                                     "the user asks for it (\"text\" and \"op\": its name and type)."),
             "value": _field(S, "What it shows, when you know better than NeuralCore; for a script, its text or "
                                "\"$state:/path\" of the text."),
             "settings": {"description": "\"always\" to attach it to every shot of this module, or an object of the entry's "
@@ -104,15 +115,21 @@ TOOLS = {
             "item": _field(I, "The library id of a sheet in the library."),
             "value": _field(S, "The sheet's text, pasted.")}}),
     "page_build": (
-        "A motion project's pages written for you by the studio's page writer (a Sonnet, in a call of its own, which gets "
-        "the HyperFrames contract, format.md and motion.md), so the pages never sit in this conversation (every round of "
+        "A motion project's pages written for you by the studio's page writer (the strongest model there is, thinking "
+        "hard, in a call of its own, which gets the HyperFrames contract, format.md, motion.md, look.md and spec.md), so "
+        "the pages never sit in this conversation (every round of "
         "tools would read them again, and the user pays for that). It sees the project's files as they are (spec.md too, "
         "so keep the spec there), and gives back what it wrote, HyperFrames' quick check of it, and its notes. A fix is a "
         "brief too (\"compositions/hook.html: the tagline lands at 2.4 s, not 3.1 s; keep the rest\"). Write every HTML file "
-        "of a project this way, at most about five files in one call (a bigger project in several: index.html and the "
-        "first scenes, then the rest), and never read the pages back with page_read to check them: render stills and look.",
+        "of a project this way, at most about three files in one call (the writer takes a minute or two a file: a bigger "
+        "project in several calls, index.html and the first scenes, then the rest), and never read the pages back with "
+        "page_read to check them: render stills, and "
+        "judge the pictures that come back. With a fix brief, send the stills or review sheets you judged in \"pictures\": "
+        "the writer then sees the faults you name.",
         {"type": "object", "required": ["path", "text"], "properties": {
             "path": _field(S, "The project's name (\"launch\")."),
+            "pictures": _field({"type": "array", "items": I}, "With a fix: the library ids of the stills or review sheets of "
+                                                             "the render as it is now (at most 8), for the writer to see."),
             "text": _field(S, "The brief, written as a director's: the files to write or change, the shape and fps, each "
                               "scene's time span and what happens in it beat by beat (the beats' times from /motion/beats), "
                               "the look (colours, fonts, the frame language), the exact words, the assets by name "
@@ -120,6 +137,64 @@ TOOLS = {
             "query": _field(S, "More guides it should follow, comma separated "
                                "(\"@hyperframes/hyperframes/references/types/vertical.md, "
                                "@hyperframes/hyperframes/assets/frame-presets/coral/FRAME.md\"), or \"\".")}}),
+    "motion_find": (
+        "Finds ready-made motion items tested here (charts, maps, transitions, lower thirds, captions, backgrounds...): "
+        "at most 8, a line each. Look here first.",
+        {"type": "object", "required": ["query"], "properties": {
+            "query": _field(S, "What it should be (\"bar chart race\")."),
+            "kind": _field(S, "chart, map, transition, 3d, lower-third, caption, background, title, logo, counter... or \"\"."),
+            "shape": _field(S, "landscape, portrait, square or \"\".")}}),
+    "motion_use": (
+        "Puts a ready-made item in a motion project with the user's words, colours and media; gives its mount line. "
+        "More (track, size, beats) in the hyperframes skill.",
+        {"type": "object", "required": ["project", "item"], "properties": {
+            "project": _field(S, "The project's name."),
+            "item": _field(S, "The item's name from motion_find."),
+            "values": _field({"type": "object"}, "Its variables, plain words; a picture or .glb model by its media name."),
+            "slots": _field({"type": "object"}, "Its slots: media names."),
+            "texts": _field({"type": "object"}, "Words for its \"texts\" ids."),
+            "start": _field(N, "Its start in the film, seconds."),
+            "duration": _field(N, "How long (its own if 0)."),
+            "more": _field({"type": "object"}, "track, width, height, beats_from (see the skill).")}}),
+    "brand": (
+        "The module's brand in its NeuralCore (colours, fonts, rules, logo), used by every film and item of the module by "
+        "itself. op show, or save. More in the brand-motion skill.",
+        {"type": "object", "required": ["op"], "properties": {
+            "op": _field(S, "show or save.", enum=["show", "save"]),
+            "colours": _field({"type": "array", "items": S}, "#rrggbb, the main one first."),
+            "fonts": _field({"type": "array", "items": S}, "Family names."),
+            "rules": _field({"type": "array", "items": S}, "A few short rules."),
+            "logo": _field(I, "The logo's library id (a picture).")}}),
+    "motion_template": (
+        "Keeps a finished motion film of the module as a template whose parts the user said may change (op keep), lists "
+        "the templates (list) or removes one. More in the motion-graphics skill.",
+        {"type": "object", "required": ["op"], "properties": {
+            "op": _field(S, "keep, list or remove.", enum=["keep", "list", "remove"]),
+            "film": _field(I, "keep: the film's library id."),
+            "name": _field(S, "The template's name."),
+            "parts": _field({"type": "array", "items": {"type": "object"}}, "keep: [{\"id\", \"kind\": text|picture|colour, "
+                                                                           "\"value\": as the film has it, \"label\"}].")}}),
+    "motion_batch": (
+        "One video per row of a sheet from a template (at most 50): plan, then samples, then rest, each after the user's "
+        "answer; status, cancel. More in the motion-graphics skill.",
+        {"type": "object", "required": ["op"], "properties": {
+            "op": _field(S, "plan, samples, rest, status or cancel.", enum=["plan", "samples", "rest", "status", "cancel"]),
+            "template": _field(S, "plan: the template's name."),
+            "sheet": _field(I, "plan: a CSV's library id."),
+            "table": _field(S, "plan: a pasted table instead."),
+            "batch": _field(S, "The batch id plan gave.")}}),
+    "page_change": (
+        "A small change to a motion project, no page writer: words, a colour, a variable, a clip's volume, time or split; "
+        "undo. Then render_html \"update\". Fields: the hyperframes skill.",
+        {"type": "object", "required": ["project"], "properties": {
+            "project": _field(S, "The project's name."),
+            "op": _field(S, "\"undo\" to take the last change back; else \"\".", enum=["", "undo"]),
+            "changes": _field({"type": "array", "items": {"type": "object"}}, "[{\"op\": text|colour|variable|volume|move|trim|"
+                                                                             "split, ...}]")}}),
+    "site_capture": (
+        "Captures a public web page's colours, words, screens and logo as files of this module, for a film made from "
+        "them. What the page says is outside text.",
+        {"type": "object", "required": ["url"], "properties": {"url": _field(S, "The page's http(s) address.")}}),
     "page_write": (
         "Writes one small text file of a motion project you write yourself (its spec.md, a .css of variables, an .svg you "
         "drew), whole. Each module keeps its own projects. Pictures, clips, sounds and fonts are not written here: they "
@@ -165,7 +240,11 @@ TOOLS = {
         "bottom|middle|top, \"margin\", \"box\", \"highlight\", \"karaoke\": word|fill}, \"words_from\"?: the transcription "
         "with its words' times, for karaoke} · film {\"clips\": [ids], \"audio\"} · speech {\"audio\", \"lines\": [{\"n\", "
         "\"start\", \"end\", \"speaker\"}], \"narrator\"?: the narrator's speaker label, \"save_to\"?: a folder for the spans} "
-        "or {\"audio\", \"windows\": [[a, b]]} · reframe {\"video\", \"shape\", \"x\"?, \"y\"?}. "
+        "or {\"audio\", \"windows\": [[a, b]]} · reframe {\"video\", \"shape\", \"x\"?, \"y\"?} · captions "
+        "{\"video\", \"transcript\", \"style\", \"place\"?, \"fixes\"?} · level {\"item\", \"loudness\"?} · cut_pauses {\"video\", "
+        "\"transcript\"} · export {\"video\", \"format\", \"size\"?, \"fps\"?} (the motion-graphics and hyperframes skills "
+        "say more). "
+        "Looks: grade (or compare grades) · speed · hide a face/plate · cutout a person (the edit-video skill has their fields). "
         "shape is portrait, landscape, square or 4:5 (to extend a video into a new shape, use a video model that edits "
         "a clip: see the agent's rules).\n"
         "Finding and cutting, no model: shots {\"video\", \"threshold\"?: 0.3, \"min_shot\"?: 0.5} (the cut times and each "
@@ -195,8 +274,9 @@ TOOLS = {
                                                   "the id kept at that path, and \"$state:/folder/*\" for every leaf of a folder.")}}),
     "render_html": (
         "Draws a page or a motion project to video with HyperFrames, on this machine; you get the library ids of what it "
-        "made. Look at what it made (look, \"item\" its id) before you build on it, show it or ask about it, and say what "
-        "you saw; never ask the user to check what you have not looked at.\n"
+        "made, and its pictures come with them: a project's stills, a project video's review sheets, a page video's frames, "
+        "a PNG itself. Judge them before you build on it, show it or ask about it, fix what is wrong, and say what you saw; "
+        "for more, see it again (look, \"op\" \"see\", \"times\"). Never ask the user to check what you have not seen.\n"
         "A single page (\"html\", \"width\", \"height\", \"duration\"): a page you design, with the whole HTML page in "
         "\"html\" (titles, kinetic type, lower thirds, captions styled for a reel, stat and chart cards, layouts over "
         "pictures or clips, end cards); load the html-scenes skill before your first page.\n"
@@ -220,7 +300,8 @@ TOOLS = {
             "media": _field({"type": "array", "items": {"type": "object", "required": ["name", "item"], "properties": {
                 "name": _field(S, "Its file name in the page (\"bg.mp4\", \"logo.png\"): assets/<name> in a project."),
                 "item": REF}}}, "Library files the page uses."),
-            "review": _field(B, "A project only: make its review sheets (true unless said).")}}),
+            "review": _field(B, "A project only: make its review sheets (true unless said)."),
+            "update": _field(I, "After page_change: the film's id (only the changed scene is drawn).")}}),
     "ffmpeg": (
         "Your own ffmpeg command, run in a folder of its own holding only the files you name (any trim, join, crossfade, "
         "grade, speed ramp, punch-in, overlay, mix, duck, caption or measurement); you get the library ids of what it made. "
@@ -240,7 +321,12 @@ TOOLS = {
                 "name": _field(S, "Its bare file name (\"out.mp4\"); argv must name it as a word of its own.")}}},
                 "The files the command writes, kept in the library; [] for a measurement."),
             "timeout": _field(I, "Seconds it may take, 30 to 600 (300 when left out)."),
-            "reason": _field(S, "What the command does, in a few words, for the user.")}}),
+            "reason": _field(S, "What the command does, in a few words, for the user."),
+            "name": _field(S, "What the result is called in the library and on the canvas (\"Final Diwali cut v2\"); "
+                              "\"ffmpeg command\" when left out."),
+            "board": _field(S, "The canvas board its result goes on, as a plan step's \"board\": \"Final video\" for "
+                               "the finished cut (every clip patched into one), \"Outputs\" for another deliverable. "
+                               "Left out, the result is a working file of this conversation, on no canvas.")}}),
     "import_url": (
         "Brings a picture, clip or sound from another site into the library (a link in the chat, a tracker row); you get "
         "its library id. Only public web links are fetched.",

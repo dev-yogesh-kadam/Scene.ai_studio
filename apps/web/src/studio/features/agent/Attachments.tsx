@@ -250,7 +250,7 @@ export const MessageBox = forwardRef<BoxHandle, Props>(function MessageBox(
               tabIndex={-1}
               onClick={() => removeChip(p.id)}
             >
-              ×
+              <Icon name="close" />
             </button>
           </span>
         ),

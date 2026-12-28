@@ -9,6 +9,7 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['src/test-setup.ts'],
-    css: { modules: { classNameStrategy: 'non-scoped' } },
+    // a stylesheet read as text (?raw: the type-ramp check) keeps its words; every other stylesheet is left out
+    css: { include: [/\.css\?raw$/], modules: { classNameStrategy: 'non-scoped' } },
   },
 });

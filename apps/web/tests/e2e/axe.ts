@@ -6,8 +6,11 @@ import { appendFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 
-export async function axe(page: Page, what: string) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
+/** `exclude`: selectors left out of the check (a part another test checks). */
+export async function axe(page: Page, what: string, exclude: string[] = []) {
+  const builder = new AxeBuilder({ page });
+  for (const selector of exclude) builder.exclude(selector);
+  const { violations } = await builder.analyze();
   if (process.env.AXE_LOG)
     for (const v of violations)
       appendFileSync(

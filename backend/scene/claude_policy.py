@@ -36,7 +36,7 @@ TOOL = re.compile(r"[A-Za-z0-9_-]{1,128}")
 BOOL, VALUE, MANY = "bool", "value", "many"
 FLAGS = {
     "-p": BOOL, "--print": BOOL, "--verbose": BOOL, "--strict-mcp-config": BOOL, "--disable-slash-commands": BOOL,
-    "--no-session-persistence": BOOL,
+    "--no-session-persistence": BOOL, "--fork-session": BOOL, "--include-partial-messages": BOOL,
     "--input-format": VALUE, "--output-format": VALUE, "--model": VALUE, "--effort": VALUE, "--max-turns": VALUE,
     "--settings": VALUE, "--json-schema": VALUE, "--resume": VALUE, "--setting-sources": VALUE,
     "--system-prompt-file": VALUE,   # only to a file in the run's own folder (parse)

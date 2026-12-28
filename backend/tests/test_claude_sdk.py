@@ -20,6 +20,10 @@ from scene.agent import Agent, AgentBusy, AgentError, ContextLost
 sdk = pytest.importorskip("claude_agent_sdk")
 from mcp import types as mcp_types   # noqa: E402  (the SDK's own dependency)
 
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
 REAL_CONVERSE = claude.converse   # the client fixture plays converse with a fake; a test here may put the real one back
 PLAN = {"thought": "", "reply": "", "steps": [], "direction": "", "question": None}
 
@@ -81,7 +85,7 @@ def fake_sdk(monkeypatch):
 @pytest.fixture
 def forgotten(monkeypatch):
     gone = []
-    monkeypatch.setattr(claude, "forget", lambda s, session: gone.append(session))
+    monkeypatch.setattr(claude, "forget", lambda s, session, account=None: gone.append(session))
     return gone
 
 
@@ -198,12 +202,21 @@ def test_an_old_sessions_film_ops_get_through_to_film_and_are_answered(fake_sdk)
     assert film[1]["properties"]["op"].get("enum") is None
 
 
+def give_api_key(client, secret="sk-ant-test-key-0001"):
+    """An Anthropic API key in the test studio's registry: the account of a member's chats (claude_accounts.py)."""
+    from scene.providers import registry
+    db = client.app.state.db
+    anthropic = next(r for r in registry.providers(db) if r["kind"] == "anthropic")
+    return registry.add_key(db, anthropic["id"], secret, "Test key", status="ok")
+
+
 def test_an_old_session_film_html_through_the_plan_endpoint_is_told_its_new_tool(client, fake_sdk):
     """The whole path with the real converse: the plan endpoint, the studio's tools, the SDK's MCP server."""
     from test_api import register
     made, scripts = fake_sdk
     claude.converse = REAL_CONVERSE   # the client fixture puts it back as it was when the test ends
     register(client)
+    give_api_key(client)   # a member's chats run on an API key: a Claude subscription serves only its owner
     scripts.append([init("s-1"), Call("film", {"op": "html", "settings": {}}), Call("film", {"op": "page", "settings": {}}),
                     result(dict(PLAN, reply="Done.", claims_making=False, wants_sound=False, go_ahead=False))])
     plan = client.post("/api/agent/plan", json={"instruction": "make a title card", "run": "tab1"}).json()
@@ -232,6 +245,30 @@ def test_a_compaction_in_the_middle_of_a_turn_is_told(fake_sdk):
     asyncio.run(ask(brain(), thread=thread))
     assert thread["compacted"] == 3 and story == [("compact", {"trigger": "auto", "pre_tokens": 900_000, "post_tokens": 20_000})]
     assert made[0].options.resume == "s-1"
+
+
+def test_a_conversation_goes_on_in_one_session_across_opus_5_5_and_5_6_and_back(fake_sdk):
+    """Pro (Opus 5.5, medium), then Ultra (Opus 5.6, high), then Pro again in one tab: each switch opens Claude Code
+    again with the new model and effort, resuming the same session, and the conversation goes on."""
+    made, scripts = fake_sdk
+    scripts += [[init("s-1"), result(dict(PLAN, reply="One."))], [result(dict(PLAN, reply="Two."))],
+                [result(dict(PLAN, reply="Three."))]]
+    b = Agent("", [dict(brain().services["claude"], models=["claude-opus-5-5", "claude-opus-5-6"])])
+    thread = {"key": "1:tab1:0", "id": None}
+    replies = []
+    for model, effort in [("claude/claude-opus-5-5", "medium"), ("claude/claude-opus-5-6", "high"),
+                          ("claude/claude-opus-5-5", "medium")]:
+        token = claude.EFFORT.set(claude.chosen_effort(model, effort))
+        try:
+            replies.append(asyncio.run(b.ask_with_tools("You plan.", "go", ["w"], {}, model=model, thread=thread))["reply"])
+        finally:
+            claude.EFFORT.reset(token)
+        assert thread["id"] == "s-1" and thread["key"] == "1:tab1:0"
+    assert replies == ["One.", "Two.", "Three."]
+    assert [(c.options.model, c.options.effort, c.options.resume) for c in made] == [
+        ("claude-opus-5-5", "medium", None), ("claude-opus-5-6", "high", "s-1"), ("claude-opus-5-5", "medium", "s-1")]
+    assert made[0].closed and made[1].closed and not made[2].closed   # the program before each switch was shut
+    assert [len(c.sent) for c in made] == [1, 1, 1]
 
 
 @pytest.mark.parametrize("error, raised, words", [
@@ -383,33 +420,127 @@ def test_a_tab_in_the_middle_of_a_message_is_never_closed_to_make_room(fake_sdk,
     assert tabs[0] in claude.live and tabs[1] not in claude.live and made[1].closed and not made[0].closed
 
 
+# ---------------------------------------------------------------- how many at once (Task 18: 6 calls, 10 open chats)
+
+def test_the_numbers_of_at_once():
+    assert (claude.PARALLEL, claude.LIVE, claude.ONEOFF_LIVE) == (6, 10, 2)
+
+
+def test_six_calls_answer_together_and_the_seventh_waits_its_turn(fake_sdk, monkeypatch):
+    monkeypatch.setitem(guardrails._seen, "guard_sessions_per_user", 50)   # one user's tabs here: the studio's limit is tested
+    made, scripts = fake_sdk
+    b = brain()
+    tabs = ["1:tab{}:0".format(n) for n in range(claude.PARALLEL + 1)]
+    answering, most, release = [0], [0], None
+
+    async def busy():   # a call being answered: how many answer now, then wait for the test
+        answering[0] += 1
+        most[0] = max(most[0], answering[0])
+        await release.wait()
+        answering[0] -= 1
+    for n in range(len(tabs)):
+        scripts.append([init("s-{}".format(n)), busy, result(dict(PLAN, reply="ok"), session="s-{}".format(n))])
+
+    async def go():
+        nonlocal release
+        release = asyncio.Event()
+        asked = [asyncio.ensure_future(ask(b, thread={"key": key, "id": None})) for key in tabs]
+        await asyncio.sleep(0.3)
+        now = (answering[0], claude.RUNNING["answering"], sum(len(c.sent) for c in made))
+        release.set()
+        return now, await asyncio.gather(*asked)
+    now, answers = asyncio.run(go())
+    assert now == (6, 6, 6)   # the seventh is not even sent: it waits for a place
+    assert most[0] == 6 and [a["reply"] for a in answers] == ["ok"] * 7 and claude.RUNNING["answering"] == 0
+
+
+@pytest.mark.parametrize("limit, most_at_once", [(2, 2), (4, 4), (8, 6), (None, 6)])
+def test_an_account_with_a_lower_limit_keeps_it(limit, most_at_once):
+    account = {"kind": "subscription", "id": 7, "config_dir": "acct-7", "limit": limit, "refused": ""}
+    running, most = [0], [0]
+
+    async def one(release):
+        async with claude.answering(account):
+            running[0] += 1
+            most[0] = max(most[0], running[0], claude.running_on(account))
+            await release.wait()
+            running[0] -= 1
+
+    async def go():
+        release = asyncio.Event()
+        calls = [asyncio.ensure_future(one(release)) for _ in range(9)]
+        await asyncio.sleep(0.1)
+        now = running[0]
+        release.set()
+        await asyncio.gather(*calls)
+        return now
+    assert asyncio.run(go()) == most_at_once and most[0] == most_at_once and claude.running_on(account) == 0
+
+
+def test_an_eleventh_open_chat_closes_the_oldest_idle_one_never_one_answering(fake_sdk, monkeypatch):
+    monkeypatch.setitem(guardrails._seen, "guard_sessions_per_user", 50)   # one user's tabs here: the studio's limit is tested
+    made, scripts = fake_sdk
+    b = brain()
+    tabs = ["1:tab{}:0".format(n) for n in range(claude.LIVE)]
+    for n in range(len(tabs)):
+        scripts.append([init("s-{}".format(n)), result(dict(PLAN, reply="ok"), session="s-{}".format(n))])
+    release, started = None, None
+
+    async def busy():   # the oldest tab answering its next message
+        started.set()
+        await release.wait()
+
+    async def go():
+        nonlocal release, started
+        release, started = asyncio.Event(), asyncio.Event()
+        for key in tabs:
+            await ask(b, thread={"key": key, "id": None})
+        assert len(claude.live) == claude.LIVE and not any(c.closed for c in made)   # ten stay open
+        scripts.append([busy, result(dict(PLAN, reply="still here"), session="s-0")])
+        answering = asyncio.ensure_future(ask(b, thread={"key": tabs[0], "id": "s-0"}))
+        await started.wait()
+        scripts.append([init("s-new"), result(dict(PLAN, reply="new"), session="s-new")])
+        opened = await ask(b, thread={"key": "1:new:0", "id": None})
+        shut = (tabs[0] in claude.live, tabs[1] in claude.live, made[0].closed, made[1].closed)
+        release.set()
+        return opened, shut, await answering
+    opened, shut, answered = asyncio.run(go())
+    assert opened["reply"] == "new" and answered["reply"] == "still here"
+    assert shut == (True, False, False, True)   # the oldest (answering) stays; the oldest idle one is closed
+    assert len(claude.live) == claude.LIVE
+
+
 # ---------------------------------------------------------------- what Claude Code not answering means: one function
 
 LIMITS = {"status": "rejected", "resetsAt": 1793183400}
 
 
-@pytest.mark.parametrize("said, more, kind, words", [
-    ("Claude AI usage limit reached|1793183400", {}, claude.Busy, "usage limit"),
-    ("You're out of extra usage · resets 5pm", {}, claude.Busy, "usage limit"),
-    ("API Error: 529 {\"type\":\"overloaded_error\"}", {}, claude.Busy, "usage limit"),
-    ("Request failed with status code 429", {}, claude.Busy, "usage limit"),
-    ("", {"limits": LIMITS}, claude.Busy, "until"),
-    ("Something went wrong.", {"status": 429}, claude.Busy, "usage limit"),
-    ("Something went wrong.", {"kind": "rate_limit"}, claude.Busy, "usage limit"),
-    ("No conversation found with session ID: 0f1e", {}, claude.Lost, "gone"),
-    ("Invalid API key · Please run /login", {}, claude.Failed, "not signed in"),
-    ("OAuth token has expired. Please obtain a new token or refresh your existing token.", {}, claude.Failed, "not signed in"),
-    ("Failed to authenticate. API Error: 401", {}, claude.Failed, "not signed in"),
-    ("Something went wrong.", {"status": 401}, claude.Failed, "not signed in"),
-    ("Something went wrong.", {"kind": "authentication_failed"}, claude.Failed, "not signed in"),
-    ("Something went wrong.", {"kind": "billing_error"}, claude.Failed, "could not pay"),
+@pytest.mark.parametrize("said, more, kind, words, reason", [
+    ("Claude AI usage limit reached|1793183400", {}, claude.Busy, "usage limit", "limit"),
+    ("You're out of extra usage · resets 5pm", {}, claude.Busy, "usage limit", "limit"),
+    # Anthropic overloaded is not the account's limit: it is waited out on the same account, never taken over
+    ("API Error: 529 {\"type\":\"overloaded_error\"}", {}, claude.Busy, "overloaded", "overloaded"),
+    ("Something went wrong.", {"status": 529}, claude.Busy, "overloaded", "overloaded"),
+    ("Request failed with status code 429", {}, claude.Busy, "usage limit", "limit"),
+    ("", {"limits": LIMITS}, claude.Busy, "until", "limit"),
+    ("Something went wrong.", {"status": 429}, claude.Busy, "usage limit", "limit"),
+    ("Something went wrong.", {"kind": "rate_limit"}, claude.Busy, "usage limit", "limit"),
+    ("No conversation found with session ID: 0f1e", {}, claude.Lost, "gone", ""),
+    ("Invalid API key · Please run /login", {}, claude.Failed, "not signed in", "signed_out"),
+    ("OAuth token has expired. Please obtain a new token or refresh your existing token.", {}, claude.Failed, "not signed in", "signed_out"),
+    ("Failed to authenticate. API Error: 401", {}, claude.Failed, "not signed in", "signed_out"),
+    ("Something went wrong.", {"status": 401}, claude.Failed, "not signed in", "signed_out"),
+    ("Something went wrong.", {"kind": "authentication_failed"}, claude.Failed, "not signed in", "signed_out"),
+    ("Something went wrong.", {"kind": "billing_error"}, claude.Failed, "could not pay", "billing"),
     # anything else: a safe default that quotes it, never taken for a limit or a sign-in by a stray number or word
-    ("Saved the catalog in /state; 14290 items", {}, claude.Failed, "Claude could not answer: Saved the catalog"),
-    ("", {}, claude.Failed, "stopped without an answer"),
+    ("Saved the catalog in /state; 14290 items", {}, claude.Failed, "Claude could not answer: Saved the catalog", ""),
+    ("", {}, claude.Failed, "stopped without an answer", ""),
 ])
-def test_each_thing_claude_code_says_when_it_does_not_answer_means_one_thing(said, more, kind, words):
+def test_each_thing_claude_code_says_when_it_does_not_answer_means_one_thing(said, more, kind, words, reason):
     error = claude.failure(said, more.get("limits"), more.get("status"), more.get("kind"))
     assert type(error) is kind and words in str(error)
+    assert error.reason == reason   # what takeover reads (claude_takeover.OUT): only an account's own limits move a chat
+    assert error.resets_at == (LIMITS["resetsAt"] if more.get("limits") else None)
 
 
 def test_the_default_message_is_the_callers_and_quotes_at_most_300_characters():

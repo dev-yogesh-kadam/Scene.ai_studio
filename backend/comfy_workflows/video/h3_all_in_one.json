@@ -1,0 +1,2423 @@
+{
+ "source": "workflows/video_minimax_h3/h3_all_in_one.json",
+ "imported": "2026-12-19",
+ "nodes": {
+  "1": {
+   "inputs": {
+    "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+    "weight_dtype": "default"
+   },
+   "class_type": "UNETLoader",
+   "_meta": {
+    "title": "ref2va model (reference mode)"
+   }
+  },
+  "2": {
+   "inputs": {
+    "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "type": "minimax",
+    "device": "default"
+   },
+   "class_type": "CLIPLoader",
+   "_meta": {
+    "title": "text encoder"
+   }
+  },
+  "4": {
+   "inputs": {
+    "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+   },
+   "class_type": "VAELoader",
+   "_meta": {
+    "title": "video VAE"
+   }
+  },
+  "5": {
+   "inputs": {
+    "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+   },
+   "class_type": "VAELoader",
+   "_meta": {
+    "title": "audio VAE"
+   }
+  },
+  "6": {
+   "inputs": {
+    "prompt": [
+     "519",
+     0
+    ],
+    "width": [
+     "103",
+     1
+    ],
+    "height": [
+     "104",
+     1
+    ],
+    "length": [
+     "110",
+     1
+    ],
+    "ref_image_size": "max",
+    "describe_references": true,
+    "episode_scene": [
+     "532",
+     0
+    ],
+    "edit_video": [
+     "533",
+     0
+    ],
+    "seconds": [
+     "102",
+     0
+    ],
+    "clip": [
+     "2",
+     0
+    ],
+    "vae": [
+     "4",
+     0
+    ],
+    "audio_vae": [
+     "5",
+     0
+    ],
+    "character_1": [
+     "201",
+     0
+    ],
+    "character_2": [
+     "202",
+     0
+    ],
+    "character_3": [
+     "203",
+     0
+    ],
+    "outfit": [
+     "204",
+     0
+    ],
+    "background": [
+     "205",
+     0
+    ],
+    "prop": [
+     "206",
+     0
+    ],
+    "character_4": [
+     "528",
+     0
+    ],
+    "character_5": [
+     "529",
+     0
+    ],
+    "prop_2": [
+     "530",
+     0
+    ],
+    "extra": [
+     "531",
+     0
+    ],
+    "motion_video": [
+     "207",
+     0
+    ],
+    "motion_video_audio": [
+     "207",
+     1
+    ],
+    "voice_sample": [
+     "208",
+     0
+    ]
+   },
+   "class_type": "H3ReferenceDirector",
+   "_meta": {
+    "title": "REFERENCE MODE conditioning (empty slots are skipped)"
+   }
+  },
+  "8": {
+   "inputs": {
+    "noise_seed": [
+     "106",
+     0
+    ]
+   },
+   "class_type": "RandomNoise",
+   "_meta": {
+    "title": "RandomNoise"
+   }
+  },
+  "9": {
+   "inputs": {
+    "sampler_name": "euler"
+   },
+   "class_type": "KSamplerSelect",
+   "_meta": {
+    "title": "sampler: reference draft"
+   }
+  },
+  "10": {
+   "inputs": {
+    "scheduler": "simple",
+    "steps": [
+     "28",
+     0
+    ],
+    "denoise": 1,
+    "model": [
+     "142",
+     0
+    ]
+   },
+   "class_type": "BasicScheduler",
+   "_meta": {
+    "title": "BasicScheduler"
+   }
+  },
+  "11": {
+   "inputs": {
+    "model": [
+     "142",
+     0
+    ],
+    "conditioning": [
+     "535",
+     0
+    ]
+   },
+   "class_type": "BasicGuider",
+   "_meta": {
+    "title": "Basic Guider"
+   }
+  },
+  "12": {
+   "inputs": {
+    "noise": [
+     "8",
+     0
+    ],
+    "guider": [
+     "11",
+     0
+    ],
+    "sampler": [
+     "30",
+     0
+    ],
+    "sigmas": [
+     "10",
+     0
+    ],
+    "latent_image": [
+     "312",
+     0
+    ]
+   },
+   "class_type": "SamplerCustomAdvanced",
+   "_meta": {
+    "title": "SamplerCustomAdvanced"
+   }
+  },
+  "13": {
+   "inputs": {
+    "samples": [
+     "12",
+     0
+    ],
+    "vae": [
+     "4",
+     0
+    ]
+   },
+   "class_type": "VAEDecode",
+   "_meta": {
+    "title": "decode video"
+   }
+  },
+  "14": {
+   "inputs": {
+    "samples": [
+     "12",
+     0
+    ],
+    "vae": [
+     "5",
+     0
+    ]
+   },
+   "class_type": "VAEDecodeAudio",
+   "_meta": {
+    "title": "decode audio"
+   }
+  },
+  "15": {
+   "inputs": {
+    "fps": [
+     "524",
+     0
+    ],
+    "bit_depth": "auto",
+    "color_space": "sRGB",
+    "chroma_subsampling": "auto",
+    "codec": "none",
+    "images": [
+     "522",
+     0
+    ],
+    "audio": [
+     "508",
+     0
+    ]
+   },
+   "class_type": "CreateVideo",
+   "_meta": {
+    "title": "mux 24 or 48 fps + audio"
+   }
+  },
+  "16": {
+   "inputs": {
+    "filename_prefix": "video/h3_all_in_one",
+    "format": "mp4",
+    "format.codec": "h264",
+    "format.codec.encoding": "re-encode",
+    "format.codec.encoding.crf": 16,
+    "codec": "auto",
+    "video": [
+     "15",
+     0
+    ]
+   },
+   "class_type": "SaveVideo",
+   "_meta": {
+    "title": "SAVE (high quality encode)"
+   }
+  },
+  "19": {
+   "inputs": {
+    "sampler_name": "res_multistep"
+   },
+   "class_type": "KSamplerSelect",
+   "_meta": {
+    "title": "sampler: everything else"
+   }
+  },
+  "27": {
+   "inputs": {
+    "switch": [
+     "108",
+     2
+    ],
+    "on_false": [
+     "29",
+     0
+    ],
+    "on_true": [
+     "31",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "ref model: draft / final"
+   }
+  },
+  "28": {
+   "inputs": {
+    "switch": [
+     "108",
+     2
+    ],
+    "on_false": [
+     "115",
+     0
+    ],
+    "on_true": [
+     "105",
+     1
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "steps: draft / final"
+   }
+  },
+  "29": {
+   "inputs": {
+    "switch": [
+     "109",
+     0
+    ],
+    "on_false": [
+     "143",
+     0
+    ],
+    "on_true": [
+     "144",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "ref draft: fast on / off"
+   }
+  },
+  "30": {
+   "inputs": {
+    "switch": [
+     "108",
+     2
+    ],
+    "on_false": [
+     "116",
+     0
+    ],
+    "on_true": [
+     "19",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "sampler: draft / final"
+   }
+  },
+  "31": {
+   "inputs": {
+    "switch": [
+     "109",
+     0
+    ],
+    "on_false": [
+     "516",
+     0
+    ],
+    "on_true": [
+     "145",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "ref final: fast on / off"
+   }
+  },
+  "61": {
+   "inputs": {
+    "positive": [
+     "311",
+     0
+    ],
+    "latent": [
+     "312",
+     0
+    ],
+    "vae": [
+     "4",
+     0
+    ],
+    "audio_vae": [
+     "5",
+     0
+    ],
+    "first_frame": [
+     "453",
+     0
+    ],
+    "last_frame": [
+     "441",
+     0
+    ],
+    "voice_track": [
+     "211",
+     0
+    ]
+   },
+   "class_type": "H3OptionalGuides",
+   "_meta": {
+    "title": "first frame / last frame / voice track (skipped when empty)"
+   }
+  },
+  "62": {
+   "inputs": {
+    "source": [
+     "313",
+     0
+    ]
+   },
+   "class_type": "PreviewAny",
+   "_meta": {
+    "title": "FINAL PROMPT SENT TO THE MODEL"
+   }
+  },
+  "100": {
+   "inputs": {
+    "value": "Real handheld smartphone footage. The main character smiles, talks to the camera and gestures with one hand. Deep focus: the background stays sharp and detailed, no background blur. Locked camera, no cuts, no zoom, natural light, small natural movements, natural blinking.\nAudio: she says in a warm, casual voice: \"Hi everyone, welcome back to my channel.\" Quiet room tone, no music."
+   },
+   "class_type": "PrimitiveStringMultiline",
+   "_meta": {
+    "title": "PROMPT (action, camera, sound). Say 'the main character', 'the background' etc. (EPISODE SCENE: character 1, character 2 ...)"
+   }
+  },
+  "102": {
+   "inputs": {
+    "value": 5
+   },
+   "class_type": "PrimitiveFloat",
+   "_meta": {
+    "title": "DURATION seconds (3 to 15, decimals allowed; output trimmed to exactly this)"
+   }
+  },
+  "103": {
+   "inputs": {
+    "expression": "(-(-((a + 48 * (a == 720)) * 16) // 288) * 32 - 32 * (a == 720)) * (1 - b) + (-(-(a + 48 * (a == 720)) // 32) * 32) * b",
+    "values.a": [
+     "552",
+     1
+    ],
+    "values.b": [
+     "502",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "generation width (720 renders at 768-class 1344)"
+   }
+  },
+  "104": {
+   "inputs": {
+    "expression": "(-(-(a + 48 * (a == 720)) // 32) * 32) * (1 - b) + (-(-((a + 48 * (a == 720)) * 16) // 288) * 32 - 32 * (a == 720)) * b",
+    "values.a": [
+     "552",
+     1
+    ],
+    "values.b": [
+     "502",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "generation height (720 renders at 768)"
+   }
+  },
+  "105": {
+   "inputs": {
+    "expression": "20 * (a - 1)",
+    "values.a": [
+     "500",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "final steps (20 or 40)"
+   }
+  },
+  "106": {
+   "inputs": {
+    "value": 42
+   },
+   "class_type": "PrimitiveInt",
+   "_meta": {
+    "title": "SEED (keep fixed while iterating)"
+   }
+  },
+  "107": {
+   "inputs": {
+    "value": true
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "REFERENCE MODE (on = new scene from references, off = animate the FIRST FRAME image)"
+   }
+  },
+  "108": {
+   "inputs": {
+    "expression": "a >= 2",
+    "values.a": [
+     "500",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "final quality? (quality 2 or 3)"
+   }
+  },
+  "109": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "FAST ATTENTION (leave off for normal speed and best quality)"
+   }
+  },
+  "110": {
+   "inputs": {
+    "expression": "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17",
+    "values.a": [
+     "102",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "frames = duration snapped to 17k+5 @24fps"
+   }
+  },
+  "113": {
+   "inputs": {
+    "value": 4
+   },
+   "class_type": "PrimitiveInt",
+   "_meta": {
+    "title": "draft steps, reference mode"
+   }
+  },
+  "114": {
+   "inputs": {
+    "value": 8
+   },
+   "class_type": "PrimitiveInt",
+   "_meta": {
+    "title": "draft steps, first-frame mode"
+   }
+  },
+  "115": {
+   "inputs": {
+    "switch": [
+     "107",
+     0
+    ],
+    "on_false": [
+     "114",
+     0
+    ],
+    "on_true": [
+     "113",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "draft steps by engine"
+   }
+  },
+  "116": {
+   "inputs": {
+    "switch": [
+     "107",
+     0
+    ],
+    "on_false": [
+     "19",
+     0
+    ],
+    "on_true": [
+     "9",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "draft sampler by engine"
+   }
+  },
+  "142": {
+   "inputs": {
+    "shift_video": 12,
+    "shift_audio": 3,
+    "model": [
+     "306",
+     0
+    ]
+   },
+   "class_type": "MiniMaxH3SigmaShift",
+   "_meta": {
+    "title": "ModelSamplingMiniMaxH3"
+   }
+  },
+  "143": {
+   "inputs": {
+    "lora_name": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+    "strength_model": 1,
+    "model": [
+     "516",
+     0
+    ]
+   },
+   "class_type": "LoraLoaderModelOnly",
+   "_meta": {
+    "title": "ref2va 4-step turbo LoRA (draft)"
+   }
+  },
+  "144": {
+   "inputs": {
+    "gate_file": "fasth3_vsa_gate.safetensors",
+    "sparsity": 0.6,
+    "model": [
+     "143",
+     0
+    ]
+   },
+   "class_type": "Ref2VAVSAGatePatch",
+   "_meta": {
+    "title": "VSA gate, reference drafts (sparsity: 0.5 detail ... 0.75 speed)"
+   }
+  },
+  "145": {
+   "inputs": {
+    "selection": "sol-attn",
+    "selection.tau": 1.3,
+    "start_percent": 0.2,
+    "end_percent": 1,
+    "dense_blocks": "",
+    "min_tokens": 12288,
+    "extra_tokens": 256,
+    "sink_conditioning": "exact_kv_and_rows",
+    "verbose": false,
+    "model": [
+     "516",
+     0
+    ]
+   },
+   "class_type": "BlockSparseAttention",
+   "_meta": {
+    "title": "Sol-Attn, reference final"
+   }
+  },
+  "201": {
+   "inputs": {
+    "image": "7fa30054-ChatGPT_Image_Oct_1_2026_05_02_05_PM.jpg"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "CHARACTER 1 (main character) - optional"
+   }
+  },
+  "202": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "CHARACTER 2 (same person, other angle; in EPISODE SCENE: character 2) - optional"
+   }
+  },
+  "203": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "CHARACTER 3 (second person; in EPISODE SCENE: character 3) - optional"
+   }
+  },
+  "204": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "OUTFIT - optional"
+   }
+  },
+  "205": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "BACKGROUND / LOCATION (in EPISODE SCENE: the scene anchor, everyone in place) - optional"
+   }
+  },
+  "206": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "PROP / PRODUCT - optional"
+   }
+  },
+  "207": {
+   "inputs": {
+    "video": "none",
+    "video-preview": ""
+   },
+   "class_type": "H3OptionalVideo",
+   "_meta": {
+    "title": "MOTION / CAMERA REFERENCE VIDEO - optional"
+   }
+  },
+  "208": {
+   "inputs": {
+    "audio": "none"
+   },
+   "class_type": "H3OptionalAudio",
+   "_meta": {
+    "title": "VOICE SAMPLE (voice to imitate) - optional"
+   }
+  },
+  "209": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "FIRST FRAME (video starts on this image) - optional"
+   }
+  },
+  "210": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "LAST FRAME (video ends on this image) - optional"
+   }
+  },
+  "211": {
+   "inputs": {
+    "audio": "none"
+   },
+   "class_type": "H3OptionalAudio",
+   "_meta": {
+    "title": "VOICE TRACK (lips follow this audio) - optional"
+   }
+  },
+  "301": {
+   "inputs": {
+    "unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "weight_dtype": "default"
+   },
+   "class_type": "UNETLoader",
+   "_meta": {
+    "title": "fl2va model (first-frame mode)"
+   }
+  },
+  "302": {
+   "inputs": {
+    "lora_name": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+    "strength_model": 1,
+    "model": [
+     "518",
+     0
+    ]
+   },
+   "class_type": "LoraLoaderModelOnly",
+   "_meta": {
+    "title": "fl2va 8-step turbo LoRA (draft)"
+   }
+  },
+  "303": {
+   "inputs": {
+    "selection": "sol-attn",
+    "selection.tau": 1.3,
+    "start_percent": 0.2,
+    "end_percent": 1,
+    "dense_blocks": "",
+    "min_tokens": 12288,
+    "extra_tokens": 256,
+    "sink_conditioning": "exact_kv_and_rows",
+    "verbose": false,
+    "model": [
+     "518",
+     0
+    ]
+   },
+   "class_type": "BlockSparseAttention",
+   "_meta": {
+    "title": "Sol-Attn, first-frame final"
+   }
+  },
+  "304": {
+   "inputs": {
+    "switch": [
+     "109",
+     0
+    ],
+    "on_false": [
+     "518",
+     0
+    ],
+    "on_true": [
+     "303",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "i2v final: fast on / off"
+   }
+  },
+  "305": {
+   "inputs": {
+    "switch": [
+     "108",
+     2
+    ],
+    "on_false": [
+     "302",
+     0
+    ],
+    "on_true": [
+     "304",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "i2v model: draft / final"
+   }
+  },
+  "306": {
+   "inputs": {
+    "switch": [
+     "107",
+     0
+    ],
+    "on_false": [
+     "305",
+     0
+    ],
+    "on_true": [
+     "27",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "engine: first-frame / reference"
+   }
+  },
+  "310": {
+   "inputs": {
+    "prompt": [
+     "519",
+     0
+    ],
+    "width": [
+     "103",
+     1
+    ],
+    "height": [
+     "104",
+     1
+    ],
+    "length": [
+     "110",
+     1
+    ],
+    "clip": [
+     "2",
+     0
+    ],
+    "vae": [
+     "4",
+     0
+    ]
+   },
+   "class_type": "MiniMaxH3ImageToVideo",
+   "_meta": {
+    "title": "FIRST-FRAME MODE conditioning"
+   }
+  },
+  "311": {
+   "inputs": {
+    "switch": [
+     "107",
+     0
+    ],
+    "on_false": [
+     "310",
+     0
+    ],
+    "on_true": [
+     "6",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "conditioning by engine"
+   }
+  },
+  "312": {
+   "inputs": {
+    "switch": [
+     "107",
+     0
+    ],
+    "on_false": [
+     "310",
+     1
+    ],
+    "on_true": [
+     "6",
+     1
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "latent by engine"
+   }
+  },
+  "313": {
+   "inputs": {
+    "switch": [
+     "107",
+     0
+    ],
+    "on_false": [
+     "519",
+     0
+    ],
+    "on_true": [
+     "6",
+     2
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "prompt preview by engine"
+   }
+  },
+  "401": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "KEYFRAME BUILDER: PRODUCT / SUBJECT IMAGE - optional"
+   }
+  },
+  "402": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "KEYFRAME BUILDER: STYLE / SCENE REFERENCE - optional"
+   }
+  },
+  "403": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "BUILD OPENING FRAME with Qwen Image Edit (replaces FIRST FRAME)"
+   }
+  },
+  "404": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "BUILD END FRAME with Qwen Image Edit (replaces LAST FRAME; needs BUILD OPENING FRAME)"
+   }
+  },
+  "405": {
+   "inputs": {
+    "value": "Image 1 is the product or subject. Image 2 is an optional style reference.\nCreate a premium advertising photograph: the subject from image 1 is the hero, centred on a glossy dark stone surface, soft key light from the left, gentle rim light outlining its edges, a subtle gradient background. Keep the subject's shape, colours, logo and label text exactly as in image 1. Photorealistic, sharp focus."
+   },
+   "class_type": "PrimitiveStringMultiline",
+   "_meta": {
+    "title": "OPENING KEYFRAME PROMPT"
+   }
+  },
+  "406": {
+   "inputs": {
+    "value": "Image 1 is the scene. Image 2 is the product or subject.\nChange only the camera: a tight, low three-quarter close-up of the same subject in the same scene as image 1, the camera moved much closer and about 30 degrees to the right, the subject fills most of the frame. Same set, same light, same surface. Keep the logo and label text exactly as in image 2."
+   },
+   "class_type": "PrimitiveStringMultiline",
+   "_meta": {
+    "title": "END KEYFRAME PROMPT (edits the opening frame: new camera angle)"
+   }
+  },
+  "407": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "SHARPEN FIRST FRAME with SeedVR2 (only when a first frame is given)"
+   }
+  },
+  "408": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "KEEP ORIGINAL VOICE in the saved video (needs a VOICE TRACK)"
+   }
+  },
+  "409": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "UPSCALE VIDEO with SeedVR2 (slow; off = native size)"
+   }
+  },
+  "410": {
+   "inputs": {
+    "unet_name": "qwen_image_edit_2511_fp8mixed.safetensors",
+    "weight_dtype": "default"
+   },
+   "class_type": "UNETLoader",
+   "_meta": {
+    "title": "Qwen Image Edit 2511"
+   }
+  },
+  "411": {
+   "inputs": {
+    "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "type": "qwen_image",
+    "device": "default"
+   },
+   "class_type": "CLIPLoader",
+   "_meta": {
+    "title": "Qwen text encoder"
+   }
+  },
+  "412": {
+   "inputs": {
+    "vae_name": "qwen_image_vae.safetensors"
+   },
+   "class_type": "VAELoader",
+   "_meta": {
+    "title": "Qwen VAE"
+   }
+  },
+  "413": {
+   "inputs": {
+    "shift": 3.1,
+    "sampling": "flow",
+    "model": [
+     "410",
+     0
+    ]
+   },
+   "class_type": "ModelSamplingAuraFlow",
+   "_meta": {
+    "title": "ModelSamplingAuraFlow"
+   }
+  },
+  "414": {
+   "inputs": {
+    "strength": 1,
+    "pre_cfg": false,
+    "model": [
+     "413",
+     0
+    ]
+   },
+   "class_type": "CFGNorm",
+   "_meta": {
+    "title": "CFGNorm"
+   }
+  },
+  "415": {
+   "inputs": {
+    "lora_name": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+    "strength_model": 1,
+    "model": [
+     "414",
+     0
+    ]
+   },
+   "class_type": "LoraLoaderModelOnly",
+   "_meta": {
+    "title": "Qwen Lightning 4-step LoRA"
+   }
+  },
+  "416": {
+   "inputs": {
+    "width": [
+     "103",
+     1
+    ],
+    "height": [
+     "104",
+     1
+    ],
+    "batch_size": 1
+   },
+   "class_type": "EmptySD3LatentImage",
+   "_meta": {
+    "title": "keyframe canvas = video size"
+   }
+  },
+  "417": {
+   "inputs": {
+    "expression": "a + 1",
+    "values.a": [
+     "106",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "end keyframe seed"
+   }
+  },
+  "420": {
+   "inputs": {
+    "prompt": [
+     "405",
+     0
+    ],
+    "clip": [
+     "411",
+     0
+    ],
+    "vae": [
+     "412",
+     0
+    ],
+    "image1": [
+     "401",
+     0
+    ],
+    "image2": [
+     "402",
+     0
+    ]
+   },
+   "class_type": "TextEncodeQwenImageEditPlus",
+   "_meta": {
+    "title": "OPEN positive"
+   }
+  },
+  "421": {
+   "inputs": {
+    "prompt": "",
+    "clip": [
+     "411",
+     0
+    ],
+    "vae": [
+     "412",
+     0
+    ],
+    "image1": [
+     "401",
+     0
+    ],
+    "image2": [
+     "402",
+     0
+    ]
+   },
+   "class_type": "TextEncodeQwenImageEditPlus",
+   "_meta": {
+    "title": "OPEN negative (empty)"
+   }
+  },
+  "422": {
+   "inputs": {
+    "reference_latents_method": "index_timestep_zero",
+    "conditioning": [
+     "420",
+     0
+    ]
+   },
+   "class_type": "FluxKontextMultiReferenceLatentMethod",
+   "_meta": {
+    "title": "Edit Model Reference Method"
+   }
+  },
+  "423": {
+   "inputs": {
+    "reference_latents_method": "index_timestep_zero",
+    "conditioning": [
+     "421",
+     0
+    ]
+   },
+   "class_type": "FluxKontextMultiReferenceLatentMethod",
+   "_meta": {
+    "title": "Edit Model Reference Method"
+   }
+  },
+  "424": {
+   "inputs": {
+    "seed": [
+     "106",
+     0
+    ],
+    "steps": 4,
+    "cfg": 1,
+    "sampler_name": "euler",
+    "scheduler": "simple",
+    "denoise": 1,
+    "model": [
+     "415",
+     0
+    ],
+    "positive": [
+     "422",
+     0
+    ],
+    "negative": [
+     "423",
+     0
+    ],
+    "latent_image": [
+     "416",
+     0
+    ]
+   },
+   "class_type": "KSampler",
+   "_meta": {
+    "title": "OPEN sampler (4 steps)"
+   }
+  },
+  "425": {
+   "inputs": {
+    "samples": [
+     "424",
+     0
+    ],
+    "vae": [
+     "412",
+     0
+    ]
+   },
+   "class_type": "VAEDecode",
+   "_meta": {
+    "title": "opening keyframe"
+   }
+  },
+  "430": {
+   "inputs": {
+    "prompt": [
+     "406",
+     0
+    ],
+    "clip": [
+     "411",
+     0
+    ],
+    "vae": [
+     "412",
+     0
+    ],
+    "image1": [
+     "425",
+     0
+    ],
+    "image2": [
+     "401",
+     0
+    ]
+   },
+   "class_type": "TextEncodeQwenImageEditPlus",
+   "_meta": {
+    "title": "END positive"
+   }
+  },
+  "431": {
+   "inputs": {
+    "prompt": "",
+    "clip": [
+     "411",
+     0
+    ],
+    "vae": [
+     "412",
+     0
+    ],
+    "image1": [
+     "425",
+     0
+    ],
+    "image2": [
+     "401",
+     0
+    ]
+   },
+   "class_type": "TextEncodeQwenImageEditPlus",
+   "_meta": {
+    "title": "END negative (empty)"
+   }
+  },
+  "432": {
+   "inputs": {
+    "reference_latents_method": "index_timestep_zero",
+    "conditioning": [
+     "430",
+     0
+    ]
+   },
+   "class_type": "FluxKontextMultiReferenceLatentMethod",
+   "_meta": {
+    "title": "Edit Model Reference Method"
+   }
+  },
+  "433": {
+   "inputs": {
+    "reference_latents_method": "index_timestep_zero",
+    "conditioning": [
+     "431",
+     0
+    ]
+   },
+   "class_type": "FluxKontextMultiReferenceLatentMethod",
+   "_meta": {
+    "title": "Edit Model Reference Method"
+   }
+  },
+  "434": {
+   "inputs": {
+    "seed": [
+     "417",
+     1
+    ],
+    "steps": 4,
+    "cfg": 1,
+    "sampler_name": "euler",
+    "scheduler": "simple",
+    "denoise": 1,
+    "model": [
+     "415",
+     0
+    ],
+    "positive": [
+     "432",
+     0
+    ],
+    "negative": [
+     "433",
+     0
+    ],
+    "latent_image": [
+     "416",
+     0
+    ]
+   },
+   "class_type": "KSampler",
+   "_meta": {
+    "title": "END sampler (4 steps)"
+   }
+  },
+  "435": {
+   "inputs": {
+    "samples": [
+     "434",
+     0
+    ],
+    "vae": [
+     "412",
+     0
+    ]
+   },
+   "class_type": "VAEDecode",
+   "_meta": {
+    "title": "end keyframe"
+   }
+  },
+  "440": {
+   "inputs": {
+    "switch": [
+     "403",
+     0
+    ],
+    "on_false": [
+     "209",
+     0
+    ],
+    "on_true": [
+     "425",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "first frame: uploaded / built"
+   }
+  },
+  "441": {
+   "inputs": {
+    "switch": [
+     "404",
+     0
+    ],
+    "on_false": [
+     "210",
+     0
+    ],
+    "on_true": [
+     "435",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "last frame: uploaded / built"
+   }
+  },
+  "450": {
+   "inputs": {
+    "model": "seedvr2_ema_7b_fp16.safetensors",
+    "device": "cuda:0",
+    "blocks_to_swap": 16,
+    "swap_io_components": false,
+    "offload_device": "cpu",
+    "cache_model": true,
+    "attention_mode": "sdpa"
+   },
+   "class_type": "SeedVR2LoadDiTModel",
+   "_meta": {
+    "title": "SeedVR2 7B (best, slower; 16 blocks swapped to RAM)"
+   }
+  },
+  "451": {
+   "inputs": {
+    "model": "ema_vae_fp16.safetensors",
+    "device": "cuda:0",
+    "encode_tiled": true,
+    "encode_tile_size": 1024,
+    "encode_tile_overlap": 128,
+    "decode_tiled": true,
+    "decode_tile_size": 1024,
+    "decode_tile_overlap": 128,
+    "tile_debug": "false",
+    "offload_device": "cpu",
+    "cache_model": true
+   },
+   "class_type": "SeedVR2LoadVAEModel",
+   "_meta": {
+    "title": "SeedVR2 VAE"
+   }
+  },
+  "452": {
+   "inputs": {
+    "seed": [
+     "106",
+     0
+    ],
+    "resolution": [
+     "551",
+     1
+    ],
+    "max_resolution": 0,
+    "batch_size": 1,
+    "uniform_batch_size": false,
+    "color_correction": "wavelet",
+    "temporal_overlap": 0,
+    "prepend_frames": 0,
+    "input_noise_scale": 0,
+    "latent_noise_scale": 0,
+    "offload_device": "cpu",
+    "enable_debug": false,
+    "image": [
+     "440",
+     0
+    ],
+    "dit": [
+     "526",
+     0
+    ],
+    "vae": [
+     "451",
+     0
+    ]
+   },
+   "class_type": "SeedVR2VideoUpscaler",
+   "_meta": {
+    "title": "sharpen the first frame (image only)"
+   }
+  },
+  "453": {
+   "inputs": {
+    "switch": [
+     "407",
+     0
+    ],
+    "on_false": [
+     "440",
+     0
+    ],
+    "on_true": [
+     "452",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "first frame: as is / sharpened"
+   }
+  },
+  "460": {
+   "inputs": {
+    "start_index": 0,
+    "duration": [
+     "547",
+     0
+    ],
+    "audio": [
+     "211",
+     0
+    ]
+   },
+   "class_type": "TrimAudioDuration",
+   "_meta": {
+    "title": "voice track cut to the video length"
+   }
+  },
+  "461": {
+   "inputs": {
+    "switch": [
+     "408",
+     0
+    ],
+    "on_false": [
+     "14",
+     0
+    ],
+    "on_true": [
+     "460",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "audio: generated / original voice"
+   }
+  },
+  "462": {
+   "inputs": {
+    "value": 1080
+   },
+   "class_type": "PrimitiveInt",
+   "_meta": {
+    "title": "UPSCALE short edge"
+   }
+  },
+  "463": {
+   "inputs": {
+    "seed": [
+     "106",
+     0
+    ],
+    "resolution": [
+     "554",
+     1
+    ],
+    "max_resolution": 0,
+    "batch_size": 33,
+    "uniform_batch_size": true,
+    "color_correction": "wavelet",
+    "temporal_overlap": 3,
+    "prepend_frames": 0,
+    "input_noise_scale": 0,
+    "latent_noise_scale": 0,
+    "offload_device": "cpu",
+    "enable_debug": false,
+    "image": [
+     "550",
+     0
+    ],
+    "dit": [
+     "526",
+     0
+    ],
+    "vae": [
+     "451",
+     0
+    ]
+   },
+   "class_type": "SeedVR2VideoUpscaler",
+   "_meta": {
+    "title": "SeedVR2 VIDEO UPSCALE"
+   }
+  },
+  "464": {
+   "inputs": {
+    "switch": [
+     "553",
+     2
+    ],
+    "on_false": [
+     "505",
+     0
+    ],
+    "on_true": [
+     "463",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "frames: native / upscaled"
+   }
+  },
+  "500": {
+   "inputs": {
+    "value": 3
+   },
+   "class_type": "PrimitiveInt",
+   "_meta": {
+    "title": "QUALITY (1 = low draft, 2 = medium 20 steps, 3 = high 40 steps)"
+   }
+  },
+  "501": {
+   "inputs": {
+    "value": 720
+   },
+   "class_type": "PrimitiveInt",
+   "_meta": {
+    "title": "RESOLUTION (480 / 720 / 1080; 1080 = 720 render + SeedVR2 upscale)"
+   }
+  },
+  "502": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "VERTICAL 9:16 (off = landscape 16:9)"
+   }
+  },
+  "503": {
+   "inputs": {
+    "expression": "(round(a * 16 / 18) * 2) * (1 - b) + a * b",
+    "values.a": [
+     "552",
+     1
+    ],
+    "values.b": [
+     "502",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "output width (exact)"
+   }
+  },
+  "504": {
+   "inputs": {
+    "expression": "a * (1 - b) + (round(a * 16 / 18) * 2) * b",
+    "values.a": [
+     "552",
+     1
+    ],
+    "values.b": [
+     "502",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "output height (exact)"
+   }
+  },
+  "505": {
+   "inputs": {
+    "upscale_method": "lanczos",
+    "width": [
+     "503",
+     1
+    ],
+    "height": [
+     "504",
+     1
+    ],
+    "crop": "center",
+    "image": [
+     "548",
+     0
+    ]
+   },
+   "class_type": "ImageScale",
+   "_meta": {
+    "title": "trim to the exact output size"
+   }
+  },
+  "506": {
+   "inputs": {
+    "value": true
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "AUDIO (on = with sound, off = silent video)"
+   }
+  },
+  "507": {
+   "inputs": {
+    "audio": "none"
+   },
+   "class_type": "H3OptionalAudio",
+   "_meta": {
+    "title": "silence (leave on none)"
+   }
+  },
+  "508": {
+   "inputs": {
+    "switch": [
+     "506",
+     0
+    ],
+    "on_false": [
+     "507",
+     0
+    ],
+    "on_true": [
+     "549",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "audio: silent / with sound"
+   }
+  },
+  "510": {
+   "inputs": {
+    "value": true
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "REALISM LoRA (photoreal people; turn off for products, animals, non-human scenes)"
+   }
+  },
+  "511": {
+   "inputs": {
+    "value": 1
+   },
+   "class_type": "PrimitiveFloat",
+   "_meta": {
+    "title": "REALISM strength (1 = full, 0.6 to 0.8 = lighter)"
+   }
+  },
+  "512": {
+   "inputs": {
+    "value": ""
+   },
+   "class_type": "PrimitiveString",
+   "_meta": {
+    "title": "no trigger word"
+   }
+  },
+  "513": {
+   "inputs": {
+    "value": "r34l1sm "
+   },
+   "class_type": "PrimitiveString",
+   "_meta": {
+    "title": "REALISM trigger word"
+   }
+  },
+  "514": {
+   "inputs": {
+    "switch": [
+     "510",
+     0
+    ],
+    "on_false": [
+     "512",
+     0
+    ],
+    "on_true": [
+     "513",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "trigger word on / off"
+   }
+  },
+  "515": {
+   "inputs": {
+    "lora_name": "h3-realism-people-t2v-i2v-r2v.safetensors",
+    "strength_model": [
+     "511",
+     0
+    ],
+    "model": [
+     "1",
+     0
+    ]
+   },
+   "class_type": "LoraLoaderModelOnly",
+   "_meta": {
+    "title": "Realism People LoRA"
+   }
+  },
+  "516": {
+   "inputs": {
+    "switch": [
+     "510",
+     0
+    ],
+    "on_false": [
+     "1",
+     0
+    ],
+    "on_true": [
+     "515",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "realism on / off"
+   }
+  },
+  "517": {
+   "inputs": {
+    "lora_name": "h3-realism-people-t2v-i2v-r2v.safetensors",
+    "strength_model": [
+     "511",
+     0
+    ],
+    "model": [
+     "301",
+     0
+    ]
+   },
+   "class_type": "LoraLoaderModelOnly",
+   "_meta": {
+    "title": "Realism People LoRA"
+   }
+  },
+  "518": {
+   "inputs": {
+    "switch": [
+     "510",
+     0
+    ],
+    "on_false": [
+     "301",
+     0
+    ],
+    "on_true": [
+     "517",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "realism on / off"
+   }
+  },
+  "519": {
+   "inputs": {
+    "string_a": [
+     "514",
+     0
+    ],
+    "string_b": [
+     "100",
+     0
+    ],
+    "delimiter": ""
+   },
+   "class_type": "StringConcatenate",
+   "_meta": {
+    "title": "trigger + prompt"
+   }
+  },
+  "520": {
+   "inputs": {
+    "model_name": "rife_v4.26.safetensors"
+   },
+   "class_type": "FrameInterpolationModelLoader",
+   "_meta": {
+    "title": "RIFE model"
+   }
+  },
+  "521": {
+   "inputs": {
+    "multiplier": 2,
+    "interp_model": [
+     "520",
+     0
+    ],
+    "images": [
+     "464",
+     0
+    ]
+   },
+   "class_type": "FrameInterpolate",
+   "_meta": {
+    "title": "RIFE: double the frames (24 to 48 fps)"
+   }
+  },
+  "522": {
+   "inputs": {
+    "switch": [
+     "523",
+     0
+    ],
+    "on_false": [
+     "464",
+     0
+    ],
+    "on_true": [
+     "521",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "frames: 24 fps / RIFE 48 fps"
+   }
+  },
+  "523": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "SMOOTH MOTION with RIFE (48 fps; off = normal 24 fps)"
+   }
+  },
+  "524": {
+   "inputs": {
+    "expression": "24 * (1 + a)",
+    "values.a": [
+     "523",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "output fps (24 or 48)"
+   }
+  },
+  "525": {
+   "inputs": {
+    "model": "seedvr2_ema_3b_fp16.safetensors",
+    "device": "cuda:0",
+    "blocks_to_swap": 0,
+    "swap_io_components": false,
+    "offload_device": "cpu",
+    "cache_model": true,
+    "attention_mode": "sdpa"
+   },
+   "class_type": "SeedVR2LoadDiTModel",
+   "_meta": {
+    "title": "SeedVR2 3B (fast)"
+   }
+  },
+  "526": {
+   "inputs": {
+    "switch": [
+     "527",
+     0
+    ],
+    "on_false": [
+     "525",
+     0
+    ],
+    "on_true": [
+     "450",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "upscaler: 3B fast / 7B best"
+   }
+  },
+  "527": {
+   "inputs": {
+    "value": true
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "BEST UPSCALE (on = SeedVR2 7B, default; off = 3B, about 10% faster)"
+   }
+  },
+  "528": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "CHARACTER 4 (third person; in EPISODE SCENE: character 4) - optional"
+   }
+  },
+  "529": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "CHARACTER 5 (fourth person; in EPISODE SCENE: character 5) - optional"
+   }
+  },
+  "530": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "PROP 2 - optional"
+   }
+  },
+  "531": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "EXTRA REFERENCE (outfit, detail or style) - optional"
+   }
+  },
+  "532": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "EPISODE SCENE (on = BACKGROUND is the scene anchor <Picture 1>, people are character 1-5)"
+   }
+  },
+  "533": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "EDIT VIDEO (MOTION VIDEO = the clip to edit: keep it, change only what the prompt says; uses its length)"
+   }
+  },
+  "534": {
+   "inputs": {
+    "value": false
+   },
+   "class_type": "PrimitiveBoolean",
+   "_meta": {
+    "title": "USE REFERENCE VIDEO SOUND (keep the MOTION VIDEO's own sound)"
+   }
+  },
+  "535": {
+   "inputs": {
+    "cut_frames": [
+     "536",
+     0
+    ],
+    "positive": [
+     "61",
+     0
+    ],
+    "latent": [
+     "312",
+     0
+    ],
+    "vae": [
+     "4",
+     0
+    ],
+    "shot_1": [
+     "537",
+     0
+    ],
+    "shot_2": [
+     "538",
+     0
+    ],
+    "shot_3": [
+     "539",
+     0
+    ],
+    "shot_4": [
+     "540",
+     0
+    ],
+    "shot_5": [
+     "541",
+     0
+    ],
+    "shot_6": [
+     "542",
+     0
+    ]
+   },
+   "class_type": "SceneH3ShotPins",
+   "_meta": {
+    "title": "shot keyframes at cut frames (skipped when empty)"
+   }
+  },
+  "536": {
+   "inputs": {
+    "value": ""
+   },
+   "class_type": "PrimitiveString",
+   "_meta": {
+    "title": "SHOT CUT FRAMES (frames where shots 2, 3 ... start, e.g. 48, 84, 156) - optional"
+   }
+  },
+  "537": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "SHOT 1 KEYFRAME - optional"
+   }
+  },
+  "538": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "SHOT 2 KEYFRAME - optional"
+   }
+  },
+  "539": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "SHOT 3 KEYFRAME - optional"
+   }
+  },
+  "540": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "SHOT 4 KEYFRAME - optional"
+   }
+  },
+  "541": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "SHOT 5 KEYFRAME - optional"
+   }
+  },
+  "542": {
+   "inputs": {
+    "image": "none"
+   },
+   "class_type": "H3OptionalImage",
+   "_meta": {
+    "title": "SHOT 6 KEYFRAME - optional"
+   }
+  },
+  "543": {
+   "inputs": {
+    "switch": [
+     "534",
+     0
+    ],
+    "on_false": [
+     "461",
+     0
+    ],
+    "on_true": [
+     "207",
+     1
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "sound: generated / reference video"
+   }
+  },
+  "544": {
+   "inputs": {
+    "expression": "max(5, round(a * 24))",
+    "values.a": [
+     "102",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "exact frames = round(24 x DURATION)"
+   }
+  },
+  "545": {
+   "inputs": {
+    "expression": "max(5, round(a * 24)) / 24",
+    "values.a": [
+     "102",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "exact seconds"
+   }
+  },
+  "546": {
+   "inputs": {
+    "switch": [
+     "107",
+     0
+    ],
+    "on_false": [
+     "544",
+     1
+    ],
+    "on_true": [
+     "6",
+     3
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "exact frames by engine"
+   }
+  },
+  "547": {
+   "inputs": {
+    "switch": [
+     "107",
+     0
+    ],
+    "on_false": [
+     "545",
+     0
+    ],
+    "on_true": [
+     "6",
+     4
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "exact seconds by engine"
+   }
+  },
+  "548": {
+   "inputs": {
+    "batch_index": 0,
+    "length": [
+     "546",
+     0
+    ],
+    "image": [
+     "13",
+     0
+    ]
+   },
+   "class_type": "ImageFromBatch",
+   "_meta": {
+    "title": "trim to exactly round(24 x DURATION) frames"
+   }
+  },
+  "549": {
+   "inputs": {
+    "start_index": 0,
+    "duration": [
+     "547",
+     0
+    ],
+    "audio": [
+     "543",
+     0
+    ]
+   },
+   "class_type": "TrimAudioDuration",
+   "_meta": {
+    "title": "trim sound to the same length"
+   }
+  },
+  "550": {
+   "inputs": {
+    "images": [
+     "505",
+     0
+    ]
+   },
+   "class_type": "H3FreeModels",
+   "_meta": {
+    "title": "free GPU models before upscale (H3 stays in RAM)"
+   }
+  },
+  "551": {
+   "inputs": {
+    "expression": "min(a, b)",
+    "values.a": [
+     "103",
+     1
+    ],
+    "values.b": [
+     "104",
+     1
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "generation short edge (first-frame sharpen size)"
+   }
+  },
+  "552": {
+   "inputs": {
+    "expression": "a - 360 * (a == 1080)",
+    "values.a": [
+     "501",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "render resolution (1080 renders at 720, then upscales)"
+   }
+  },
+  "553": {
+   "inputs": {
+    "expression": "(a + (b == 1080)) >= 1",
+    "values.a": [
+     "409",
+     0
+    ],
+    "values.b": [
+     "501",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "upscale on? (UPSCALE VIDEO, or RESOLUTION 1080)"
+   }
+  },
+  "554": {
+   "inputs": {
+    "expression": "a + (1080 - a) * (b == 1080)",
+    "values.a": [
+     "462",
+     0
+    ],
+    "values.b": [
+     "501",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "upscale short edge (1080 when RESOLUTION 1080)"
+   }
+  }
+ },
+ "info": {}
+}

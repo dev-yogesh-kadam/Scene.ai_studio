@@ -7,10 +7,13 @@ import type { ProjectRow } from '@scene/shared/types/api';
 import { api } from '../../../common/api';
 import { ask, tell } from '../../../common/components/Dialog';
 import { Icon, type IconName } from '../../../common/components/Icon/Icon';
-import { popover } from '../../../common/components/Popover';
+import { popover, s as pop } from '../../../common/components/Popover';
+import mt from '../../../common/components/MediaTile.module.css';
 import { Still } from '../../../common/components/Still';
-import { duration, when } from '../../../common/format';
+import { ago } from '../../../common/format';
 import { seedOf, type Item } from '../../../common/media/item';
+import { openPremiere } from '../../../common/media/PremiereExport';
+import { exportable, openExport } from '../../../common/media/ExportFilm';
 import { openViewer } from '../../../common/media/Viewer';
 import { toCreate } from '../../handoff';
 import { KIT, addToKitDialog } from '../kit/kit';
@@ -55,6 +58,16 @@ export function MediaCard({
   const edited = /^(edit|upload)\//.test(item.workflow); // an edit or an upload: there is no form to re-run
   const next = item.kind === 'video' ? 'Continue' : 'Use as first frame';
   const project = projects.find((p) => p.id === item.project_id);
+  // Where it may go: an item of an organization stays in it (another of its projects where the person may make
+  // things); an older item, or one in no project, may go into any project where they may make things, or into none.
+  const itemOrg = project?.org?.ref ?? '';
+  const moveTargets = [
+    ...(itemOrg ? [] : [{ id: 0, name: 'No project' } as Project]),
+    ...projects.filter(
+      (p) =>
+        ['owner', 'manager', 'creator'].includes(p.role) && (itemOrg ? p.org?.ref === itemOrg : true) && p.id !== 0,
+    ),
+  ];
   const rerun = () => toCreate(navigate, { rerun: item });
   const firstFrame = (button?: HTMLButtonElement) => {
     if (button) button.disabled = true;
@@ -106,14 +119,14 @@ export function MediaCard({
 
   const moveMenu = (anchor: HTMLElement) =>
     popover(anchor, (close) => [
-      <div key="title" className={css('pop-title')}>
+      <div key="title" className={pop['pop-title']}>
         Move to project
       </div>,
-      ...[{ id: 0, name: 'No project' } as Project, ...projects].map((p) => (
+      ...moveTargets.map((p) => (
         <button
           key={p.id}
           type="button"
-          className={css('pop-item')}
+          className={pop['pop-item']}
           role="menuitemradio"
           aria-checked={(item.project_id || 0) === p.id}
           onClick={() => {
@@ -134,7 +147,7 @@ export function MediaCard({
       <button
         key={label}
         type="button"
-        className={css('pop-item ' + cls)}
+        className={pop['pop-item'] + (cls ? ' ' + cls : '')}
         role="menuitem"
         onClick={() => {
           close();
@@ -148,6 +161,13 @@ export function MediaCard({
     popover(
       button,
       (close) => [
+        // the export is the maker's alone (the server refuses anyone else): not offered on a colleague's video
+        item.kind === 'video' &&
+          item.mine !== false &&
+          row('download', 'Export for Adobe Premiere', () => openPremiere(item.id, item.name), '', close),
+        exportable(item) &&
+          item.mine !== false &&
+          row('download', 'Export (4K, MOV, GIF, frames…)', () => openExport(item.id, item.name), '', close),
         !edited && row('retry', 'Re-run with the same settings', rerun, '', close),
         manage &&
           row(
@@ -161,7 +181,21 @@ export function MediaCard({
           item.kind !== 'text' &&
           item.project_id &&
           row('memory', `Add to ${KIT}`, () => void addToKitDialog({ project: item.project_id || 0, item }), '', close),
-        manage && <div key="sep" className={css('menu-sep')} />,
+        // a copy in the project's Assets (Task 30), for every module of the project; the item stays where it is
+        manage &&
+          item.project_id &&
+          row(
+            'layers',
+            'Save to project assets',
+            () =>
+              void import('../assets/api')
+                .then(({ placeOf }) => placeOf(item.project_id || 0))
+                .then((place) => addToKitDialog({ project: place.id, item }))
+                .catch((e: Error) => tell(e.message)),
+            '',
+            close,
+          ),
+        manage && <div key="sep" className={pop['menu-sep']} />,
         manage && row('trash', 'Delete', () => void remove(), 'danger', close),
       ],
       MENU.className,
@@ -169,13 +203,12 @@ export function MediaCard({
   };
 
   const sub =
-    [manage && project ? project.name : '', item.summary, item.seconds && 'took ' + duration(item.seconds)]
-      .filter(Boolean)
-      .join(' · ') || when(item.created);
+    // when it was made, not how long it took (that is in the viewer's details)
+    [manage && project ? project.name : '', item.summary, ago(item.created)].filter(Boolean).join(' · ');
 
   return (
     <div className={css('media')} role="article" aria-label={item.name}>
-      <div className={css('thumb')} data-picture onClick={view}>
+      <div className={css('thumb') + ' ' + mt.tile} data-picture onClick={view}>
         <Still
           url={fileUrl}
           kind={item.kind}
@@ -194,7 +227,7 @@ export function MediaCard({
         ) : null}
         <div className={css('card-tools')}>
           <a
-            className={css('card-tool')}
+            className={mt.over}
             href={fileUrl + '?download=true'}
             download={item.filename}
             title="Download"
@@ -206,7 +239,7 @@ export function MediaCard({
           {(!edited || manage) && (
             <button
               type="button"
-              className={css('card-tool')}
+              className={mt.over}
               title="More"
               aria-label={`More for ${item.name}`}
               aria-haspopup="menu"
@@ -237,7 +270,7 @@ export function MediaCard({
         )}
       </div>
       <div className={css('meta')}>
-        <div className={css('title')} title={item.name}>
+        <div className={mt.title} title={item.name}>
           {item.name}
         </div>
         <div className={css('sub')}>{sub}</div>

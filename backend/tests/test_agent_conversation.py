@@ -1,6 +1,9 @@
 """The agent's conversation: what it did and thought for a plan (also as a live stream), the pictures its replies name,
 the frames shown under a result and the thumbs on a result."""
 
+from orgs_help import set_credits  # Task 5: credits are an organization's
+import pytest
+from orgs_help import into_quick
 import asyncio
 import json
 import math
@@ -8,6 +11,10 @@ import math
 from scene import agent, media, memory
 from scene.api import workspace
 from test_api import console, register
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 STEP = {"tool": "generate", "workflow": "video/@seedance_2_5", "name": "Dog in the park", "prompt": "A dog runs across a park.",
         "duration": 6, "resolution": 480, "orientation": "portrait"}
@@ -39,7 +46,7 @@ def model(monkeypatch, client, *answers, looked=0):
 
 def test_a_plan_comes_with_what_the_agent_did_and_thought(client, monkeypatch):
     me = register(client)
-    dog = item(client, me["id"], "Brown dog")
+    dog = into_quick(client, item(client, me["id"], "Brown dog"))   # where this module's agent works (in_quick)
     model(monkeypatch, client, {"thought": "A pet shop ad: one 6 s portrait shot of a dog.",
                                 "reply": "One shot of **the dog** [[item:%d]] and [[item:99999]] [[asset:77]]." % dog,
                                 "steps": [STEP, dict(STEP, name="Bad", workflow="video/nope")]}, looked=2)
@@ -48,7 +55,7 @@ def test_a_plan_comes_with_what_the_agent_did_and_thought(client, monkeypatch):
     said = [(e["type"], e.get("icon"), e.get("text")) for e in plan["activity"]]
     assert ("activity", "book", "Opened NeuralCore: 1 entry") in said
     assert ("activity", "look", "Looked at 2 new pictures") in said
-    assert ("activity", "skill", "Read the skill “An ad, a promo or a product video”") in said
+    assert ("activity", "skill", "An ad, a promo or a product video · you picked it") in said   # Task 29 Fix 14
     assert ("activity", "skip", "Left out “Bad”: there is no workflow “video/nope” it can use") in said
     assert said[-1] == ("activity", "plan", "Checked and priced 1 step")
     thought = next(e for e in plan["activity"] if e["type"] == "thought")
@@ -157,24 +164,27 @@ def test_a_message_costs_what_its_model_costs(client, monkeypatch):
     plan = client.post("/api/agent/plan", json={"instruction": "hi"}).json()
     assert plan["llm"] == {"credits": 1, "model": "local:9b"} and plan["balance"] == 496
     # without enough credits for the chosen model, the model is not asked
-    client.app.state.db.run("UPDATE users SET credits = 2 WHERE id = ?", (me["id"],))
+    set_credits(client.app.state.db, 2, me["id"])
     refused = client.post("/api/agent/plan", json={"instruction": "hi"})
-    assert refused.status_code == 400 and "costs 3 cr" in refused.json()["detail"]
-    # a free model costs nothing
+    assert refused.status_code == 402 and "has 0.2 credits left. This needs 0.3." in refused.json()["detail"]   # Task 8: the words say credits (10 stored units each)
+    # Changed on purpose in Task 5: a model with no price is refused, never free
     assert console(client).put("/api/admin/pricing/llm", json={"model": "gemini/flash", "credits": 0}).status_code == 200
     model(monkeypatch, client, {"thought": "", "reply": "Hello.", "steps": [], "model": "gemini/flash"})
-    assert client.post("/api/agent/plan", json={"instruction": "hi"}).json()["llm"]["credits"] == 0
+    refused = client.post("/api/agent/plan", json={"instruction": "hi"})
+    assert refused.status_code == 400 and "has no price yet" in refused.json()["detail"]
 
 
 def test_a_message_to_claude_costs_the_tokens_it_used(client, monkeypatch):
     me = register(client)
     credits = client.app.state.credits
     # 1,000 fresh, 9,000 written to the cache, 90,000 read from it and 2,000 written out, at Opus 5.5's prices:
-    # $0.004 + $0.072 + $0.018 + $0.04 = $0.134, at ₹88 a dollar ₹11.79, at ₹100 for 1,000 credits 118 credits
+    # $0.004 + $0.072 + $0.018 + $0.04 = $0.134, at ₹100 a dollar (Task 9's landed dollar) ₹13.40, times the agent's
+    # markup 1.25 ₹16.75, at ₹100 for 1,000 units 168 units (Task 9: was 118 at ₹88 and no markup)
     used = {"prompt": 100_000, "cached": 90_000, "written": 9_000, "answer": 2_000}
-    assert credits.token_cost("claude/opus", used) == 118
-    assert credits.token_cost("claude/claude-opus-4-8", used) == math.ceil((5_000 + 90_000 + 45_000 + 50_000) / 1e6 * 88 * 10)
-    assert credits.token_cost("claude/haiku", used) == 4   # $0.0037: a credit at least
+    assert credits.token_cost("claude/opus", used) == 168
+    assert credits.token_cost("claude/opus", used, markup=False) == 134   # our cost alone (Langfuse shows it beside)
+    assert credits.token_cost("claude/claude-opus-4-8", used) == math.ceil((5_000 + 90_000 + 45_000 + 50_000) / 1e6 * 100 * 10 * 1.25)
+    assert credits.token_cost("claude/haiku", used) == 5   # $0.0037 × 1.25: a unit at least
     assert credits.token_cost("gemini/flash", used) == 0 and credits.token_cost("local:9b", used) == 0
     assert credits.token_cost("claude/opus", {}) == 0
 
@@ -183,20 +193,20 @@ def test_a_message_to_claude_costs_the_tokens_it_used(client, monkeypatch):
     monkeypatch.setattr(client.app.state.agent, "pick_model", pick)
     model(monkeypatch, client, {"thought": "", "reply": "Hello.", "steps": [], "model": "claude/opus", "tokens": used})
     plan = client.post("/api/agent/plan", json={"instruction": "hi"}).json()
-    assert plan["llm"] == {"credits": 118, "model": "claude/opus"} and plan["balance"] == 500 - 118
+    assert plan["llm"] == {"credits": 168, "model": "claude/opus"} and plan["balance"] == 500 - 168
     # the rupees a dollar buys are the admin's to set
     assert console(client).put("/api/admin/pricing", json={"inr_per_usd": 44}).json()["inr_per_usd"] == 44
-    assert credits.token_cost("claude/opus", used) == 59
+    assert credits.token_cost("claude/opus", used) == 74   # $0.134 × ₹44 × 1.25 = ₹7.37 (Task 9: was 59 without the markup)
     llm = console(client).get("/api/admin/pricing/llm").json()
     assert llm["inr_per_usd"] == 44
     # the tokens were used already: a user with fewer credits than they cost gives all they have, then is refused
-    client.app.state.db.run("UPDATE users SET credits = 20 WHERE id = ?", (me["id"],))
+    set_credits(client.app.state.db, 20, me["id"])
     plan = client.post("/api/agent/plan", json={"instruction": "hi"}).json()
     assert plan["llm"]["credits"] == 20 and plan["balance"] == 0
     refused = client.post("/api/agent/plan", json={"instruction": "hi"})
-    assert refused.status_code == 400 and "charged by the tokens" in refused.json()["detail"]
+    assert refused.status_code == 402 and "has 0 credits left. This needs 0.1." in refused.json()["detail"]   # Task 5's words; Task 8: in credits
     # a flat price set in the console is charged in the place of the tokens
-    client.app.state.db.run("UPDATE users SET credits = 100 WHERE id = ?", (me["id"],))
+    set_credits(client.app.state.db, 100, me["id"])
     assert console(client).put("/api/admin/pricing/llm", json={"model": "claude/opus", "credits": 5}).status_code == 200
     assert client.post("/api/agent/plan", json={"instruction": "hi"}).json()["llm"] == {"credits": 5, "model": "claude/opus"}
 

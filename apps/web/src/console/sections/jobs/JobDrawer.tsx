@@ -5,10 +5,14 @@ import { api } from '../../../common/api';
 import { useConsole } from '../shared/context';
 import { Drawer } from '../shared/Drawer';
 import { Facts, Pill, Section, Thumb, bytes, failed, itemUrl, span, stamp, sure } from '../shared/ui';
+import { creditsText, shownCredits } from '../../../common/format';
+import { cancelJob } from '../../../studio/features/jobs/cancel';
+import { modelOf, resolutionLabel, type Item } from '../../../common/media/item';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared3.module.css';
 import css1 from './JobDrawer.module.css';
 import css2 from '../shared/Console.module.css';
+import { Loading } from '../../../common/components/States';
 const css = classesOf(css0, css1, css2);
 
 type Job = {
@@ -34,14 +38,42 @@ type Job = {
   settings: {
     values?: Record<string, unknown>;
     options?: Record<string, unknown>;
-    resolution?: number;
+    chosen?: [string, string][]; // the options that applied, saved since Task 16
+    model_name?: string;
+    workflow_title?: string;
+    resolution?: number | string | null;
     orientation?: string;
     clips?: number;
     seed_mode?: string;
     refs?: Record<string, { name?: string; comfy_name?: string }>;
   };
   items: { id: number; kind: string; name: string; filename: string }[];
+  // the provider note (jobs.provider, JSON): who made it, and for a paid model what the provider charged in US dollars
+  provider?: string | ProviderNote | null;
 };
+
+type ProviderNote = {
+  provider?: string;
+  key?: string;
+  job?: string;
+  cost_usd?: number;
+  character_cost?: number; // ElevenLabs credits the job took (its character-cost header)
+  once?: boolean; // made in one call (ElevenLabs): never sent again
+  paid?: boolean;
+  let_go?: boolean;
+  links?: string[]; // the files a provider fetched by a short-lived link (provider_links.py)
+  links_at?: number; // when those links were made (seconds); each opens at most 2 hours, while the job runs
+};
+
+function noteOf(value: Job['provider']): ProviderNote {
+  if (!value) return {};
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value) as ProviderNote;
+  } catch {
+    return {};
+  }
+}
 
 function Body({ j, close }: { j: Job; close: () => void }) {
   const { refresh, go } = useConsole();
@@ -49,6 +81,7 @@ function Body({ j, close }: { j: Job; close: () => void }) {
   const values = Object.entries(st.values || {});
   const promptText = values.find(([, v]) => typeof v === 'string' && v.length > 20)?.[1] as string | undefined;
   const active = ['queued', 'running'].includes(j.status);
+  const note = noteOf(j.provider);
   const after = () => {
     close();
     void refresh();
@@ -95,7 +128,8 @@ function Body({ j, close }: { j: Job; close: () => void }) {
             className="btn small danger"
             onClick={() => {
               void sure(`Cancel "${j.name}"? The user's credits are refunded.`).then((yes) => {
-                if (yes) void api('/api/admin/jobs/' + j.id, { method: 'DELETE' }).then(after, failed);
+                // a paid clip already sent is made and charged anyway: the studio asks again (409) before letting go
+                if (yes) void cancelJob('/api/admin/jobs/' + j.id).then(after, failed);
               });
             }}
           >
@@ -117,13 +151,13 @@ function Body({ j, close }: { j: Job; close: () => void }) {
               title="Its first run was refunded, so this is charged like a new job"
               onClick={() => {
                 void sure(
-                  `Run "${j.name}" again for ${j.user_name}? It costs them ${j.cost} credits, as a new job would.`,
+                  `Run "${j.name}" again for ${j.user_name}? It costs them ${creditsText(j.cost)}, as a new job would.`,
                 ).then((yes) => {
                   if (yes) void retry(false);
                 });
               }}
             >
-              {`Run again (${j.cost} credits)`}
+              {`Run again (${creditsText(j.cost)})`}
             </button>
             <button
               className="btn small"
@@ -142,9 +176,33 @@ function Body({ j, close }: { j: Job; close: () => void }) {
       <Section title="Details">
         <Facts
           pairs={[
+            ['Model', modelOf({ workflow: j.workflow, summary: j.summary, settings: st as Item['settings'] }) || null],
             ['Workflow', j.workflow],
             ['Settings', j.summary],
-            ['Credits', String(j.cost) + held],
+            ['Credits', shownCredits(j.cost) + held],
+            [
+              'Paid to the provider',
+              typeof note.cost_usd === 'number'
+                ? `US$${note.cost_usd.toFixed(4)} for ${shownCredits(j.cost)} studio credits${note.let_go ? ' (the user stopped waiting)' : ''}`
+                : note.paid
+                  ? 'Not known yet'
+                  : null,
+            ],
+            [
+              'ElevenLabs credits counted',
+              typeof note.character_cost === 'number'
+                ? `${note.character_cost.toLocaleString('en-US')} for ${shownCredits(j.cost)} studio credits`
+                : note.once
+                  ? 'Not said'
+                  : null,
+            ],
+            [
+              'Files sent by link',
+              note.links?.length
+                ? `${note.links.join(', ')} (made ${note.links_at ? stamp(note.links_at) : 'when sent'}; open only while the job runs, at most 2 hours)`
+                : null,
+            ],
+            ['Provider job', note.paid ? `${note.provider ?? ''} ${note.job ?? 'not answered yet'}`.trim() : null],
             ['Length asked for', j.seconds_requested ? span(j.seconds_requested) : null],
             ['Made by', j.server],
             ['Output size', j.output_size ? bytes(j.output_size) : null],
@@ -164,8 +222,11 @@ function Body({ j, close }: { j: Job; close: () => void }) {
       <Section title="Options">
         <Facts
           pairs={[
-            ...Object.entries(st.options || {}).map(([k, v]) => [k, String(v)] as const),
-            ['Resolution', st.resolution && `${st.resolution}p ${st.orientation || ''}`],
+            // the options that applied (a job since Task 16); an older job's own, every model's switches included
+            ...(Array.isArray(st.chosen)
+              ? st.chosen.map(([k, v]) => [String(k), String(v)] as const)
+              : Object.entries(st.options || {}).map(([k, v]) => [k, String(v)] as const)),
+            ['Resolution', [resolutionLabel(st.resolution), st.orientation].filter(Boolean).join(' ') || null],
             ['Clips', (st.clips ?? 0) > 1 ? String(st.clips) : null],
             ['Seed', st.seed_mode],
             ...values.filter(([, v]) => v !== promptText).map(([k, v]) => ['Setting ' + k, String(v)] as const),
@@ -211,7 +272,7 @@ export function JobDrawer({ id, onClose }: { id: string; onClose: () => void }) 
         ) : query.data ? (
           <Body j={query.data} close={() => close()} />
         ) : (
-          <p className="muted">Loading…</p>
+          <Loading />
         )
       }
     </Drawer>

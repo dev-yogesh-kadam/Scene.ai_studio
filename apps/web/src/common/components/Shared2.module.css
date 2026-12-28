@@ -1,5 +1,5 @@
 .sidebar-brand b {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
 }
 .menu-item kbd,
@@ -20,9 +20,6 @@
   width: 32px;
   height: 32px;
   font-size: 12px;
-}
-.ask-dialog .dialog-buttons {
-  margin-top: 20px;
 }
 @media (max-width: 860px) {
   .shell.railed.console .sidebar {
@@ -68,8 +65,8 @@
   background: var(--hover);
 }
 .sidebar > a.on {
-  color: var(--text);
-  background: var(--active);
+  background: var(--accent-soft);
+  color: var(--selected);
 }
 .sidebar .menu-row {
   margin-top: auto;
@@ -98,14 +95,18 @@
 }
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 14px;
   min-height: 28px;
 }
 .card-head h2 {
-  flex: 1;
+  flex: 1 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
+/* Nothing here (EmptyState in States.tsx draws its icon in a soft circle; a plain .empty is its quiet line). */
 .empty {
   color: var(--muted);
   padding: 32px 0;
@@ -113,27 +114,6 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 16px;
-}
-.empty::before {
-  content: '';
-  width: 82px;
-  height: 51px;
-  outline: 1px dashed var(--control);
-  outline-offset: -6px;
-  background-repeat: no-repeat;
-  background-image:
-    linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--accent), var(--accent)),
-    linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--accent), var(--accent));
-  background-position:
-    0 0,
-    0 0,
-    100% 100%,
-    100% 100%;
-  background-size:
-    20px 2px,
-    2px 12px,
-    20px 2px,
-    2px 12px;
 }
 .narrow {
   max-width: 720px;
@@ -210,5 +190,5 @@
   height: 100%;
   background: var(--brand);
   width: 0;
-  transition: width 0.4s linear;
+  transition: width var(--smooth-ms) var(--smooth); /* how far: content moving on */
 }

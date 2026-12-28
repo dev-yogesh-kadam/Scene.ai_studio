@@ -1,14 +1,3 @@
-:global(.seg) button.on {
-  background: var(--thumb);
-  color: var(--text);
-  box-shadow: var(--sheen), var(--shadow-s);
-}
-:global(.btn).on {
-  background: var(--agent-soft);
-}
-:global(.btn).on {
-  color: var(--agent);
-}
 /* The message box: typed text with chips in it, one per attached item (a small picture and its name). */
 .agent-input {
   flex: 1;
@@ -25,13 +14,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: text;
-  transition: border-color 0.2s var(--ease);
+  transition: border-color var(--quick-ms) var(--quick);
 }
 .agent-input:hover {
   border-color: var(--muted);
 }
 .agent-input:focus {
-  outline: 3px solid color-mix(in srgb, var(--focus) 45%, transparent);
+  outline: var(--ring);
   outline-offset: 1px;
 }
 .agent-input:empty::before {
@@ -53,7 +42,7 @@
   border-radius: 7px;
   background: var(--agent-soft);
   color: var(--agent);
-  font: 500 12px/16px var(--sans);
+  font: var(--t-callout);
   white-space: nowrap;
   user-select: none;
   cursor: default;
@@ -88,7 +77,7 @@
   border-radius: 9px;
   background: none;
   color: var(--muted);
-  font: 500 12px/16px var(--sans);
+  font: var(--t-callout);
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -98,8 +87,8 @@
   text-overflow: ellipsis;
 }
 .agent-suggest svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   flex: none;
 }
 .agent-suggest:hover {
@@ -154,7 +143,7 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   cursor: text;
-  transition: border-color 0.2s var(--ease);
+  transition: border-color var(--quick-ms) var(--quick);
 }
 .agent-composer:focus-within {
   border-color: var(--control);
@@ -178,36 +167,9 @@
   padding: 4px 0 0 6px;
   cursor: default;
 }
-.agent-perm {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-}
-.agent-send {
-  width: 38px;
-  height: 38px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--agent);
-  color: var(--bg);
-  cursor: pointer;
-  transition:
-    transform 0.15s var(--ease),
-    opacity 0.15s;
-}
-.agent-send:hover {
-  transform: scale(1.05);
-}
-.agent-send :global(.icon) {
-  width: 18px;
-  height: 18px;
-  stroke-width: 2.2;
-}
-.agent-send.stopping {
+/* The send button is the agents' one (base.css .send-btn); while a turn runs it is a stop square. */
+.agent-send.stopping,
+.agent-send.stopping:hover {
   background: var(--text);
 }
 .stop-mark {
@@ -217,13 +179,16 @@
   background: var(--bg);
 }
 .agent-add {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  border: 1px solid var(--line-strong);
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-s);
+}
+.agent-add :global(.icon) {
+  width: 18px;
+  height: 18px;
 }
 .agent-add:hover {
-  border-color: var(--control);
+  background: var(--hover);
 }
 .agent-status {
   max-width: 150px;
@@ -247,8 +212,8 @@
   border: 0;
   border-radius: 10px;
   background: none;
-  color: var(--muted);
-  font: 500 13px/1 var(--sans);
+  color: var(--text);
+  font: 600 14px/1 var(--sans);
   cursor: pointer;
 }
 .agent-model-btn:hover,
@@ -262,9 +227,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The chat's Claude account, a second line under the mode (only for a person who has a choice) */
+.agent-model-account {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .agent-model-btn :global(.icon) {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   flex: none;
 }
 .agent-model-effort {
@@ -303,8 +278,8 @@ filtered by the message). It floats over the conversation, just above the input.
   opacity: 0;
   transform: translateY(4px);
   transition:
-    opacity 0.15s var(--ease),
-    transform 0.15s var(--ease);
+    opacity var(--quick-ms) var(--quick),
+    transform var(--quick-ms) var(--quick);
   z-index: 5;
 }
 .send-tip kbd {
@@ -357,25 +332,27 @@ filtered by the message). It floats over the conversation, just above the input.
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: -1px;
-  padding: 8px 10px;
+  height: 28px;
+  margin-bottom: 6px;
+  padding: 0 10px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--muted);
-  font: 500 13px/1 var(--sans);
+  font: var(--t-headline);
   cursor: pointer;
 }
 .pin-tab :global(.icon) {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 .pin-tab:hover {
   color: var(--text);
 }
+/* the tab shown: the one selected look (soft accent fill, accent text) */
 .pin-tab.on {
-  border-bottom-color: var(--agent);
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--selected);
 }
 .pin-count {
   min-width: 16px;
@@ -383,7 +360,7 @@ filtered by the message). It floats over the conversation, just above the input.
   border-radius: 8px;
   background: var(--agent-soft);
   color: var(--agent);
-  font-size: 10px;
+  font: var(--t-caption);
   text-align: center;
 }
 .pin-list {
@@ -397,6 +374,12 @@ filtered by the message). It floats over the conversation, just above the input.
   font: 600 11px/1.4 var(--sans);
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+.pin-empty {
+  margin: 0;
+  padding: 4px 10px 10px;
+  color: var(--muted);
+  font: 400 12px/1.45 var(--sans);
 }
 .pin-row {
   align-items: flex-start;
@@ -479,7 +462,7 @@ filtered by the message). It floats over the conversation, just above the input.
 /* The model picker (ModelPicker): the tabs of "Workflows for this chat" with a Chat tab first. The menu itself lets
 things out (overflow visible) so a model's effort levels can open beside it on its left; its list scrolls inside. */
 .pin-pop.model-pop {
-  width: 360px;
+  width: 380px;
   overflow: visible;
 }
 .model-pop .pin-tabs {
@@ -567,13 +550,8 @@ things out (overflow visible) so a model's effort levels can open beside it on i
   border: 1px solid var(--line-strong);
   border-radius: 14px;
   box-shadow: var(--shadow);
-  animation: fly-in 0.12s var(--ease);
-}
-@keyframes fly-in {
-  from {
-    opacity: 0;
-    transform: translateX(6px);
-  }
+  /* a list opened beside its row only fades in (as the Modules list does): the pointer heads for it at once */
+  animation: fade-in var(--quick-ms) var(--quick);
 }
 .effort-fly .pin-row > .model-tile {
   flex-basis: 28px;
@@ -606,9 +584,360 @@ things out (overflow visible) so a model's effort levels can open beside it on i
   color: var(--agent);
   font: 600 14px/1 var(--sans);
   pointer-events: none;
-  animation: fly-in 0.12s var(--ease);
+  animation: fade-in var(--quick-ms) var(--quick);
 }
 .drop-hint :global(.icon) {
   width: 18px;
   height: 18px;
+}
+
+/* The mode button's menu (ModeMenu): Pro, Ultra, Custom; Custom opens the tabs, a search field, the models in
+Featured / All models, and the key hints. Hovering a model shows its card beside the menu, with its effort buttons. */
+.mode-scroll {
+  max-height: min(600px, calc(100vh - 24px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 2px;
+}
+.mode-scroll .pin-list {
+  max-height: none;
+  overflow: visible;
+}
+/* "Let the agent choose every model" stays in sight at the bottom of the menu while the models scroll under it (in its
+place above the key hints at the end). The rows keep clear of it when scrolled to (scroll-padding, revealInMenu). */
+.mode-scroll:has(.pin-clear) {
+  scroll-padding-bottom: 52px;
+}
+.mode-scroll .pin-clear {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  border-radius: 0 0 10px 10px;
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--hover) 45%, transparent),
+      color-mix(in srgb, var(--hover) 45%, transparent)
+    ),
+    var(--raised);
+}
+.mode-scroll .pin-clear:hover,
+.mode-scroll .pin-clear:focus-visible {
+  background: var(--hover);
+}
+.mode-row {
+  align-items: flex-start;
+  padding: 10px;
+  border-radius: 12px;
+}
+.mode-row .pin-text b {
+  font-size: 14px;
+}
+.mode-custom.open {
+  margin-top: 2px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--hover) 45%, transparent);
+}
+.mode-chev {
+  align-self: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  transition: transform var(--snappy-ms) var(--snappy); /* it turns as its list opens, as a menu does */
+}
+.mode-chev.open {
+  transform: rotate(180deg);
+}
+.pick-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px;
+}
+.pick-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: var(--hover);
+}
+.pick-tab {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 7px 4px;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: var(--t-callout);
+  cursor: pointer;
+}
+.pick-tab :global(.icon) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.pick-tab:hover {
+  color: var(--text);
+}
+/* the kind shown: the one selected look of tabs (soft accent fill, accent text) */
+.pick-tab.on {
+  background: var(--accent-soft);
+  color: var(--selected);
+}
+.pick-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 0 10px;
+  height: 36px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  color: var(--muted);
+}
+.pick-search:focus-within {
+  border-color: var(--control);
+}
+.pick-search :global(.icon) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.pick-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: 400 13px/1 var(--sans);
+}
+.pick-section {
+  padding: 10px 10px 4px;
+  color: var(--muted);
+  font: 500 12px/1.4 var(--sans);
+}
+.pick-row {
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 10px;
+}
+.pick-row:hover {
+  background: var(--hover);
+}
+/* from the keyboard: the studio's one focus ring (base.css), drawn inside the row so the list doesn't cut it */
+.pick-row:focus-visible {
+  outline-offset: -3px;
+}
+.pick-row > :global(.icon) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text);
+}
+.pick-auto {
+  margin-bottom: 2px;
+}
+/* (.pick-row > …: a menu row's own spans grow and stack, Popover .pop-item > span; the tile and the name must not) */
+.pick-row > .pick-tile {
+  display: grid;
+  place-items: center;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  color: var(--text);
+}
+.pick-tile :global(.icon) {
+  width: 18px;
+  height: 18px;
+}
+.pick-row > .pick-name {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pick-name b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pick-ver {
+  color: var(--muted);
+  font-weight: 400;
+}
+.pick-name .pin-badge {
+  flex: none;
+  margin-left: 2px;
+  align-self: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font: var(--t-caption);
+}
+/* a model's maker's mark (ModelLogo) */
+.logo {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--text);
+}
+.logo svg,
+.logo :global(.icon) {
+  width: 18px;
+  height: 18px;
+}
+.logo :global(.icon) {
+  color: var(--muted);
+}
+.logo-letter {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--on-media);
+  font: 700 11px/1 var(--sans);
+}
+/* The model in use (Chat tab) and every ticked model (the other tabs; "Agent selects" there when none is ticked): a soft
+fill and border in the agent colour, with the tick. Hovering it deepens the fill, keyboard focus adds a ring. */
+.model-pop .chat-row.current {
+  border-color: color-mix(in srgb, var(--agent) 55%, transparent);
+  background: var(--agent-soft);
+}
+.model-pop .pick-row.picked {
+  background: var(--agent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 55%, transparent);
+}
+.model-pop .chat-row.current > .pick-row:hover,
+.model-pop .pick-row.picked:hover {
+  background: color-mix(in srgb, var(--agent) 16%, var(--agent-soft));
+}
+.model-pop .chat-row.current > .pick-row:focus-visible,
+.model-pop .pick-row.picked:focus-visible {
+  background: color-mix(in srgb, var(--agent) 16%, var(--agent-soft));
+}
+.model-pop .chat-row.current > .pick-row > :global(.icon),
+.model-pop .pick-row.picked > :global(.icon) {
+  color: var(--agent);
+}
+/* the chosen row's effort ("· Medium"), and what "Agent selects" means on the Chat tab ("Opus 5.5 · Medium") */
+.pick-name .pick-effort {
+  flex: none;
+  color: var(--muted);
+  font: 400 12px/1.3 var(--sans);
+}
+.model-pop .chat-row > .pick-row {
+  flex: 1;
+  min-width: 0;
+}
+.model-pop .chat-more {
+  width: 28px;
+  height: 28px;
+}
+.model-pop .chat-more :global(.icon) {
+  width: 16px;
+  height: 16px;
+}
+.pick-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 6px;
+  padding: 8px 8px 4px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font: 400 12px/1 var(--sans);
+}
+.pick-foot kbd {
+  display: inline-block;
+  min-width: 20px;
+  margin-right: 4px;
+  padding: 3px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text);
+  font: 500 11px/1 var(--sans);
+  text-align: center;
+}
+/* a model's card: beside the menu on its left, or under its row when the menu is near the window's left edge */
+.model-card {
+  margin: 4px 6px 8px 34px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--raised);
+}
+.model-card.side {
+  position: absolute;
+  right: calc(100% + 8px);
+  z-index: 2;
+  width: 260px;
+  margin: 0;
+  box-shadow: var(--shadow);
+  animation: fade-in var(--quick-ms) var(--quick);
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 14px/1.2 var(--sans);
+}
+.card-head .pick-ver {
+  font-weight: 500;
+}
+.card-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.card-icon :global(.icon) {
+  width: 16px;
+  height: 16px;
+}
+.card-about {
+  margin: 8px 0 10px;
+  color: var(--text);
+  font: 400 13px/1.45 var(--sans);
+}
+.card-fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  color: var(--muted);
+  font: 400 12px/1.4 var(--sans);
+}
+.card-fact b {
+  color: var(--text);
+  font-weight: 500;
+  text-align: right;
+}
+.card-label {
+  margin: 10px 0 6px;
+  color: var(--muted);
+  font: 400 12px/1 var(--sans);
+}
+/* the effort levels fill the card's width (Segmented, base.css .seg) */
+.effort-seg {
+  display: flex;
+  width: 100%;
+}
+.effort-seg button {
+  flex: 1;
+  padding: 0 2px;
 }

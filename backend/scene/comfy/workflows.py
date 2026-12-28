@@ -34,6 +34,9 @@ KNOWN_INPUTS = {
 }
 # The inputs a seed is typed into ("sampling_mode.seed" in a dynamic combo counts by its last part).
 SEED_INPUTS = {"seed", "noise_seed"}
+# A title names a seed only by the whole word: "SEED", "end keyframe seed", never "SeedVR2" (h3_all_in_one's RESOLUTION
+# says "1080 = 720 render + SeedVR2 upscale", and was sent the job's seed as its resolution).
+SEED_WORD = re.compile(r"\bseed\b", re.IGNORECASE)
 REF_CLASS = re.compile(r"(?:Load|Optional)(Image|Video|Audio)")
 # Reference slots the app treats specially, found by the loader node's title.
 EXTRA_LOADERS = {"image": ("LoadImage", "image"), "audio": ("LoadAudio", "audio")}
@@ -130,10 +133,12 @@ def finalize(nodes, info, enabled=(), disabled=()):
 def _role_from_title(title, ctype):
     t = title.lower()
     if ctype in ("text", "string"):
+        if ctype == "string" and t in ("voice", "voice id"):   # a voiceover's voice: picked from the provider's list
+            return "voice"
         return "prompt" if ctype == "text" and "prompt" in t else None
     if ctype == "bool":
         return None
-    if "seed" in t:
+    if SEED_WORD.search(t):
         return "seed"
     if t.startswith("width"):
         return "width"
@@ -144,6 +149,16 @@ def _role_from_title(title, ctype):
     if "duration" in t or "seconds" in t:
         return "duration"
     return None
+
+
+def own_resolutions(profile, roles):
+    """The resolutions a ComfyUI workflow's Resolution control takes: its presets file's "resolutions", else the studio's
+    sizes its label names (h3_all_in_one: "RESOLUTION (480 / 720 / 1080; ...)"), else all of them."""
+    given = [r for r in profile.get("resolutions") or [] if r in SHORT_EDGE]
+    if given:
+        return sorted(given)
+    said = sorted({int(n) for n in re.findall(r"\b(\d{3,4})\b", roles["resolution"].get("label") or "") if int(n) in SHORT_EDGE})
+    return said or sorted(SHORT_EDGE)
 
 
 def _type_ok(ctype, value):
@@ -303,12 +318,15 @@ def describe(wf):
         # It takes a seed: a new random one on every job, unless one is given (a fixed seed, "Reuse seed").
         "seeded": bool(targets) or "seed" in roles,
         "max_clips": MAX_CLIPS,
-        "resolutions": sorted(resolution_option["by"]) if resolution_option else [] if provider else sorted(SHORT_EDGE),
+        "resolutions": sorted(resolution_option["by"]) if resolution_option else own_resolutions(profile, roles)
+        if provider.get("comfy") and "resolution" in roles else [] if provider else sorted(SHORT_EDGE),
         # A provider's model whose Resolution is an option ("480p", "720p", "1080p"): which choice each resolution is.
         "resolution_option": resolution_option,
         "capability": str(provider.get("capability") or ""),   # a provider's model's kind of work (text_to_video, music …)
         # The most characters its prompt takes, as its provider says (Seedance: 10,000); 0 when not said.
         "prompt_chars": int(provider.get("prompt_chars") or 0),
+        # It takes a first/last frame or reference pictures in one job, never both (Seedance on OpenRouter).
+        "frames_or_refs": bool((provider.get("limits") or {}).get("frames_or_refs")),
         "approximate": wf["approximate"],
         # The presets file says the prompt may be left empty: the workflow has its own instruction, the prompt only adds notes.
         "prompt_optional": bool(profile.get("prompt_optional")),
@@ -405,6 +423,21 @@ def context(schema, settings):
     return ctx
 
 
+def pin_options(schema, settings, fresh=False):
+    """Write every option's value into the settings (settings["options"]), so a later change of a default never changes
+    saved work: what was priced is what is made (Task 9: MiniMax H3's quality default became medium). `fresh`: new work
+    (a page's request, a step the agent proposes now): an option not named takes today's default. Otherwise the
+    settings are saved work (a queued job, a plan's step, the item a retake redoes) that may be from before a default
+    changed: an option not named takes the default it was priced at, the option's "saved_default" when it has one."""
+    chosen = dict(settings["options"]) if isinstance(settings.get("options"), dict) else {}
+    for o in schema["options"]:
+        chosen.setdefault(o["id"], o.get("default") if fresh else o.get("saved_default", o.get("default")))
+    settings["options"] = chosen
+    ctx = context(schema, settings)
+    settings["options"] = dict(chosen, **{o["id"]: ctx[o["id"]] for o in schema["options"]})
+    return settings
+
+
 RESOLUTION_OPTION = re.compile(r"^resolution(_\d+)?$")   # "resolution", or "resolution_2" of a group of models
 
 
@@ -413,7 +446,7 @@ def clip_count(schema, settings):
     if clips < 1 or clips > MAX_CLIPS:
         raise WorkflowError("A long video can have 2 to {} clips.".format(MAX_CLIPS))
     if clips > 1 and not schema["chain"]:
-        raise WorkflowError("This workflow can't make chained long videos. It needs a prompt, a duration and a first-frame slot.")
+        raise WorkflowError("This model can't make chained long videos. It needs a prompt, a duration and a first-frame slot.")
     return clips
 
 
@@ -434,6 +467,71 @@ def summary(schema, ctx):
         clips = "{} × ".format(ctx["clips"]) if ctx.get("clips", 1) > 1 else ""
         parts.append("{}{:g} s".format(clips, ctx["duration"]))
     return " · ".join(parts)
+
+
+# A note on where a model runs, which people don't need in its name: "Seedance 2.5 (generation server)".
+PLACE_NOTE = re.compile(r"\s*\((?:generation server|generation|server|openrouter|comfyui|comfy|zoro|elevenlabs|on this pc|"
+                        r"studio automation|provider|local|cloud)\)\s*$", re.I)
+
+
+def plain_model_name(title):
+    """A model's name as people know it ("Seedance 2.5"), without a note on where it runs."""
+    return PLACE_NOTE.sub("", title).strip() if isinstance(title, str) else ""
+
+
+# What an older job's summary may begin with when its model is not first: a resolution, a ratio or a length.
+NOT_A_NAME = re.compile(r"^\d+p\b|^\d+:\d+|^\d+k$|\d+(\.\d+)? s$", re.I)
+
+
+def model_name(settings, summary="", current=""):
+    """The name of the model a job used ("Seedance 2.5"), or "": never a workflow's name, never one made from an id.
+    In a workflow of several models (an option "model"): the name saved with the job (`job_facts`), else, for an older
+    job, the chosen model's label, which begins its summary; never the workflow's title there (it names the workflow,
+    not the model chosen in it). A model of its own: `current` (its name today, after a rename) or the title saved with
+    the job. Mirrors `modelOf` in apps/web/src/common/media/item.ts."""
+    settings = settings if isinstance(settings, dict) else {}
+    options = settings.get("options") if isinstance(settings.get("options"), dict) else {}
+    if options.get("model"):
+        saved = plain_model_name(settings.get("model_name"))
+        if saved:
+            return saved
+        first = str(summary or "").split(" · ")[0].strip()
+        return plain_model_name(first) if first and not NOT_A_NAME.search(first) else ""
+    return plain_model_name(current) or plain_model_name(settings.get("workflow_title")) or plain_model_name(settings.get("model_name"))
+
+
+def chosen_options(schema, ctx):
+    """The options that applied to a job, as people read them: [[label, choice label], ...]. An option that its choices
+    hide (`shown`: the switches of the other models of a workflow of several) is left out."""
+    found = []
+    for o in schema["options"]:
+        if not shown(o, ctx):
+            continue
+        value = ctx.get(o["id"], o.get("default"))
+        label = next((c.get("label") or c["id"] for c in o["choices"] if c["id"] == value), value)
+        if label not in (None, ""):
+            found.append([str(o.get("label") or o["id"]), str(label)])
+    return found
+
+
+def job_facts(schema, settings, ctx):
+    """What the info panel shows later, saved with every job where jobs are made (Create, the agent, a re-run, an
+    automatic retake, the console's test): each named setting as it was used (`details`), the options that applied
+    (`chosen`), the workflow's title and the model's plain name."""
+    values = settings.get("values") or {}
+    settings["details"] = [[c["label"].split(" (")[0], values.get(c["id"], c["default"])] for c in schema["controls"] if not c["role"]]
+    settings["chosen"] = chosen_options(schema, ctx)
+    settings["workflow_title"] = schema["title"]
+    settings["model_name"] = schema_model_name(schema, ctx)
+    return settings
+
+
+def schema_model_name(schema, ctx):
+    """The plain name of the model a job of this workflow uses with these choices: in a workflow of several models the
+    chosen one's label, else the workflow's own title, without a note on where it runs."""
+    model = next((o for o in schema["options"] if o["id"] == "model" and shown(o, ctx)), None)
+    picked = next((c.get("label") or c["id"] for c in (model or {}).get("choices", []) if c["id"] == ctx.get("model")), "")
+    return plain_model_name(str(picked)) or plain_model_name(schema["title"])
 
 
 def _cast(ctype, value):
@@ -510,7 +608,7 @@ def seed_targets(wf):
         for name, value in node["inputs"].items():
             if not isinstance(value, int) or isinstance(value, bool) or (nid, name) in found:
                 continue
-            if name.rsplit(".", 1)[-1] in SEED_INPUTS or (node["class_type"] == "PrimitiveInt" and name == "value" and "seed" in title):
+            if name.rsplit(".", 1)[-1] in SEED_INPUTS or (node["class_type"] == "PrimitiveInt" and name == "value" and SEED_WORD.search(title)):
                 found.append((nid, name))
     return found
 
@@ -530,9 +628,29 @@ def job_seed(wf, settings, schema=None):
     return new_seed(low, max(low, min(SEED_RANGE - 1, int(spec.get("max", SEED_RANGE - 1)))))
 
 
+def check_start(schema, settings):
+    """A shot the agent planned to start on a picture (settings "starts_on", agent.settings_for) goes out with that
+    picture in its first-frame slot and in its first-frame mode, or not at all: WorkflowError, raised when the job is
+    queued, before anything is charged."""
+    planned = settings.get("starts_on")
+    if not planned:
+        return
+    first = (schema.get("slots") or {}).get("first_frame")
+    given = (settings.get("refs") or {}).get(first) if first else None
+    if not given or not (given.get("comfy_name") or given.get("asset") or given.get("existing") or given.get("item")):
+        raise WorkflowError("This shot was planned to start on a picture (item {}), but the job has no first frame: it was "
+                            "not sent and nothing was charged. Attach the picture and make it again.".format(planned))
+    for option in schema.get("options") or []:
+        if any(c["id"] == "first_frame" for c in option.get("choices") or []) \
+                and (settings.get("options") or {}).get(option["id"], option.get("default")) != "first_frame":
+            raise WorkflowError("This shot was planned in first-frame mode, but the job is set to “{}”: it was not sent "
+                                "and nothing was charged.".format((settings.get("options") or {}).get(option["id"], option.get("default"))))
+
+
 def build_prompt(wf, settings):
     """Return (graph to send to ComfyUI, context incl. the seed that was used)."""
     schema = describe(wf)
+    check_start(schema, settings)
     ctx = context(schema, settings)
     nodes = copy.deepcopy(wf["nodes"])
     values = settings.get("values") or {}

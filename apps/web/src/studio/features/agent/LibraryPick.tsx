@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { itemsPage } from '@scene/shared/api/items';
-import { openDialog } from '../../../common/components/Dialog';
+import { DialogHead, openDialog } from '../../../common/components/Dialog';
 import type { Item } from '../../../common/media/item';
 import s from '../kit/Kit.module.css';
 import { classesOf } from '../../../common/cx';
@@ -31,7 +31,7 @@ function Picker({ close }: { close: (item?: Item | null) => void }) {
   }, [q]);
   return (
     <>
-      <h2>From your library</h2>
+      <DialogHead title="From your library" onClose={() => close()} />
       <input
         type="search"
         placeholder="Search your library…"
@@ -49,6 +49,8 @@ function Picker({ close }: { close: (item?: Item | null) => void }) {
               <div className={css('asset-thumb')}>
                 {item.kind === 'audio' ? (
                   <span className="note">♪</span>
+                ) : item.kind === 'model' ? (
+                  <span className="note">3D</span>
                 ) : (
                   <img src={`/api/library/${item.id}/poster`} alt={item.name} loading="lazy" />
                 )}
@@ -71,4 +73,4 @@ function Picker({ close }: { close: (item?: Item | null) => void }) {
 }
 
 /** Resolves with a library item the user picks, or null. */
-export const pickLibraryItem = () => openDialog<Item>((close) => <Picker close={close} />);
+export const pickLibraryItem = () => openDialog<Item>((close) => <Picker close={close} />, { size: 'l' });

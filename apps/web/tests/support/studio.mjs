@@ -1,10 +1,10 @@
 // Starts a studio of its own for the smoke and end-to-end tests: this working tree's backend, with a throwaway
 // PostgreSQL database of its own (scripts/testdb.py makes it beside SCENE_TEST_DATABASE_URL's; stop() drops it), a
-// folder of its own and ports of its own. Its models come from the fake v1 provider (fake-v1.mjs addToStudio), when a
-// test gives it one; never a real provider, never anyone's real data.
+// folder of its own and ports of its own. It has no model provider (none is set up for the tests now); never a real
+// provider, never anyone's real data.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ const PYTHON =
   process.platform === 'win32' ? join(REPO, '.venv', 'Scripts', 'python.exe') : join(REPO, '.venv', 'bin', 'python');
 
 // Test studios' ports start at SCENE_TEST_PORT_BASE (default 8100), so runs side by side (one per worktree) each get
-// their own: the smoke test uses base+81 (studio), +90 (console), +98 (fake v1 provider); Playwright +181, +190, +198.
+// their own: the smoke test uses base+81 (studio), +90 (console); Playwright +181, +190.
 export const PORT_BASE = Number(process.env.SCENE_TEST_PORT_BASE || 8100);
 
 /**
@@ -26,6 +26,9 @@ export async function startStudio({ port = PORT_BASE + 81, consolePort = PORT_BA
   const home = dir || mkdtempSync(join(tmpdir(), 'scene-smoke-'));
   const database = testDatabase('create');
   mkdirSync(home, { recursive: true });
+  // A copy of the studio's skills of its own: a skill published in a test is written there, never into the real folder.
+  const skillsDir = join(home, 'skills');
+  cpSync(join(REPO, 'backend', 'scene', 'skills'), skillsDir, { recursive: true });
   const config = join(home, 'config.json');
   writeFileSync(
     config,
@@ -37,16 +40,24 @@ export async function startStudio({ port = PORT_BASE + 81, consolePort = PORT_BA
         console_port: consolePort,
         storage_dir: join(home, 'storage'),
         secret_key_file: join(home, 'secret.key'),
+        skills_dir: skillsDir,
         database_url: database,
         database_owner_url: '',
         backup_keep: 0,
         signups_per_day: 0,
-        // Sign-up is closed and gives no credits on a fresh installation; the tests make several accounts with credits.
+        // Sign-up is closed on a fresh installation; the tests make several accounts. No account gets credits (Task 5):
+        // the tests' organizations are given credits by the admin, in the console (global-setup.ts, the smoke test).
         allow_signup: true,
-        signup_credits: 1000,
         // Claude by an API key (none): a studio open to several users. Claude on this PC, the default, is a personal
         // subscription (sign-up closed, the agent for admins), and would reach the real `claude` of this PC.
         claude_connection: 'api_key',
+        // The agent's models as Task 17 (26 Dec 2026) set them, so the modes Lite, Pro and Ultra are offered here
+        // whatever this tree's config.py default is: full ids, no Fable, Pro's model first.
+        claude_models:
+          'claude-opus-5-5, claude-opus-5-6, claude-sonnet-5-5, haiku, claude-haiku-4-5, claude-sonnet-5, claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6',
+        agent_model: 'claude-opus-5-5',
+        // a build of its own (E2E_WEB_DIST), so a test run never builds into the folder the live studio serves
+        ...(process.env.E2E_WEB_DIST ? { web_dist_dir: process.env.E2E_WEB_DIST } : {}),
       },
       null,
       2,

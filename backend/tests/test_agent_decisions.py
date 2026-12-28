@@ -1,6 +1,12 @@
 """The agent decides a shot's length, shape, resolution and the workflow's own settings; the server keeps what is allowed."""
 
+import pytest
+from orgs_help import into_quick
 from test_api import register
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 SHOT = {"tool": "generate", "workflow": "video/@seedance_2_5", "uses": [], "clips": 1, "start_from": 0, "after": 0}
 
@@ -175,10 +181,10 @@ def test_sound_and_a_split_asked_in_spanish_are_made(client, monkeypatch):
     folder = client.app.state.outputs.folder(me["id"])
     folder.mkdir(parents=True, exist_ok=True)
     asyncio.run(media._ffmpeg("-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=64x48:d=6:r=24", "-pix_fmt", "yuv420p", folder / "clip.mp4"))
-    clip = db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created) "
-                  "VALUES (?, 'x/y', 'video', 'Clip', 'clip.mp4', '', '{}', '{}', 6, 1, 1)", (me["id"],))
-    db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created) "
-           "VALUES (?, 'x/y', 'audio', 'Tune', 'tune.mp3', '', '{}', '{}', 1, 1, 2)", (me["id"],))
+    clip = into_quick(client, db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created) "
+                  "VALUES (?, 'x/y', 'video', 'Clip', 'clip.mp4', '', '{}', '{}', 6, 1, 1)", (me["id"],)))
+    into_quick(client, db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, summary, settings, context, seconds, size, created) "
+           "VALUES (?, 'x/y', 'audio', 'Tune', 'tune.mp3', '', '{}', '{}', 1, 1, 2)", (me["id"],)))
     answers = [{"reply": "No puedo hacerlo.", "steps": [], "wants_sound": True, "claims_making": False, "go_ahead": False},
                {"reply": "En tres partes.", "steps": [{"tool": "trim", "source": clip, "start": 0, "end": 2, "parts": 3}],
                 "wants_sound": False, "claims_making": True, "go_ahead": False}]

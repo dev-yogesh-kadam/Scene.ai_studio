@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { api } from '../../../common/api';
 import { Field } from '../../../common/components/AuthForm';
-import { Modal } from '../../../common/components/Dialog';
+import { DialogHead, Modal } from '../../../common/components/Dialog';
 import { sure } from '../shared/ui';
 import type { Skill } from './parseSkill';
 import { classesOf } from '../../../common/cx';
@@ -52,8 +52,8 @@ export function Editor({
     }
   };
   return (
-    <Modal className={css('skill-editor')} onClose={onClose}>
-      <h2>{imported ? 'Skill from a file' : isNew ? 'New skill' : 'Edit skill'}</h2>
+    <Modal className={css('skill-editor')} size="l" onClose={onClose}>
+      <DialogHead title={imported ? 'Skill from a file' : isNew ? 'New skill' : 'Edit skill'} />
       {imported && skill && (
         <p className="notice">
           {ids.includes(skill.id)
@@ -143,8 +143,8 @@ export function DraftReview({
   };
   const draftPath = '/api/admin/skills/drafts/' + encodeURIComponent(draft.id);
   return (
-    <Modal className={css('skill-editor')} onClose={onClose}>
-      <h2>Drafted skill</h2>
+    <Modal className={css('skill-editor')} size="l" onClose={onClose}>
+      <DialogHead title="Drafted skill" />
       <p className="muted small" style={{ marginBottom: 14 }}>
         {`Drafted in a chat${draft.by_name ? ' by ' + draft.by_name : ''}. It becomes /${draft.id} once published. Trigger words are optional.`}
       </p>

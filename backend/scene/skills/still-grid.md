@@ -1,5 +1,5 @@
 id: still-grid
-title: Still Grid
+title: Craft Continuity Board
 version: 2
 desc: Keeps a multi-clip scene continuous using a grid of earlier stills
 description: Use when several clips must play as one unbroken scene but each clip should be generated on its own, with continuity carried by a numbered grid of stills from the scene so far, or the user asks for "still grid". Building block: works inside any workflow and for any video model. Never triggers on its own: load only when the user or another skill explicitly calls for it.

@@ -21,6 +21,21 @@ export type CastEntry = {
   from_scene?: number;
   palette?: string;
   relations?: { to: number; relation: string; blood: boolean }[];
+  source?: number | null; // a copy of one of the project's Assets: that asset's id (Task 30)
+  version?: number;
+  source_version?: number; // a copy: the asset's version it has
+  newer?: NewerVersion; // a copy whose asset has a newer version it was not offered yet ("Update")
+};
+
+/** A newer version of the project asset a module's entry is a copy of (GET /api/kit, Task 30 Release B). */
+export type NewerVersion = {
+  asset: number;
+  name: string;
+  here: number; // the version the module has
+  there: number; // the asset's version now
+  file_here: number; // the entries whose files show each
+  file_there: number;
+  edited?: boolean; // the copy was changed in this module since it was taken: Update replaces that
 };
 
 export type MemoryLeaf = { path: string; value: unknown; writer?: string; updated?: number };
@@ -68,6 +83,16 @@ export function importSheet(file: File, project: number | null) {
     failed: { row: number; name: string; reason: string }[];
     left_out: { row: number; name?: string; reason: string }[];
   }>('/api/kit/sheet', { method: 'POST', body: data });
+}
+
+/** The user's own font file for the module's brand, kept only because they said they may use it (POST /api/kit/font). */
+export function addBrandFont(file: File, project: number, family: string) {
+  const data = new FormData();
+  data.append('file', file, file.name);
+  data.append('project_id', String(project));
+  data.append('family', family);
+  data.append('allowed', 'yes');
+  return api<{ asset: number; family: string; format: string }>('/api/kit/font', { method: 'POST', body: data });
 }
 
 export function coreMemory(project: number) {

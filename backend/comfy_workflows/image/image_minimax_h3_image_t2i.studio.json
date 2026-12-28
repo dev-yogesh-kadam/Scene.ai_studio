@@ -1,0 +1,74 @@
+{
+ "title": "MiniMax H3 Image",
+ "description": "Large, detailed pictures, up to 16 megapixels (4096x4096 square), from the same family as the MiniMax H3 video model.",
+ "pick_when": "A picture that must hold up large: a key visual, a print, a wide establishing frame, or a still that will be cropped or animated with MiniMax H3.",
+ "capability": "image",
+ "license": "unverified",
+ "output_name": "9.filename_prefix",
+ "outputs": ["9"],
+ "labels": {
+  "23:24:value": "Prompt: describe the picture",
+  "23:7:seed": "Seed"
+ },
+ "defaults": {
+  "23:24:value": "",
+  "14:aspect_ratio": "1:1 (Square)"
+ },
+ "hide": ["23:17", "23:20", "23:7:steps", "23:7:cfg"],
+ "controls": [
+  {
+   "node": "14",
+   "input": "aspect_ratio",
+   "type": "choice",
+   "choices": [
+    "1:1 (Square)",
+    "2:3 (Portrait Photo)",
+    "3:2 (Photo)",
+    "3:4 (Portrait Standard)",
+    "4:3 (Standard)",
+    "9:16 (Portrait Widescreen)",
+    "16:9 (Widescreen)",
+    "21:9 (Ultrawide)"
+   ],
+   "label": "Aspect ratio",
+   "primary": true
+  }
+ ],
+ "options": [
+  {
+   "id": "size",
+   "label": "Size",
+   "default": "16",
+   "choices": [
+    {"id": "4", "label": "4 MP", "hint": "2048x2048 square: quicker"},
+    {"id": "16", "label": "16 MP", "hint": "4096x4096 square: the model's native size"}
+   ]
+  },
+  {
+   "id": "steps",
+   "label": "Steps",
+   "default": "6",
+   "choices": [
+    {"id": "4", "label": "Fast (4)", "hint": "quicker, a little less detail"},
+    {"id": "6", "label": "Standard (6)", "hint": "the model's own setting"},
+    {"id": "10", "label": "Detailed (10)", "hint": "slower, finer detail"}
+   ]
+  }
+ ],
+ "rules": [
+  {"when": {"size": "4"}, "set": {"14.megapixels": 4}},
+  {"when": {"size": "16"}, "set": {"14.megapixels": 16}},
+  {"when": {"steps": "4"}, "set": {"23:7.steps": 4}},
+  {"when": {"steps": "6"}, "set": {"23:7.steps": 6}},
+  {"when": {"steps": "10"}, "set": {"23:7.steps": 10}}
+ ],
+ "seed": {
+  "mode": "random",
+  "min": 0,
+  "max": 4294967295
+ },
+ "hints": [
+  "Write the whole picture in plain sentences: subject, setting, light, colours, camera and style. The prompt is used as written.",
+  "Its native size is about 16 megapixels; 4 MP is quicker for drafts. No negative prompt."
+ ]
+}

@@ -58,6 +58,12 @@ def clean_sections(names):
     return kept[:MAX_SECTIONS]
 
 
+def _model(settings, row):
+    """The model's plain name, as the viewer shows it (comfy/workflows.model_name)."""
+    from .comfy.workflows import model_name
+    return model_name(settings, dict(row).get("summary") or "")
+
+
 def add(db, folder, row, source, section="", name=""):
     """Copy library item `row` (its file at `source`) into the showcase, at its end. Returns the new item."""
     data = load(db)
@@ -77,7 +83,7 @@ def add(db, folder, row, source, section="", name=""):
             "section": section, "ext": Path(source).suffix.lower()[:8],
             "width": context.get("width"), "height": context.get("height"), "duration": context.get("duration"),
             "prompt": str(settings.get("prompt") or "")[:4000], "show_prompt": True,
-            "workflow": row.get("workflow") or "", "workflow_title": settings.get("workflow_title") or "",
+            "workflow": row.get("workflow") or "", "workflow_title": _model(settings, row),
             "from": row["id"], "added": time.time()}
     Path(folder).mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, path_of(folder, item))

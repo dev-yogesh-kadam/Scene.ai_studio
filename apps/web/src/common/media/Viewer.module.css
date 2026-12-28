@@ -1,3 +1,5 @@
+/* The viewer's stage is dark in both themes (--stage), so what is drawn on it takes the media tokens: --on-media words,
+   --media-edge rings, and --media-accent, the accent as it reads on a dark ground. The panel follows the theme. */
 dialog.viewer {
   width: 100vw;
   height: 100dvh;
@@ -8,27 +10,30 @@ dialog.viewer {
   border: 0;
   border-radius: 0;
   overflow: hidden;
-  background: #060607;
+  background: var(--stage);
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 dialog.viewer[open] {
-  animation: viewer-in 0.35s var(--ease-out);
+  animation: viewer-in var(--smooth-ms) var(--smooth); /* a sheet: --smooth */
 }
 dialog.viewer[open] .viewer-media > * {
-  animation: viewer-media-in 0.45s var(--ease-out);
+  animation: viewer-media-in var(--smooth-ms) var(--smooth);
 }
 :root[data-motion='calm'] dialog.viewer[open],
 :root[data-motion='calm'] dialog.viewer[open] .viewer-media > * {
-  animation: none;
+  animation: fade-in var(--quick-ms) var(--quick);
 }
 dialog.viewer::backdrop {
-  background: #060607;
+  background: var(--stage);
+}
+dialog.viewer[open]::backdrop {
+  animation: none; /* the viewer's own opening (fly.ts), not the windows' */
 }
 dialog.viewer[data-flying] {
   animation: none;
-  background: color-mix(in srgb, #060607 calc(var(--open, 0) * 100%), transparent);
+  background: color-mix(in srgb, var(--stage) calc(var(--open, 0) * 100%), transparent);
 }
 dialog.viewer[data-flying]::backdrop {
   opacity: var(--open, 0);
@@ -53,9 +58,13 @@ dialog.viewer[data-flying] .viewer-panel {
   border-radius: var(--radius-media);
   pointer-events: none;
   box-shadow:
-    0 40px 80px -30px rgba(0, 0, 0, 0.9),
-    0 0 0 1px rgba(255, 255, 255, 0.06);
+    0 0 0 1px var(--media-edge),
+    var(--depth-overlay);
   will-change: transform, width, height;
+}
+/* Landed: gone. `display: block` above would otherwise beat the hidden attribute and leave the still over the video. */
+.viewer-flyer[hidden] {
+  display: none;
 }
 /* The picture as light behind it. Blurred small and then scaled up: a 120px blur on a layer the size of the window is
    dropped by some GPUs, and the picture then showed sharp, enlarged, behind itself. A tenth of the box blurred 9px and
@@ -95,8 +104,8 @@ dialog.viewer[data-flying] .viewer-panel {
   display: block;
   border-radius: var(--radius-media);
   box-shadow:
-    0 40px 80px -30px rgba(0, 0, 0, 0.9),
-    0 0 0 1px rgba(255, 255, 255, 0.06);
+    0 0 0 1px var(--media-edge),
+    var(--depth-overlay);
 }
 .viewer-panel {
   display: flex;
@@ -118,17 +127,18 @@ dialog.viewer[data-flying] .viewer-panel {
   padding: 16px 14px 14px 20px;
   border-bottom: 1px solid var(--line);
 }
-.viewer-title h2 {
+/* the one window layout's title row (DialogHead): the name, the close icon */
+.viewer-title > div {
   flex: 1;
+  min-width: 0;
   margin: 0;
-  font-size: 15px;
+  align-items: center;
+}
+.viewer-title h2 {
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.viewer-title :global(.icon-btn) {
-  font-size: 20px;
-  line-height: 1;
 }
 .viewer-scroll {
   flex: 1;
@@ -143,12 +153,21 @@ dialog.viewer[data-flying] .viewer-panel {
   align-items: center;
   justify-content: space-between;
 }
+/* One main action leads (Task 26, F7): Use this take, else the item's next step; the thumbs, Download, Share and More
+   are icons at the right. */
 .viewer-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   padding: 14px 20px;
   border-top: 1px solid var(--line);
+}
+.viewer-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
 }
 .viewer-media.with-takes {
   grid-template-rows: minmax(0, 1fr) auto;
@@ -175,7 +194,7 @@ dialog.viewer[data-flying] .viewer-panel {
   padding: 0;
   border: 0;
   background: none;
-  color: rgba(255, 255, 255, 0.62);
+  color: var(--on-media-soft);
   cursor: pointer;
   text-align: left;
   font-size: 12px;
@@ -185,11 +204,11 @@ dialog.viewer[data-flying] .viewer-panel {
   aspect-ratio: 16 / 9;
   border-radius: 10px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.06);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
+  background: var(--media-edge);
+  box-shadow: 0 0 0 1px var(--media-edge);
   transition:
-    box-shadow 0.2s var(--ease-out),
-    opacity 0.2s;
+    box-shadow var(--quick-ms) var(--quick),
+    opacity var(--quick-ms) var(--quick);
   opacity: 0.7;
 }
 .viewer-take-pic img {
@@ -203,22 +222,22 @@ dialog.viewer[data-flying] .viewer-panel {
 }
 .viewer-take.shown .viewer-take-pic {
   opacity: 1;
-  box-shadow: 0 0 0 2px #fff;
+  box-shadow: 0 0 0 2px var(--on-media);
 }
 .viewer-take.shown {
-  color: #fff;
+  color: var(--on-media);
 }
 .viewer-take-label b {
-  color: #8ab4ff;
+  color: var(--media-accent);
   font-weight: 600;
 }
 .viewer-take.chosen .viewer-take-pic {
-  box-shadow: 0 0 0 2px #8ab4ff;
+  box-shadow: 0 0 0 2px var(--media-accent);
 }
 .viewer-take.chosen.shown .viewer-take-pic {
   box-shadow:
-    0 0 0 2px #8ab4ff,
-    0 0 0 4px rgba(255, 255, 255, 0.85);
+    0 0 0 2px var(--media-accent),
+    0 0 0 4px var(--on-media);
 }
 @media (max-width: 900px) {
   dialog.viewer {
@@ -253,7 +272,7 @@ dialog.viewer[data-flying] .viewer-panel {
   max-width: 420px;
   padding: 24px;
   text-align: center;
-  color: var(--text-2, #c9c9c9);
+  color: var(--on-media-soft);
 }
 .viewer-missing a {
   color: inherit;

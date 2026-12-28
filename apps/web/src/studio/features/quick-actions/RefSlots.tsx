@@ -87,7 +87,7 @@ function Box({ slot, current, label, title, ref_, menu, onFile, onClear, clearLa
         </button>
         {current && (
           <button type="button" className={s['slot-clear']} title="Remove" aria-label={clearLabel} onClick={onClear}>
-            ×
+            <Icon name="close" />
           </button>
         )}
       </div>
@@ -121,10 +121,19 @@ function Box({ slot, current, label, title, ref_, menu, onFile, onClear, clearLa
 }
 
 /** The "+" menu of a box: the computer, the project's kit, or what is selected on the canvas. */
-function rows(word: string, upload: () => void, fromKit: () => void, fromCanvas: (() => void) | null): AddRow[] {
+function rows(
+  word: string,
+  upload: () => void,
+  fromKit: () => void,
+  fromCanvas: (() => void) | null,
+  fromAssets?: () => void,
+): AddRow[] {
   return [
     { icon: 'upload', label: 'Upload', hint: word, run: upload },
     { icon: 'memory', label: `From the ${KIT}`, hint: 'By name', run: fromKit },
+    ...(fromAssets
+      ? [{ icon: 'layers' as const, label: 'From project assets', hint: 'Copied in', run: fromAssets }]
+      : []),
     ...(fromCanvas ? [{ icon: 'target' as const, label: 'From canvas', hint: 'Selected item', run: fromCanvas }] : []),
   ];
 }
@@ -137,6 +146,17 @@ export function Source({ action, project, pick }: { action: ActionForm; project:
     const asset = await pickFromKit(slot.kind, project);
     if (asset) action.setRef(slot, { assetId: asset.id, name: asset.name, url: `/api/kit/${asset.id}/file` });
   };
+  // One of the project's assets: copied into this module's NeuralCore (or the copy it has), then used as that entry.
+  const fromAssets = (slot: Slot) =>
+    project
+      ? () =>
+          void import('../assets/pick')
+            .then(({ pickProjectAssets }) => pickProjectAssets({ module: project, kind: slot.kind }))
+            .then((picked) => {
+              const asset = picked?.[0];
+              if (asset) action.setRef(slot, { assetId: asset.id, name: asset.name, url: `/api/kit/${asset.id}/file` });
+            }, action.showError)
+      : undefined;
   const fromCanvas = (slot: Slot, why: (item: Item) => string) =>
     pick &&
     (() =>
@@ -171,6 +191,7 @@ export function Source({ action, project, pick }: { action: ActionForm; project:
                     upload,
                     () => void fromKit(slot),
                     fromCanvas(slot, (item) => `${item.name} can't be a reference: it is not a picture or a video.`),
+                    fromAssets(slot),
                   )
                 }
                 onFile={(file) => (current ? action.setRef(slot, file) : action.addRef(file))}
@@ -219,6 +240,7 @@ export function Source({ action, project, pick }: { action: ActionForm; project:
                     slot,
                     (item) => `${item.name} can't go in "${short(slot.label)}": it takes another kind of file.`,
                   ),
+                  fromAssets(slot),
                 )
               }
               onFile={(file) => action.setRef(slot, file)}

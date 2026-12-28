@@ -13,6 +13,8 @@ export type Workflow = {
   source?: string;
   provider?: boolean;
   model?: string; // the provider's id of the model
+  license?: string; // a ComfyUI model's license, as its presets say ("unverified" until someone checked it)
+  license_note?: string;
   audience: string;
   example?: number;
   jobs: number;

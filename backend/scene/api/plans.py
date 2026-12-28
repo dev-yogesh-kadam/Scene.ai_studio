@@ -5,11 +5,12 @@ import json
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
-from .. import preferences
+from .. import preferences, user_skills
 from .deps import costly, current_user
 from ..db import offload
 
 router = APIRouter(prefix="/api")
+UNAPPROVED = "This uses a skill that isn't approved yet: the plan waits for your Approve."
 
 
 def _runner(request: Request):
@@ -36,13 +37,23 @@ async def get_plan(plan_id: int, request: Request, user: dict = Depends(current_
 @router.post("/agent/plans/{plan_id}/approve", dependencies=[costly("plan")])
 async def approve_plan(plan_id: int, request: Request, body: dict | None = Body(None), user: dict = Depends(current_user)):
     """Reserve the plan's price and run it. Approving twice charges once. {"auto": true}: the page approves it by itself,
-    without the user's Approve, which their permission (GET /api/agent/preferences) must allow for every step's kind."""
+    without the user's Approve, which their permission (GET /api/agent/preferences) must allow for every step's kind.
+    Never while a skill the user uploaded, which no admin has read, has been in the plan's conversation (user_skills.py):
+    the server reads that from its own mark of the conversation, kept where the agent can't change it, whatever the
+    permission says, for every plan of that conversation until a new chat. {"shown": n}: the price the card showed;
+    the plan is priced again here and refused (409) if that is more, never charged above what was seen."""
     if body and body.get("auto") is True:
         row = await offload(_runner(request).get, user, plan_id)
+        conversation = user_skills.run_of("", row["tab"], row["project_id"])
+        if await offload(user_skills.used, request.app.state.db, user["id"], conversation, row["project_id"]):
+            raise HTTPException(403, UNAPPROVED)
         kinds = {str(step.get("kind") or "") for step in json.loads(row["steps"]) if isinstance(step, dict)}
         if not preferences.runs_without_approve(await offload(preferences.agent, request.app.state.db, user["id"]), kinds):
             raise HTTPException(403, "This plan waits for your Approve: your permission asks before it runs.")
-    return await _runner(request).approve(user, plan_id)
+    # {"shown": the total the card showed}: never charged more than that (409 "The price increased…", priced again)
+    shown = body.get("shown") if body else None
+    maximum = shown if isinstance(shown, (int, float)) and not isinstance(shown, bool) and shown >= 0 else None
+    return await _runner(request).approve(user, plan_id, maximum=maximum)
 
 
 @router.post("/agent/plans/{plan_id}/stop")

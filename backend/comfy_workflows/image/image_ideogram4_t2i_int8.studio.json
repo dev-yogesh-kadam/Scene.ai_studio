@@ -1,0 +1,18 @@
+{
+ "title": "Ideogram 4",
+ "description": "Ideogram 4.0 (int8): a local LLM turns the prompt into Ideogram's structured caption, then the picture is made. Good with text in pictures.",
+ "pick_when": "A picture with lettering, a poster or a logo. Needs the ideogram4 int8 models on the server.",
+ "capability": "image",
+ "labels": {
+  "134:115:value": "Prompt",
+  "134:185:value": "Aspect ratio (1:1, 16:9, 9:16, 4:3)"
+ },
+ "hide": [
+  "134:114",
+  "98:24",
+  "134:183",
+  "134:184",
+  "98:155",
+  "98:157"
+ ]
+}

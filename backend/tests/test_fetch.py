@@ -8,6 +8,10 @@ import pytest
 from scene import fetch
 from test_api import register
 
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 

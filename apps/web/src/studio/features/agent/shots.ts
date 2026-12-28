@@ -2,6 +2,7 @@
 // they read in a few words.
 
 import type { Job, Run, Spent, Step, Take } from './types';
+import { plainModelName, resolutionLabel } from '../../../common/media/item';
 
 export const MAX_RETAKES = 3; // under "Allow all" a failed shot is made again up to this many times; then the best goes on
 export const REVIEW_WITHIN = 24 * 3600 * 1000; // a shot finished longer ago than this is not reviewed when the panel opens
@@ -60,6 +61,7 @@ export function spentBy(runs: Run[], jobs: Job[] = []): Spent {
   const spent: Spent = { video: 0, image: 0, audio: 0, llm: 0, total: 0 };
   const refunded = new Set(jobs.filter((j) => j.status === 'failed' || j.status === 'cancelled').map((j) => j.id));
   for (const run of runs || []) {
+    if (run.forked) continue; // a turn copied by a fork: spent on the original tab
     const llm = (run.llm && run.llm.credits) || 0; // what the messages to the agent's model cost
     spent.llm += llm;
     spent.total += llm;
@@ -108,17 +110,20 @@ const cameraOf = (step: Step) =>
         .join(' · ')
     : '';
 
+/** The plain name of a step's model: the one saved with it, else its workflow's title without a note on where it runs. */
+export const modelName = (step: Pick<Step, 'model_name' | 'workflow_title'>) =>
+  plainModelName(step.model_name) || plainModelName(step.workflow_title);
+
 /** The settings of a step as short words: model, shape, size, length, clips, quality. */
 export const tagsOf = (step: Step) => {
   const current = step.current || {};
   return (
     step.settings
       ? [
-          step.workflow_title,
+          modelName(step),
           cameraOf(step),
           current.orientation && SHAPE_NAMES[current.orientation],
-          current.resolution &&
-            (/\d$/.test(String(current.resolution)) ? current.resolution + 'p' : current.resolution),
+          resolutionLabel(current.resolution),
           current.duration && secs(current.duration),
           (step.settings.clips ?? 0) > 1 && '× ' + step.settings.clips + ' clips',
           step.settings.options?.quality && step.settings.options.quality + ' quality',
@@ -126,7 +131,7 @@ export const tagsOf = (step: Step) => {
           step.variation && `Variation ${step.variation.n} of ${step.variation.of}`,
           step.board && 'on ' + step.board,
         ]
-      : [step.workflow_title, step.facts]
+      : [modelName(step), step.facts]
   ).filter((t): t is string => !!t);
 };
 export const linksOf = (step: Step) =>

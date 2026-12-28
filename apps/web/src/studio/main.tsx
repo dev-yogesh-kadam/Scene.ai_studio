@@ -14,9 +14,6 @@ import '../common/landing/Landing.module.css';
 import '../common/landing/Landing2.module.css';
 import '../common/landing/Landing3.module.css';
 import '../common/landing/Landing4.module.css';
-import '../common/landing/Landing5.module.css';
-import '../common/landing/Landing6.module.css';
-import '../common/landing/Landing7.module.css';
 import '../common/landing/Landing8.module.css';
 import { App, createRouter, makeQueryClient } from './App';
 

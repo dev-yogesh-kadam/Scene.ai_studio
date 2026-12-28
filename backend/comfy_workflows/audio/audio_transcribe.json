@@ -1,0 +1,46 @@
+{
+ "source": "workflows/audio/audio_transcribe.json",
+ "imported": "2026-12-19",
+ "nodes": {
+  "1": {
+   "inputs": {
+    "audio": "sa_e3_voice.wav"
+   },
+   "class_type": "LoadAudio",
+   "_meta": {
+    "title": "Audio or video file (its sound is transcribed)"
+   }
+  },
+  "10": {
+   "inputs": {
+    "value": ""
+   },
+   "class_type": "PrimitiveStringMultiline",
+   "_meta": {
+    "title": "SCRIPT (optional: names and spellings)"
+   }
+  },
+  "12": {
+   "inputs": {
+    "script": [
+     "10",
+     0
+    ],
+    "language": "auto",
+    "diarize": false,
+    "min_speakers": 0,
+    "max_speakers": 0,
+    "filename_prefix": "scene_ai/transcript",
+    "audio": [
+     "1",
+     0
+    ]
+   },
+   "class_type": "SceneTranscribe",
+   "_meta": {
+    "title": "Transcribe (Whisper large-v3 + forced alignment + pyannote speakers)"
+   }
+  }
+ },
+ "info": {}
+}

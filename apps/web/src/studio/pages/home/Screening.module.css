@@ -1,0 +1,575 @@
+/* The Screening Room (Task 25): the everyday Home. Tokens only; over the film, the light text and marks are the
+   on-brand white and the media ground's black, in both themes. */
+
+.room {
+  /* the hero runs to the page's top and side edges: the page's padding, undone (Screening.tsx measures it; these
+     are the studio's own, until it has) */
+  --bleed-top: 80px;
+  --bleed-side: 44px;
+  display: block;
+}
+
+/* ---------------------------------------------------------------- the hero */
+.hero {
+  position: relative;
+  height: 380px;
+  margin: calc(-1 * var(--bleed-top)) calc(-1 * var(--bleed-side)) 0;
+  overflow: hidden;
+  background: var(--media-ground);
+  color: var(--on-brand);
+  isolation: isolate;
+}
+.film,
+.poster,
+.video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.poster,
+.video {
+  display: block;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--smooth-ms) var(--smooth); /* one film gives way to the next: content entering */
+}
+.poster.on,
+.video.on {
+  opacity: 1;
+}
+:root[data-motion='calm'] .poster,
+:root[data-motion='calm'] .video {
+  transition: none;
+}
+/* a still drifts in, slowly (never under calm motion) */
+.poster.drift.on {
+  animation: home-hero-drift 14s ease infinite alternate;
+}
+@keyframes home-hero-drift {
+  from {
+    scale: 1;
+  }
+  to {
+    scale: 1.07;
+  }
+}
+:root[data-motion='calm'] .poster.drift {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .poster,
+  .video {
+    transition: none;
+  }
+  .poster.drift.on {
+    animation: none;
+  }
+}
+.letter {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 22px;
+  background: var(--media-ground);
+}
+.letter.bottom {
+  top: auto;
+  bottom: 0;
+}
+.shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--media-ground) 55%, transparent), transparent 62%),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--media-ground) 35%, transparent) 0%,
+      transparent 30%,
+      transparent 45%,
+      color-mix(in srgb, var(--media-ground) 82%, transparent) 100%
+    );
+}
+.marks i {
+  position: absolute;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  border: 0 solid color-mix(in srgb, var(--on-brand) 70%, transparent);
+}
+.marks i:nth-child(1) {
+  top: calc(var(--bleed-top) - 6px);
+  left: calc(var(--bleed-side) - 22px);
+  border-top-width: 1.5px;
+  border-left-width: 1.5px;
+}
+.marks i:nth-child(2) {
+  top: calc(var(--bleed-top) - 6px);
+  right: calc(var(--bleed-side) - 22px);
+  border-top-width: 1.5px;
+  border-right-width: 1.5px;
+}
+.marks i:nth-child(3) {
+  bottom: 34px;
+  left: calc(var(--bleed-side) - 22px);
+  border-bottom-width: 1.5px;
+  border-left-width: 1.5px;
+}
+.marks i:nth-child(4) {
+  bottom: 34px;
+  right: calc(var(--bleed-side) - 22px);
+  border-bottom-width: 1.5px;
+  border-right-width: 1.5px;
+}
+.readout {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--bleed-top) + 2px);
+  left: var(--bleed-side);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 600 10.5px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: color-mix(in srgb, var(--on-brand) 88%, transparent);
+}
+.rec {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bad);
+  box-shadow: 0 0 10px var(--bad);
+}
+.text {
+  position: absolute;
+  z-index: 2;
+  left: var(--bleed-side);
+  bottom: 58px;
+  max-width: min(62%, 640px);
+  display: grid;
+  gap: 6px;
+}
+.eyebrow {
+  font: 600 10.5px/1.2 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--on-brand) 78%, transparent);
+}
+.text h1 {
+  margin: 2px 0 0;
+  font: 650 clamp(28px, 3.3vw, 44px) / 1.05 var(--display);
+  font-stretch: var(--wide);
+  letter-spacing: -0.03em;
+  color: var(--on-brand);
+  text-wrap: balance;
+}
+.meta {
+  font-size: 13px;
+  color: color-mix(in srgb, var(--on-brand) 84%, transparent);
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.play,
+.like {
+  height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 650 13px/1 var(--sans);
+  cursor: pointer;
+  transition:
+    transform var(--quick-ms) var(--quick),
+    background var(--quick-ms) var(--quick);
+}
+.play {
+  background: var(--on-brand);
+  color: var(--media-ground);
+}
+.play svg {
+  width: 12px;
+  height: 12px;
+}
+.like {
+  background: color-mix(in srgb, var(--on-brand) 16%, transparent);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-brand) 30%, transparent);
+  color: var(--on-brand);
+}
+.like:hover {
+  background: color-mix(in srgb, var(--on-brand) 26%, transparent);
+}
+.play:active,
+.like:active {
+  transform: scale(var(--press));
+}
+.dots {
+  position: absolute;
+  z-index: 2;
+  right: calc(var(--bleed-side) - 9px);
+  bottom: 52px;
+  display: flex;
+  align-items: center;
+}
+.dot {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--on-brand) 45%, transparent);
+  transition:
+    width var(--snappy-ms) var(--snappy),
+    background var(--quick-ms) var(--quick); /* the dot of the film shown grows as a segmented thumb moves */
+}
+.dot.on::before {
+  width: 18px;
+  background: var(--on-brand);
+}
+
+/* Play: the film on its own, in a window */
+.screeningDialog {
+  width: min(1100px, calc(100vw - 32px));
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+}
+.screening {
+  display: grid;
+  gap: 0;
+}
+.screeningHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 10px 18px;
+}
+.screeningPicture {
+  display: block;
+  width: 100%;
+  max-height: 78vh;
+  object-fit: contain;
+  background: var(--media-ground);
+}
+
+/* ---------------------------------------------------------------- the prompt, below the film (Task 29, Fix 11)
+   Fully under the film with a clear space, never on it: as it grows (lines typed, files, an error) the page below
+   moves down, the film does not. On the plain page it is a raised card in both themes. Its menus still open over
+   whatever is near (z-index). */
+.bar {
+  position: relative;
+  z-index: 3;
+  margin: var(--sp-4) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 7px 7px 7px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-s);
+}
+.bar:focus-within {
+  border-color: color-mix(in srgb, var(--focus) 60%, var(--line-strong));
+}
+.bar .prompt {
+  flex: 1 1 260px;
+  min-width: 0;
+  min-height: 0;
+  max-height: 160px;
+  field-sizing: content; /* grows with what is typed */
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: 400 15px/1.45 var(--sans);
+  resize: none;
+}
+.bar .prompt:focus {
+  outline: none;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.pill {
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: var(--radius-s);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  color: var(--text);
+  font: 650 13px/1 var(--sans);
+  cursor: pointer;
+}
+.pill:hover {
+  background: var(--hover);
+}
+.pill svg {
+  width: 14px;
+  height: 14px;
+}
+.pill.picked {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.make {
+  height: 36px;
+  padding: 0 18px;
+  margin-left: 4px;
+}
+.menu {
+  display: grid;
+  min-width: 240px;
+}
+.menuRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+.menuRow > span {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+}
+.menuRow > span span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.menuRow svg {
+  width: 16px;
+  height: 16px;
+}
+.files {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+}
+.files li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 4px 3px 10px;
+  border-radius: 999px;
+  background: var(--hover);
+  font-size: 12px;
+}
+.files li svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.files li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files li button {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.error {
+  margin-top: 10px;
+}
+.older {
+  position: relative;
+  z-index: 3;
+  margin-top: 16px;
+}
+
+/* ---------------------------------------------------------------- your projects */
+.projects {
+  display: grid;
+  gap: 12px;
+  margin: 30px 0 32px;
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.head h2 {
+  font: 650 17px/1.3 var(--sans);
+}
+.sub {
+  color: var(--muted);
+  font-size: 13px;
+}
+.more {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.more:hover {
+  text-decoration: underline;
+}
+.strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.project {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+.cover {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 6px;
+  border-radius: var(--radius-media);
+  overflow: hidden;
+  background: var(--media-ground);
+  box-shadow: 0 0 0 1px var(--line);
+  transition:
+    translate var(--quick-ms) var(--quick),
+    box-shadow var(--quick-ms) var(--quick);
+}
+.cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.project:hover .cover {
+  translate: 0 -2px;
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    var(--lift);
+}
+:root[data-motion='calm'] .project:hover .cover {
+  translate: none;
+}
+.project:focus-visible {
+  outline: none;
+}
+.project:focus-visible .cover {
+  outline: 3px solid color-mix(in srgb, var(--focus) 45%, transparent);
+  outline-offset: 2px;
+}
+.project b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.project[data-kind='review'] .state {
+  color: var(--accent);
+  font-weight: 600;
+}
+.line {
+  display: block;
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--hover);
+}
+.line i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* ---------------------------------------------------------------- narrow screens: the page's padding is 76px 16px */
+@media (max-width: 860px) {
+  .hero {
+    height: max(340px, 56vh);
+  }
+  /* the page menu's button sits at the top left: the readout goes under it */
+  .readout {
+    top: calc(var(--bleed-top) - 4px);
+  }
+  .marks i:nth-child(1),
+  .marks i:nth-child(2) {
+    top: calc(var(--bleed-top) - 14px);
+  }
+  .marks i:nth-child(1),
+  .marks i:nth-child(3) {
+    left: 6px;
+  }
+  .marks i:nth-child(2),
+  .marks i:nth-child(4) {
+    right: 6px;
+  }
+  .text {
+    max-width: calc(100% - 2 * var(--bleed-side));
+    bottom: 50px;
+  }
+  .dots {
+    bottom: 22px;
+    right: 8px;
+  }
+  .bar {
+    margin-top: 12px;
+    padding: 8px 8px 8px 14px;
+  }
+  .bar .prompt {
+    flex-basis: 100%;
+  }
+  .strip {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 72%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 6px;
+  }
+  .project {
+    scroll-snap-align: start;
+  }
+}

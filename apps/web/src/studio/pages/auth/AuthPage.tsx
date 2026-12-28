@@ -1,4 +1,4 @@
-// Sign in and create account: the landing page's monitor held on the desert scene, with the form on its slate.
+// Sign in and create account: a camera monitor on a real still from the landing's takes, the form on its slate.
 
 import { useState, type ReactNode } from 'react';
 import type { Me } from '@scene/shared/types/api';
@@ -18,10 +18,16 @@ export function AuthPage({
   start,
   onSignedIn,
   below,
+  sub,
+  closedNote = 'New accounts are closed on this studio. Ask its admin for access.',
 }: {
   info: AuthInfo;
   start: AuthMode;
   onSignedIn: (user: Me) => void;
+  /** The line under "Welcome back", where it says more (at a shared link). */
+  sub?: string;
+  /** Said under the sign-in form while new accounts are closed. */
+  closedNote?: string;
   below?: (openForm: (to: AuthMode) => void) => ReactNode; // the landing's sections, whose buttons lead up to the form
 }) {
   const [mode, setMode] = useState<AuthMode>(start);
@@ -31,7 +37,6 @@ export function AuthPage({
   };
   return (
     <SignInSet
-      scene="desert"
       home="/"
       heading={
         <>
@@ -50,7 +55,8 @@ export function AuthPage({
         onMode={setMode}
         info={info}
         onSignedIn={onSignedIn}
-        closedNote="New accounts are closed on this studio. Ask its admin for access."
+        copy={sub ? { sub } : undefined}
+        closedNote={closedNote}
       />
     </SignInSet>
   );

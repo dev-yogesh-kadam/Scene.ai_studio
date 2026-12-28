@@ -11,7 +11,7 @@ let seeded: Seeded;
 
 async function openCanvas(page: Page) {
   await page.goto(`/canvas/${seeded.ref}`);
-  await expect(page.getByText('4 items')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-picture]')).toHaveCount(4, { timeout: 15_000 });
 }
 
 const frame = (page: Page, name: string) => page.getByTitle(name, { exact: true });
@@ -74,7 +74,7 @@ test('a NeuralCore entry made from a picture sits on its board, not in a shot', 
 test('a click selects, the bar over the selection acts on it, Escape lets go', async ({ page }) => {
   await openCanvas(page);
   await frame(page, 'Second').click();
-  await expect(page.getByRole('button', { name: 'Open', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Info', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add to NeuralCore' })).toBeVisible();
   await frame(page, 'Take B').click({ modifiers: ['Shift'] });
@@ -159,8 +159,8 @@ test('a file uploaded from the tools lands on the canvas, selected', async ({ pa
   );
   await (await chooser).setFiles({ name: 'Upload test.png', mimeType: 'image/png', buffer: png });
   await expect(page.getByRole('status')).toContainText('Uploaded. It is on the canvas.');
-  await expect(page.getByText('5 items')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open', exact: true })).toBeVisible(); // it is selected
+  await expect(page.locator('[data-picture]')).toHaveCount(5);
+  await expect(page.getByRole('button', { name: 'Info', exact: true })).toBeVisible(); // it is selected
   const library = (await (await page.request.get(`/api/library?project=${seeded.id}`)).json()) as {
     items: { id: number; name: string }[];
   };

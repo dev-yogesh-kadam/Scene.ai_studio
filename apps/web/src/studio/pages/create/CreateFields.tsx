@@ -4,15 +4,24 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { ProjectRow } from '@scene/shared/types/api';
 import { api } from '../../../common/api';
+import { currentOrgRef } from '../../orgs';
 import { Field } from '../../../common/components/AuthForm';
 import { askText } from '../../../common/components/Dialog';
 import { Segmented } from '../../../common/components/Segmented';
-import { byRole, lengthChoices, optionsShown, type Control, type JobForm } from '../../features/jobs/jobForm';
+import {
+  byRole,
+  lengthChoices,
+  lengthTyped,
+  optionsShown,
+  type Control,
+  type JobForm,
+} from '../../features/jobs/jobForm';
 import s from './CreatePage.module.css';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared.module.css';
 import css1 from '../../../common/components/Shared2.module.css';
 import { userPrefs } from '../../userPrefs';
+import { VoicePicker } from '../../features/voices/VoicePicker';
 const css = classesOf(css0, css1);
 
 type Props = {
@@ -54,7 +63,7 @@ export function CreateFields({ form, onChange, projects, onProjects, onError }: 
   const shown = optionsShown(form);
   parts.unshift(...shown.filter((o) => o.top).map(choice)); // what the whole form depends on comes first
   const groups: ReactNode[] = shown.filter((o) => !o.top).map(choice);
-  const sizes = wf.resolutions.map((r) => ({ id: r, label: String(r) }));
+  const sizes = wf.resolutions.map((r) => ({ id: r, label: r + 'p' }));
   if (wf.size) {
     special.add(byRole(wf, 'width')?.id ?? '').add(byRole(wf, 'height')?.id ?? '');
     groups.push(
@@ -82,6 +91,7 @@ export function CreateFields({ form, onChange, projects, onProjects, onError }: 
             value={form.values[res.id]}
             onValue={(v) => setValue(res.id, v)}
             style={{ width: 90 }}
+            aria-label="Resolution, short edge in pixels"
           />
         </div>
       </Field>,
@@ -94,20 +104,23 @@ export function CreateFields({ form, onChange, projects, onProjects, onError }: 
       <Field key="duration" label={form.clips > 1 ? 'Length of each clip' : 'Duration'}>
         <div className="row">
           <Segmented
-            choices={lengthChoices(Number(form.values[dur.id])).map((d) => ({
+            choices={lengthChoices(Number(form.values[dur.id]), wf.seconds).map((d) => ({
               id: d,
               label: d + ' s',
             }))}
             current={Number(form.values[dur.id])}
             onPick={(d) => setValue(dur.id, d)}
           />
-          <NumberInput
-            control={dur}
-            value={form.values[dur.id]}
-            onValue={(v) => setValue(dur.id, v)}
-            min={1}
-            style={{ width: 80 }}
-          />
+          {lengthTyped(wf.seconds) && (
+            <NumberInput
+              control={dur}
+              value={form.values[dur.id]}
+              onValue={(v) => setValue(dur.id, v)}
+              min={1}
+              style={{ width: 80 }}
+              aria-label={(form.clips > 1 ? 'Length of each clip' : 'Duration') + ' in seconds'}
+            />
+          )}
         </div>
       </Field>,
     );
@@ -160,7 +173,7 @@ export function CreateFields({ form, onChange, projects, onProjects, onError }: 
   const extra: ReactNode[] = [];
   const main: ReactNode[] = [];
   for (const c of wf.controls.filter((x) => !special.has(x.id))) {
-    (c.primary ? main : extra).push(
+    (c.primary || c.role === 'voice' ? main : extra).push(
       <ControlField key={c.id} control={c} value={form.values[c.id]} onValue={(v) => setValue(c.id, v)} />,
     );
   }
@@ -183,7 +196,10 @@ export function CreateFields({ form, onChange, projects, onProjects, onError }: 
               const name = await askText({ title: 'Name of the new project', confirm: 'Create' });
               if (!name) return;
               try {
-                const created = await api<ProjectRow>('/api/projects', { method: 'POST', json: { name } });
+                const created = await api<ProjectRow>('/api/projects', {
+                  method: 'POST',
+                  json: { name, org: currentOrgRef() || undefined },
+                });
                 onProjects([...projects, created]);
                 set({ projectId: created.id });
               } catch (err) {
@@ -266,6 +282,7 @@ function NumberInput({
   min?: number;
   max?: number;
   style?: React.CSSProperties;
+  'aria-label'?: string; // the field's label names the choices beside it, not this box: its own name (axe)
 }) {
   return (
     <input
@@ -287,6 +304,14 @@ function ControlField({
   value: unknown;
   onValue: (v: unknown) => void;
 }) {
+  if (c.role === 'voice') {
+    // a voiceover's voice: picked by name from the provider's list, with a play button (never an id to type)
+    return (
+      <Field label="Voice">
+        <VoicePicker value={String(value ?? '')} onValue={onValue} />
+      </Field>
+    );
+  }
   if (c.type === 'bool') {
     return (
       <label className="check">

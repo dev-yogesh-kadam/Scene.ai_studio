@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectRow } from '@scene/shared/types/api';
 import { api } from '../../../common/api';
+import { currentOrgRef } from '../../orgs';
 import { Field } from '../../../common/components/AuthForm';
-import { openDialog } from '../../../common/components/Dialog';
+import { DialogHead, openDialog } from '../../../common/components/Dialog';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
@@ -28,7 +29,7 @@ export function projectDialog({
     (close) => (
       <ProjectForm project={project} parent={parent} count={count} module={isModule} canvas={canvas} close={close} />
     ),
-    { className: css('project-dialog') },
+    { className: css('project-dialog'), size: 's' },
   );
 }
 
@@ -74,24 +75,35 @@ function ProjectForm({
           ? api('/api/projects/' + project.id + (canvas ? '/canvas' : ''), { method: 'PUT', json: { name } }).then(
               () => ({ ...project, name: name.trim() }) as ProjectRow,
             )
-          : api<ProjectRow>('/api/projects', { method: 'POST', json: { name, parent_id: parent ? parent.id : null } });
+          : api<ProjectRow>('/api/projects', {
+              method: 'POST',
+              // a new project is made in the organization shown now (the server checks the person is in it)
+              json: {
+                name,
+                parent_id: parent ? parent.id : null,
+                ...(parent ? {} : { org: currentOrgRef() || undefined }),
+              },
+            });
         save.then(close, (err: Error) => {
           setError(err.message);
           setBusy(false);
         });
       }}
     >
-      <h2>
-        {project
-          ? canvas
-            ? 'Rename canvas'
+      <DialogHead
+        title={
+          project
+            ? canvas
+              ? 'Rename canvas'
+              : module
+                ? 'Rename module'
+                : 'Rename project'
             : module
-              ? 'Rename module'
-              : 'Rename project'
-          : module
-            ? `New module in ${parent?.name}`
-            : 'New project'}
-      </h2>
+              ? `New module in ${parent?.name}`
+              : 'New project'
+        }
+        onClose={() => !busy && close()}
+      />
       <p className="muted">
         {project
           ? 'Its items and canvas stay as they are.'

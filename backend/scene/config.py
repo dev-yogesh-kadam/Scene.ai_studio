@@ -10,11 +10,17 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @dataclass
 class Settings:
-    agent_model: str = ""         # the model the agent uses unless the user picks another ("sonnet"); empty = the first one
+    # The model the agent uses unless the user picks another: Pro's (Opus 5.5); empty = the first one. Full ids, never the
+    # short names "opus" and "sonnet": to Claude Code those mean the newest of the family, which changes with an update.
+    agent_model: str = "claude-opus-5-5"
     # The agent's models are Anthropic's Claude, and only Claude, through Claude Code. Offered as "claude/<name>" in the
     # model picker.
-    claude_models: str = "sonnet, opus, haiku"   # the models to offer, as Claude Code names them
+    claude_models: str = "claude-opus-5-5, claude-opus-5-6, claude-sonnet-5-5, haiku, claude-haiku-4-5, claude-sonnet-5, claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6"   # the models to offer, as Claude Code names them
     claude_fast_model: str = "haiku"   # one of claude_models for the small jobs (captions, notes, checks); empty = the one in use
+    # The model that writes motion projects' pages (agent.builder), one of claude_models ("claude-opus-5-5"); empty = the
+    # strongest offered (the first Opus). The user pays for its tokens: a cheaper one ("claude-sonnet-5-5") writes for
+    # less, and less well.
+    claude_motion_model: str = ""
     claude_timeout: int = 600     # seconds one call to Claude may take
     claude_context: int = 1000000   # tokens of context the Claude models have; a session is compacted at 90% of it
     # How the studio reaches Claude Code (claude_connection.py), set in the admin console's Servers & APIs, which then
@@ -31,18 +37,15 @@ class Settings:
     console_host: str = "127.0.0.1"
     console_port: int = 8090
     console_url: str = ""         # the console's address as an admin's browser reaches it, for the studio's link; empty = this host, console_port
+    # The studio's address on the internet (https://studio.example.com), for the links people copy and send. Empty = the
+    # address the browser opened the studio at (a link copied on this PC then names localhost).
+    public_url: str = ""
+    # The address(es) this machine reaches the web from (its router's public IP), comma-separated: a website capture never
+    # goes there (capture.py). Empty = learned once from a public "what is my address" service and kept six hours.
+    public_ip: str = ""
     console_hours: int = 12       # how long a sign-in to the console lasts
-    mobile_site_dir: str = "apps/mobile/dist"   # the phone site, built from apps/mobile/ (npm run build), served at /m/
     share_days: int = 30          # how long a share link opens its item without signing in; 0 turns share links off
     storage_dir: str = "storage"
-    # The tools that run on this PC (transcription, voice separation: providers/local.py): the Python they run with,
-    # kept apart from the studio's own because it holds PyTorch (docs/servers.md, "Tools on this PC"). Missing: those
-    # tools are simply not offered.
-    local_tools_python: str = ".venv-audio/Scripts/python.exe"
-    # Whether "On this PC" is offered at all: "auto" when its Python above is there (else it is left out quietly, as
-    # on a server with none: no provider shown, no alert), "off" never (deploy/zoro sets SCENE_LOCAL_TOOLS=off). Its
-    # models then come from a Scene provider that offers them (Studio_automation).
-    local_tools: str = "auto"
     # PostgreSQL, the only database, as postgresql://<account>:<password>@localhost:5432/scene: the account the app works
     # as, which only reads and writes rows. The owner account makes and changes the tables, through the migrations
     # (scripts/migrate.py), never when the app starts.
@@ -89,19 +92,25 @@ class Settings:
     # The web app the studio and the admin console serve: apps/web, built by `npm run build -w apps/web` into web_dist_dir
     # (dist/studio/ and dist/console/). An older config.json may still say "web_app" or "frontend_dir": they are ignored.
     web_dist_dir: str = "apps/web/dist"
+    # The folder of the studio's skills (skills.FOLDER); empty = backend/scene/skills. A test studio gives a copy of its
+    # own (apps/web/tests/support/studio.mjs), so publishing a skill in a test never writes into the real folder.
+    skills_dir: str = ""
     node_path: str = ""           # the Node.js program that renders motion graphics; empty = the one that is installed
     default_workflow: str = ""
     # Who may make an account, after the first (the admin, made on this machine). Closed until an admin opens it, here or
     # in the admin console's Settings (which then wins): a fresh installation on the internet never lets strangers in
     # by accident. signup_invite: when set, an open sign-up also asks for this code, so only people given it get in.
-    # signup_credits: what a new account starts with; 0 until an admin decides to give credits away.
+    # A new account gets no credits (8-organization-credits-only.md): credits belong to organizations.
     allow_signup: bool = False
     signup_invite: str = ""
     first_account_local: bool = True   # the first account (the admin) can only be made from the machine the app runs on
     session_days: int = 30
     secure_cookies: bool = False  # set true when the app is served over https
-    signup_credits: int = 0       # credits a new account starts with (the console's Settings may set another number)
-    signups_per_day: int = 3      # new accounts one visitor address may make in a day; 0 = no limit
+    signups_per_day: int = 3      # new accounts one visitor address may make in a day, against abuse; 0 = no limit
+    # Bug reports (bug_reports.py) go to a Slack channel through a Slack app's bot token (xoxb-..., a secret: scene.env
+    # only) and the channel's id (C0123456789). With either one empty, reports are kept and wait until both are set.
+    slack_bot_token: str = ""
+    slack_bug_channel: str = ""
 
     def path(self, name):
         path = Path(getattr(self, name)).expanduser()
@@ -110,11 +119,15 @@ class Settings:
 
 # Settings that hold a password or a key: they belong in the environment (SCENE_*, an env file),
 # not in config.json. One there is still read, for one more release, with a warning at start.
-SECRETS = ("database_url", "database_owner_url", "restore_test_url", "redis_url", "embedding_api_key", "anthropic_api_key")
+SECRETS = ("database_url", "database_owner_url", "restore_test_url", "redis_url", "embedding_api_key", "anthropic_api_key",
+           "slack_bot_token")
 
-# Settings an older studio had and this one no longer reads (the Azure Blob storage, removed 2026-11-21). One still set
-# is ignored, with a warning at start, so a stale config.json or scene.env never stops the studio.
-RETIRED = ("azure_storage_connection_string", "azure_storage_account_url", "azure_storage_container", "storage_sas_minutes")
+# Settings an older studio had and this one no longer reads: the Azure Blob storage (removed 2026-11-21) and the tools
+# On this PC (removed 2026-12-19). One still set is ignored, with a warning at start, so a stale config.json or scene.env
+# never stops the studio.
+RETIRED = ("azure_storage_connection_string", "azure_storage_account_url", "azure_storage_container", "storage_sas_minutes",
+           "local_tools", "local_tools_python",
+           "signup_credits")   # since Task 5 a new account gets no credits: a value left in config.json gives nothing
 
 
 def read_env_file(path):
@@ -151,7 +164,6 @@ def load_settings(config_file=None):
         setattr(settings, field.name, field.type(value))
     for name in RETIRED:
         if name in saved or "SCENE_" + name.upper() in environment:
-            settings.warnings.append("{} is set but no longer read (the media are kept in local folders only): remove it "
-                                     "from config.json or the environment.".format(name))
+            settings.warnings.append("{} is set but no longer read: remove it from config.json or the environment.".format(name))
     settings.config_file = str(config_file) if config_file.is_file() else ""
     return settings

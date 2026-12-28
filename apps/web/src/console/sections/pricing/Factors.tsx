@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { api } from '../../../common/api';
 import { useConsole, useNotice } from '../shared/context';
-import { Notice, Table, number } from '../shared/ui';
+import { Notice, Table } from '../shared/ui';
+import { shownCredits } from '../../../common/format';
 import { GROUPS, type Data, type Factors } from './pricingData';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared.module.css';
@@ -84,12 +85,12 @@ export function FactorsCard({ data, factors }: { data: Data; factors: Factors })
           head={['5 s of video', 'Draft', 'Final']}
           rows={GROUPS[0].keys.map((r) => [
             r + 'p',
-            number(video(r, 'draft')) + ' cr',
-            number(video(r, 'final')) + ' cr',
+            shownCredits(video(r, 'draft')) + ' cr',
+            shownCredits(video(r, 'final')) + ' cr',
           ])}
         />
         <p className="muted small" style={{ marginTop: 6 }}>
-          {`A picture: ${number(Math.ceil(data.rates.image * f('quality', 'draft')))} cr on Draft, ${number(Math.ceil(data.rates.image * f('quality', 'final')))} cr on Final.`}
+          {`A picture: ${shownCredits(Math.ceil(data.rates.image * f('quality', 'draft')))} cr on Draft, ${shownCredits(Math.ceil(data.rates.image * f('quality', 'final')))} cr on Final.`}
         </p>
       </div>
       <Notice notice={notice} />

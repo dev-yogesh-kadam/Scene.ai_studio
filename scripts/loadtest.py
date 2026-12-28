@@ -3,11 +3,12 @@
     python scripts/loadtest.py [--users 50] [--seconds 60] [--items 200] [--backend backend] [--out result.json]
 
 It never touches the live studio: it starts a studio of its own (this tree's backend, or --backend's) on port 8781
-with a throwaway database (scripts/testdb.py, beside SCENE_TEST_DATABASE_URL's) and the fake ComfyUI (node, apps/web/
-tests/support/fake-v1.mjs: the models of a fake Scene provider). Each user has --items library items, signs in, keeps /api/events open, and loads the
+with a throwaway database (scripts/testdb.py, beside SCENE_TEST_DATABASE_URL's). Each user has --items library items,
+signs in, keeps /api/events open, and loads the
 pages one after another with the API requests a browser makes for them (recorded from the React build, 10 Nov 2026),
-each page's requests at once as a browser sends them. A few of them keep queueing image jobs, which the fake ComfyUI
-"renders" in half a second, so the queue, the job workers and the live messages are busy throughout. At the end it
+each page's requests at once as a browser sends them. A few of them would keep queueing image jobs, but no model
+provider is set up for the tests now (Studio_automation was removed on 2026-12-19): with no image model offered, no
+job is queued and the pages skip an image workflow's own page. At the end it
 prints requests per second and the latency (p50, p95, p99) of each request kind and of a whole page.
 """
 
@@ -25,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
-PORT, CONSOLE_PORT, PROVIDER_PORT = 8781, 8790, 8799
+PORT, CONSOLE_PORT = 8781, 8790
 PASSWORD = "Load-test-2026-pass"
 
 # What each page asks for as it opens (a browser's requests, the React build of 10 Nov 2026): GETs at once, then the
@@ -50,36 +51,13 @@ def percentile(values, p):
     return values[min(len(values) - 1, int(round(p / 100 * (len(values) - 1))))]
 
 
-def start_fake_provider():
-    """The fake Scene provider (apps/web/tests/support/fake-v1.mjs) the studio's jobs go to, on PROVIDER_PORT."""
-    loader = ("import('{}').then(async (m) => {{ await m.startFakeV1({{port: {}}}); "
-              "console.log('ready'); }})").format((ROOT / "apps/web/tests/support/fake-v1.mjs").as_uri(), PROVIDER_PORT)
-    process = subprocess.Popen(["node", "-e", loader], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    process.stdout.readline()
-    return process
-
-
-async def add_provider(httpx):
-    """Give the studio the fake provider's key, as Servers & APIs → Providers → Add key does: its models are offered."""
-    setup_key = "sa_live_e2esetup4321"   # fake-v1.mjs's SETUP_KEY
-    async with httpx.AsyncClient(base_url="http://127.0.0.1:{}".format(CONSOLE_PORT), headers={"Sec-Fetch-Site": "same-origin"}) as desk:
-        signed = await desk.post("/api/console/login", json={"email": "load-admin@local.test", "password": PASSWORD})
-        if signed.status_code != 200:
-            raise SystemExit("Could not sign in to the console: {}".format(signed.text[:200]))
-        added = await desk.post("/api/admin/providers/keys", json={"kind": "scene_provider_v1", "name": "Load test models",
-                                                                   "base_url": "http://127.0.0.1:{}".format(PROVIDER_PORT),
-                                                                   "label": "load", "secret": setup_key})
-        if added.status_code != 200 or not added.json().get("saved"):
-            raise SystemExit("Could not add the fake provider: {}".format(added.text[:200]))
-
-
 def start_studio(backend, database, home):
     config = Path(home) / "config.json"
     config.write_text(json.dumps({
         "host": "127.0.0.1", "port": PORT, "console_host": "127.0.0.1", "console_port": CONSOLE_PORT,
         "storage_dir": str(Path(home) / "storage"),
         "secret_key_file": str(Path(home) / "secret.key"), "database_url": database, "backup_keep": 0,
-        "signups_per_day": 0, "allow_signup": True, "signup_credits": 1000, "claude_connection": "api_key", "first_account_local": False, "claude_models": "off",
+        "signups_per_day": 0, "allow_signup": True, "claude_connection": "api_key", "first_account_local": False, "claude_models": "off",
         "web_dist_dir": str(ROOT / "apps/web/dist")}), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("SCENE_")}
     env.update(SCENE_CONFIG=str(config), PYTHONUNBUFFERED="1")
@@ -156,7 +134,8 @@ async def user_loop(httpx, websockets, base, token, deadline, results, workflows
         socket_task = asyncio.create_task(listen(websockets, base, cookie, deadline, sockets))
         while time.monotonic() < deadline:
             for page in ("home", "library", "library search", "create"):
-                paths = [p.format(flux=workflows["flux"], word=random.choice(WORDS)) for p in PAGES[page]]
+                paths = [p.format(flux=workflows["flux"], word=random.choice(WORDS)) for p in PAGES[page]
+                         if workflows["flux"] or "{flux}" not in p]
                 started = time.perf_counter()
                 answers = await asyncio.gather(*(timed(http, path, results) for path in paths))
                 results["pages"].setdefault(page, []).append(time.perf_counter() - started)
@@ -213,7 +192,6 @@ async def run(args):
     database = subprocess.run([PYTHON, str(ROOT / "scripts/testdb.py"), "create"], capture_output=True, text=True,
                               check=True).stdout.strip()
     home = tempfile.mkdtemp(prefix="scene-load-")
-    provider = start_fake_provider()
     reached = database
     if args.via:   # the studio reaches its database through another address (a proxy that adds a network's delay)
         from urllib.parse import urlsplit, urlunsplit
@@ -229,13 +207,23 @@ async def run(args):
                                                                "password": PASSWORD})
             if made.status_code != 200:
                 raise SystemExit("Could not make the admin: {}".format(made.text[:200]))
-            await add_provider(httpx)
-            flux = next(w["id"] for w in (await http.get("/api/workflows")).json()["workflows"] if w["kind"] == "image")
+            flux = next((w["id"] for w in (await http.get("/api/workflows")).json()["workflows"] if w["kind"] == "image"), None)
+            if flux is None:
+                print("No image model is offered (no model provider is set up): no jobs are queued.")
         tokens = make_users(database, emails)   # straight into the database: sign-ups are limited per address
         with __import__("psycopg").connect(database) as conn:
             conn.execute("SELECT set_config('app.user_id', 'all', false)")
             ids = [r[0] for r in conn.execute("SELECT id FROM users WHERE email LIKE 'load-%%@local.test' "
                                               "AND email <> 'load-admin@local.test'").fetchall()]
+            # Since Task 5 credits belong to organizations: each load user owns one, given credits as a Studio admin
+            # would (a grant event, so its balance is the sum of its events). A throwaway database only.
+            for n, user_id in enumerate(ids):
+                org = conn.execute("INSERT INTO organizations (ref, name, created, credits) VALUES (%s, %s, now(), 100000) RETURNING id",
+                                   ("ORGload{:09d}".format(n)[:16].ljust(16, "0"), "Load {}".format(n))).fetchone()[0]
+                conn.execute("INSERT INTO organization_members (org_id, user_id, role, joined) VALUES (%s, %s, 'owner', now())", (org, user_id))
+                conn.execute("INSERT INTO credit_events (user_id, amount, reason, note, created, org_id) "
+                             "VALUES (%s, 100000, 'admin grant', 'load test', now(), %s)", (user_id, org))
+            conn.commit()
         seed(database, ids, args.items)
         workflows = {"flux": flux}
         results = {"requests": {}, "pages": {}, "errors": 0, "status": {}}
@@ -244,11 +232,10 @@ async def run(args):
         deadline = started + args.seconds
         await asyncio.gather(
             *(user_loop(httpx, websockets, base, tokens[e], deadline, results, workflows, sockets) for e in emails),
-            *(job_loop(httpx, base, tokens[e], deadline, workflows, jobs) for e in emails[:args.job_users]))
+            *(job_loop(httpx, base, tokens[e], deadline, workflows, jobs) for e in (emails[:args.job_users] if flux else [])))
         elapsed = time.monotonic() - started
     finally:
         studio.terminate()
-        provider.terminate()
         try:
             studio.wait(timeout=20)
         except subprocess.TimeoutExpired:

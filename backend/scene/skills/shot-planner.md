@@ -1,6 +1,6 @@
 id: shot-planner
-title: Shot Planner
-version: 3
+title: Craft Director
+version: 4
 desc: Plan every shot of a story before anything is generated
 description: Use when a story or script must be planned into shots before generation: episode, then scenes with a type and its camera grammar, then beats, then every shot's picture, who is in frame, motion, move, angle, size and length. Building block: works inside any workflow and for any video or image model. Loads on its own for multi-shot film and story work (a short film, a story or script, a scene of several shots, a music video); never for a single shot, an edit or motion graphics, and beside a long skill only when that skill calls for it.
 craft: true
@@ -16,6 +16,7 @@ Top down: episode → scenes → beats → shots. Save the episode and the scene
 - `characters`, `locations`, `props`: their sheet paths, each with its saved look, layout and palette. Positions, entrances and angles use only what each location has. **Studio:** the sheets are NeuralCore entries (/cast: each with its "visual", looks, palette and relatives), or the paths look-book kept.
 - `style`: the style prompt. Missing: realistic.
 - `aspect_ratio`: Missing: 16:9.
+- `lines`: the recording's line times, when there is an audio input (**Studio:** `/s2v/input/lines`). Missing: none.
 
 ## 1. Episode
 From the whole story:
@@ -32,6 +33,7 @@ From the whole story:
 ## 2. Scenes
 A new scene starts where the story beat changes, usually every 10–30 s of screen time. A run of places or things the story lists (a tour of settings, a list of what was lost) is one montage scene, not one scene each. Per scene:
 - **Type** — what the scene does to the viewer, from the table; one type, the one it ends in. Description is Status when it shows money, rank or power in action, Backstory only when it states how things stand or stood or the world's rules; the other types need a character something happens to. Status stripped before witnesses is Humiliation; one refusing the other is Rejection. Bond only when a new trust or link is made; two people coming back together is Reunion, a tender moment between them Intimacy, the hero wanting what is out of reach Longing; the almost-kiss is Pull, the kiss Surrender, sex Heat.
+- **Seconds** — its screen time: every word read aloud in it, narration and dialogue alike, at about 2.5 a second, plus about 2 s for each action shown with no words read over it. When `lines` gives the real times of its lines, those win.
 - **Tier** — T1 nothing changes, it could be explained away: a lighter grammar — fewer shots, a gentler camera, a small exception. T2 it lands and stays for the scene: the table as written. T3 an option is gone for good: the grammar pushed hardest. A T1 scene shot like a T3 spends the episode too early.
 - **Feeling** — the viewer's feeling in → out; "in" is the previous scene's "out". Every scene opens on impact, already in motion.
 - **Grammar** — height, frame, light and camera from the type. Every shot keeps them; shots vary size, angle, subject and lens inside them.
@@ -101,13 +103,13 @@ Spend the scene's shots on its strongest words — the ones that name a thing, a
 **Dialogue.** A character's line shows its speaker mid-line, mouth moving, the body acting it (a threat leans in, a plea opens the hands). A line that lands — threat, reveal, insult, order, question — cuts to the listener's reaction before the next line. A line past ~3 s splits: speaker, then the listener or an insert of what they speak of. Two people: over-the-shoulder back and forth; the sequence fixes who stands on which side, eyelines match across cuts (one looks right, the other left), and the camera crosses that line only on a move the viewer sees. A character recounting something is seen speaking first, then what they describe.
 
 Every shot then names:
-- **Picture** — what the line calls for, the props in hand.
-- **In frame** — everyone and everything the camera sees, by their sheet names, each with where they are in the place and which way they face. A shot shows only who it names: someone present but not named is not drawn, so a wide names everyone in the place.
+- **Picture** — what the line calls for, the props in hand; a character's line said in the shot, word for word, as NAME says "<line>". A shot showing the result of the one before names its cause ("the cup shattering from her throw").
+- **In frame** — everyone and everything the camera sees, by their sheet names, each with where they are in the place and which way they face. A shot shows only who it names: someone present but not named is not drawn, so a wide names everyone in the place. Each prop in frame is named too, with who holds it or where it rests and its state ("Lantern – on the table, lit"); its state changes only in a shot that shows the change.
 - **Motion** — what the subject does and what the world does (rain on glass, curtains, steam, traffic, cloth, hair, embers, fog, sparks). No still frames. Every sequence but a tender or intimate one has at least one shot where someone moves through the frame and the camera moves because of them (follows, reveals, walks with them).
-- **Move** — push in, pull out, orbit, crane, track, whip pan, dolly zoom, FPV fly-through, rack focus, handheld, snorricam (rigged to the body, the face locked in frame, the world swinging behind), tracking the feet at ankle height, at the scene's camera. A beat's action sets the move over the scene's camera: a landing, a run, a fall, a gust is followed by a moving camera even in a scene that locks. Never more than 2 locked shots in a row; a held shot past 4 s drifts, pushes or orbits. The camera stops only on a lock, and even a lock keeps a faint handheld sway — a breath of movement, never a dead-still frame. A romantic scene (Meet, Friction, Pull, Bond, Reunion, Intimacy, Confession, Surrender, Heat, Longing) keeps the camera calm: its type's camera is spent as one signature move, on the beat where the bond wakes or resolve breaks; every other shot is a lock or gentle handheld, mixed, and the 2-lock and 4 s drift limits don't apply. Never a descent from above onto a character (craning or pushing down to them).
+- **Move** — push in, pull out, orbit, crane, track, whip pan, dolly zoom, FPV fly-through, rack focus, handheld, snorricam (the effect only: the face locked in frame as they move, the background sliding past level behind them at their pace; never written as rigged, mounted or strapped, since video models draw the rig, nor a world that swings or spins around them), tracking the feet at ankle height, at the scene's camera. A beat's action sets the move over the scene's camera: a landing, a run, a fall, a gust is followed by a moving camera even in a scene that locks. Never more than 2 locked shots in a row; a held shot past 4 s drifts, pushes or orbits. The camera stops only on a lock, and even a lock keeps a faint handheld sway — a breath of movement, never a dead-still frame. A romantic scene (Meet, Friction, Pull, Bond, Reunion, Intimacy, Confession, Surrender, Heat, Longing) keeps the camera calm: its type's camera is spent as one signature move, on the beat where the bond wakes or resolve breaks; every other shot is a lock or gentle handheld, mixed, and the 2-lock and 4 s drift limits don't apply. Never a descent from above onto a character (craning or pushing down to them).
 - **Angle** — never a size: low, ultra-low at ground level, high, overhead, three-quarter, dutch, over the shoulder, through a foreground, a character's or creature's POV, silhouette, reflection, inside the scene's height. Dutch only for unease, threat, action and power, at least once in such a scene of 3+ shots, never in a tender one. Every action, threat or power scene of 3+ shots has one body or ground shot (snorricam, POV, the feet, ultra-low); a tender or intimate one spends it on hands, breath and fabric instead.
 - **Size** — its place in the build, with a lens for the feeling: long and shallow for intimacy and closes, normal for dialogue, wide and close to the subject for spectacle, action and ground shots.
-- **Length** — as long as what plays in it needs at a natural pace (a look about a second, a line at speaking pace, a walk as long as it takes), near the scene's pace, never under 1.5 s (video models merge shorter shots). Never shorten the blow or the turn; tighten the setup instead.
+- **Length** — as long as what plays in it needs at a natural pace (a look about a second, a line at speaking pace, a walk as long as it takes), near the scene's pace, never under 1.5 s (video models merge shorter shots). The scene's shots add up to its `seconds`, within 10%. Never shorten the blow or the turn; tighten the setup instead.
 
 Compose for the `aspect_ratio`: 16:9 spreads subjects across the frame, 9:16 stacks them in depth and height, 1:1 centres the subject; build depth front to back.
 
@@ -115,12 +117,43 @@ Status is pushed only when the line or scene is about it, or at the peak of a Re
 
 **Last**, mark each scene's exception and apply the echoes. They change how a picture is filmed — height, frame, light, move — never the picture the words call for; an echo shot repeats its source shot's size, angle and move word for word.
 
-**Check each scene before saving:** every sentence in exactly one beat; every line of dialogue word for word from the story; every picture shows its words or the hero's reaction to them and serves its beat's instruction; every shot names everyone in its frame; every shot keeps the grammar except the one exception; the feeling chain holds; echoes reuse the setups they name; no filler ("epic landscape").
+**Check each scene before saving:** every sentence in exactly one beat; every line of dialogue word for word from the story; every picture shows its words or the hero's reaction to them and serves its beat's instruction; every shot names everyone and every prop in its frame, each shot and each prop's state following from the shot before; every line said in a shot is written as NAME says "<line>"; the shots add up to the scene's `seconds`, within 10%; every shot keeps the grammar except the one exception; the feeling chain holds; echoes reuse the setups they name; no filler ("epic landscape").
+
+## Fantasy scenes
+For a scene with magic, powers, creatures or battles, these rules add to the ones above. The scene types stay this skill's: power, creatures or combat in action is Status, and the world's rules stated are Backstory.
+
+**Episode addition.** Once, before the first such scene, add `fantasy` to `/director/episode`, read from the whole story:
+- **flavour** — the fantasy's kind (a cultivation world, a system, a monster-ridden city, a kingdom of mages).
+- **power** — how power works, what it looks like (where on the body or world it shows, its colour, texture, how its light behaves) and what sets it off. Its colour is the only saturated hue, the same everywhere.
+- **creatures** — each one with one fixed description; anything that breaks normal anatomy (four arms, four wings, three eyes, two heads, a second tail) gets its exact count and placement ("four arms, two from each shoulder"); image and video models fall back to normal anatomy otherwise.
+- **artifact** — the artifact or object that carries a power or system with no body of its own (a gauntlet, a mark, a vault).
+
+Each of these has one fixed description, repeated word for word in every shot that shows it. The era stays the episode's Era (§1).
+
+**Dialogue.** A line past ~3 s switches the camera at a pause or a sentence end, never mid-phrase, each framing at least 1.5 s. Every switch goes to a framing the line hasn't used yet, picked by what the words are doing: front, three-quarter, profile, over the listener's shoulder, low or high within the scene's height, a wide two-shot, a mid, a close-up, an extreme close on eyes and mouth, or the body acting the words in the foreground with the face behind it (anger: a fist clenching, a hand slamming the table; nerves: fingers twisting a ring). A pause inside the line, and the moment after its last word, can leave the speaker: the listener's reaction close, or an insert of what they speak of. Each switch changes the angle, and the size at least every other switch; no framing repeats within a sentence, and no exchange settles into a pattern (front–side–front–side). The scene's exception and any echo shot hold one framing through their line. The split above still holds: past ~3 s the line may leave its speaker for the listener or an insert.
+
+**Everyone in frame.** Every person in frame who neither speaks nor carries the shot's action gets their own motion, drawn from the scene, never idle fidgeting: their role in it (a guard holds their post, eyes tracking the threat; tavern drinkers keep drinking until the fight breaks out, then turn), what the moment means to them (the accused stiffens and looks away; an ally steps half a pace closer; a rival smirks), and the beat's tone (tense: near-still, but breath and eyes keep moving; calm: their tasks carry on; a shock: everyone reacts at once, toward its source). Their lips stay closed, they stay in place, and they never react bigger than the speaker.
+
+**Faces.** Skin tone stays exactly as on the sheet in every shot, whatever the words say. A narrated blush, flush or pallor is a figure of speech: it is pictured by what the body does (a head ducked, a jaw set, a gaze lifting or dropping, a caught breath), never a face reddening or paling. Skin changes only with a real wound, illness or magic the story puts there (a fresh scar). Eyes stay dry unless the words have someone crying or the shot exists for that person breaking down; sad, hurt, moved or tender plays without tears.
+
+**Magic and creatures.** Fantasy (magic light, creatures, spell effects) appears only when the line or scene is about it; a grounded moment stays grounded. The world decides how it looks, the story decides when. A system with no body of its own is carried by its artifact. Light comes from sources in the world, the power itself among them; boards, ledgers and system panels show as light, marks and shapes, never readable text.
+
+**Check** such a scene also for: faces follow the Faces rule; everyone in frame has their own motion.
+
+## Scenes between two people
+For a romantic scene (the calm-camera types in §4), add `romance` to `/director/episode` once, before the first:
+- **distance** — scene by scene, the distance between the two.
+- **rival** — the ex, the other woman or man, the scheming relative standing between them; none when the story has none.
+- **secret** — what can blow it open between them (a hidden identity, a pregnancy, a contract, an affair); none when the story has none.
+- **motif** — an object between the two (a ring, a contract, a phone, a photo); the throughline's motif when it is one.
+
+The calm camera of §4 stays.
 
 ## State
 ```
-/director/episode                 story, arc, leads, world, style, era, opening, throughline, hinges, echoes
-/director/scenes/<n>              type, tier, feeling, grammar, exception, tone, pace, location, text
+/director/episode                 story, arc, leads, world, style, era, opening, throughline, hinges, echoes,
+                                  fantasy {flavour, power, creatures, artifact}, romance {distance, rival, secret, motif}
+/director/scenes/<n>              type, seconds, tier, feeling, grammar, exception, tone, pace, location, text
 /director/scenes/<n>/beats/<b>    text, mode, instruction
 /director/scenes/<n>/shots/<m>    beat, words, picture, in_frame, motion, move, angle, size, length_s, exception, echo_of
 ```

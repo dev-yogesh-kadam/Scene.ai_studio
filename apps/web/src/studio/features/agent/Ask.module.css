@@ -1,8 +1,3 @@
-:global(.seg) button.on {
-  background: var(--thumb);
-  color: var(--text);
-  box-shadow: var(--sheen), var(--shadow-s);
-}
 .ask-card {
   display: grid;
   outline: none;
@@ -80,7 +75,7 @@
   border-radius: 5px;
   background: var(--hover);
   color: var(--muted);
-  font: 600 10px/16px var(--sans);
+  font: var(--t-caption);
   font-style: normal;
   letter-spacing: 0.04em;
   vertical-align: 1px;
@@ -194,9 +189,29 @@
     Consolas,
     monospace;
 }
-:global(.btn).on {
-  background: var(--agent-soft);
+.ask-table {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0 14px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
-:global(.btn).on {
-  color: var(--agent);
+.ask-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ask-table th,
+.ask-table td {
+  padding: 4px 8px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.ask-table th {
+  position: sticky;
+  top: 0;
+  background: var(--thumb);
+  color: var(--muted);
+  font-weight: 600;
 }

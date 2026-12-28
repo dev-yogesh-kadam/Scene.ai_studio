@@ -8,6 +8,8 @@ import { ask } from '../../../common/components/Dialog';
 import { Field } from '../../../common/components/AuthForm';
 import { useConsole, useNotice } from '../shared/context';
 import { Facts, Notice, number, stamp } from '../shared/ui';
+import { shownCredits } from '../../../common/format';
+import { creditsInput, unitsFromTyped } from '../../../common/creditTyping';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
@@ -35,7 +37,7 @@ const CHOICES: Record<string, { label: string; words: Record<string, string> }> 
     },
   },
   creative_auto_review: {
-    label: "Automatic review of big plans (a stronger model; the studio pays, not the user)",
+    label: 'Automatic review of big plans (a stronger model; the studio pays, not the user)',
     words: { on: 'On', off: 'Off: save the Claude usage' },
   },
 };
@@ -48,16 +50,40 @@ const LIMITS: Record<string, { label: string; unit?: string }> = {
   guard_sessions_per_user: { label: 'Live agent sessions one user may hold' },
   guard_tool_calls: { label: 'Tool calls while the agent answers one message' },
   guard_turn_seconds: { label: 'Longest one message to the agent may take', unit: 'seconds' },
-  creative_big_job_credits: { label: 'A plan priced above this is a big job (brief, concept, stills first)', unit: 'credits' },
+  guard_pictures_call: { label: 'Pictures the agent sees in one tool result', unit: 'pictures' },
+  guard_pictures_message: { label: 'Pictures the agent sees while answering one message', unit: 'pictures' },
+  creative_big_job_credits: {
+    label: 'A plan priced above this is a big job (brief, concept, stills first)',
+    unit: 'credits',
+  },
 };
 
-/** A limit as typed, or the reason it can't be saved: a whole number in its range (0 is "no limit" where it may be). */
-export function limitProblem(value: string, [low, high]: [number, number]): string | null {
-  const n = Number(value);
+const isCredits = (k: string) => LIMITS[k]?.unit === 'credits';
+
+/** A limit's number as typed: credits (one decimal) as stored units (Task 8), else the number itself. */
+export function limitValue(value: string, credits = false, was?: number) {
+  return credits ? (unitsFromTyped(value, { was }).units ?? NaN) : Number(value);
+}
+
+/** A range in the words of its limit: credits shown as credits, the rest as they are. */
+const rangeWords = ([low, high]: [number, number], credits = false) =>
+  credits ? `${shownCredits(low)} to ${shownCredits(high)}` : `${number(low)} to ${number(high)}`;
+
+/** A limit as typed, or the reason it can't be saved: a whole number in its range (0 is "no limit" where it may be).
+ *  A limit in credits is typed in credits, with one decimal at most; its range is in stored units. */
+export function limitProblem(
+  value: string,
+  [low, high]: [number, number],
+  credits = false,
+  was?: number,
+): string | null {
+  if (credits && unitsFromTyped(value).error && !(was != null && value.trim() === creditsInput(was)))
+    return value.trim() === '' || !/\d/.test(value) ? 'a number' : 'a number with at most one decimal';
+  const n = limitValue(value, credits, was);
   if (value.trim() === '' || !Number.isFinite(n)) return 'a number';
-  if (!Number.isInteger(n)) return 'a whole number';
+  if (!Number.isInteger(n)) return credits ? 'a number with at most one decimal' : 'a whole number';
   if (n === 0 && low === 0) return null;
-  if (n < low || n > high) return `${number(low)} to ${number(high)}`;
+  if (n < low || n > high) return rangeWords([low, high], credits);
   return null;
 }
 
@@ -65,14 +91,15 @@ export function GuardrailsCard({ g }: { g: Guardrails }) {
   const { refresh } = useConsole();
   const [text, setText] = useState(g.stop?.text ?? '');
   const [limits, setLimits] = useState(() =>
-    Object.fromEntries(Object.entries(g.limits).map(([k, v]) => [k, String(v)])),
+    Object.fromEntries(Object.entries(g.limits).map(([k, v]) => [k, isCredits(k) ? creditsInput(v) : String(v)])),
   );
   const { notice, run } = useNotice();
   const names = Object.keys(g.ranges);
   const problems = names
-    .map((k) => [k, limitProblem(limits[k] ?? '', g.ranges[k])] as const)
+    .map((k) => [k, limitProblem(limits[k] ?? '', g.ranges[k], isCredits(k), g.limits[k])] as const)
     .filter(([, p]) => p !== null);
-  const changed = names.filter((k) => Number(limits[k]) !== g.limits[k]);
+  const typed = (k: string) => limitValue(limits[k] ?? '', isCredits(k), g.limits[k]);
+  const changed = names.filter((k) => typed(k) !== g.limits[k]);
 
   const put = (json: unknown, said: string) =>
     run(async () => {
@@ -141,17 +168,16 @@ export function GuardrailsCard({ g }: { g: Guardrails }) {
       {names.map((k) => {
         const [low, high] = g.ranges[k];
         const about = LIMITS[k];
-        const problem = limitProblem(limits[k] ?? '', g.ranges[k]);
+        const problem = limitProblem(limits[k] ?? '', g.ranges[k], isCredits(k), g.limits[k]);
         return (
           <Field key={k} label={about ? about.label + (about.unit ? ` (${about.unit})` : '') : k}>
             <input
-              type="number"
-              min={low}
-              max={high}
-              step={1}
+              {...(isCredits(k)
+                ? { type: 'text', inputMode: 'decimal' as const }
+                : { type: 'number', min: low, max: high, step: 1 })}
               value={limits[k] ?? ''}
               aria-invalid={problem ? true : undefined}
-              aria-description={`${number(low)} to ${number(high)}${low === 0 ? ', 0: no limit' : ''}`}
+              aria-description={`${rangeWords([low, high], isCredits(k))}${low === 0 ? ', 0: no limit' : ''}`}
               onChange={(e) => setLimits({ ...limits, [k]: e.target.value })}
             />
           </Field>
@@ -161,7 +187,8 @@ export function GuardrailsCard({ g }: { g: Guardrails }) {
         {names
           .map((k) => {
             const [low, high] = g.ranges[k];
-            return `${LIMITS[k]?.label ?? k}: ${number(low)}–${number(high)}${low === 0 ? ' (0: no limit)' : ''}`;
+            const words = rangeWords([low, high], isCredits(k)).replace(' to ', '–');
+            return `${LIMITS[k]?.label ?? k}: ${words}${low === 0 ? ' (0: no limit)' : ''}`;
           })
           .join(' · ')}
       </p>
@@ -188,9 +215,7 @@ export function GuardrailsCard({ g }: { g: Guardrails }) {
         className="btn primary"
         style={{ marginTop: 12 }}
         disabled={problems.length > 0 || changed.length === 0}
-        onClick={() =>
-          void put({ limits: Object.fromEntries(changed.map((k) => [k, Number(limits[k])])) }, 'Limits saved.')
-        }
+        onClick={() => void put({ limits: Object.fromEntries(changed.map((k) => [k, typed(k)])) }, 'Limits saved.')}
       >
         Save limits
       </button>

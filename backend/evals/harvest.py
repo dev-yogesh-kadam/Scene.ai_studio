@@ -91,7 +91,7 @@ def case_candidate(turn):
                                      "prompt": str(s.get("prompt") or (s.get("settings") or {}).get("prompt") or "")}
                                     for s in turn["steps"] if isinstance(s, dict)][:12],
                           "direction": "", "question": {"text": "", "options": []}, "claims_making": bool(turn["steps"]),
-                          "wants_sound": False, "go_ahead": False}],
+                          "wants_sound": False, "go_ahead": False, "more_to_make": False}],
             "expect": {"creative": True}, "source": {"from": turn["source"], "ref": turn["ref"], "at": turn["at"]}}
 
 

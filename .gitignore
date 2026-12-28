@@ -25,6 +25,13 @@ storage/
 # Screen recordings and reference footage live outside the repo (C:\Scene\media), never in git
 *.mp4
 *.mov
+# ...except the end-to-end tests' own small test pattern (made with ffmpeg's testsrc, no real footage)
+!apps/web/tests/e2e/fixtures/clip.mp4
+!apps/web/tests/e2e/fixtures/shape-*.mp4
+# ...and the landing page's short muted takes (Task 24: 3-5 s loops cut from the owner's own work, built in by Vite)
+!apps/web/src/common/landing/takes/*.mp4
+# ...and the looks tests' 2 s of a NASA interview (public domain: NASA, Jeanette Epps, 4 Oct 2019, images.nasa.gov)
+!backend/tests/fixtures/person_epps_nasa.mp4
 
 # OS and editor
 .DS_Store
@@ -70,3 +77,20 @@ secrets/
 /backups/
 # The Python of the tools on this PC (PyTorch, models)
 .venv-*/
+# Models the tools load, put in place by their install scripts (scripts/install_matte.py: models/matte/)
+/models/
+# The library of ready-made items and the libraries they load: fetched by scripts/fetch_motion_library.py (pinned in motion/library.lock.json)
+motion/registry/
+motion/vendor/
+motion/.library-test/
+motion/library/stills/
+
+# Local tool folders: never pushed
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.vscode/
+NVIDIA Corporation/
+*.log
+playwright-report/
+coverage/

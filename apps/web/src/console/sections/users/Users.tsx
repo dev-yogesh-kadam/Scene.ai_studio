@@ -3,9 +3,9 @@
 import { useState } from 'react';
 import { api } from '../../../common/api';
 import { Segmented } from '../../../common/components/Segmented';
-import { CreditsDialog } from '../credits/CreditsDialog';
 import { useConsole, useFilters, useSection } from '../shared/context';
 import { ExportLink, Loaded, SearchBox, Table, ago, number } from '../shared/ui';
+import { shownCredits } from '../../../common/format';
 import { UserDrawer, type StaffRole } from './UserDrawer';
 import { allUsers } from './allUsers';
 import { classesOf } from '../../../common/cx';
@@ -21,6 +21,7 @@ export type UserRow = {
   role: string;
   credits: number;
   spent: number;
+  org_used: number;
   generations: number;
   jobs: number;
   last_job: number | null;
@@ -29,10 +30,9 @@ export type UserRow = {
 };
 
 export default function Users() {
-  const { user, refresh } = useConsole();
+  const { user } = useConsole();
   const [s, set] = useFilters<{ q: string; show: string }>('users');
   const [open, setOpen] = useState<number | null>(null);
-  const [giving, setGiving] = useState<UserRow | null>(null);
   const query = useSection('users', [s.q, s.show], async () => {
     const list = await allUsers<UserRow>({ q: s.q, show: s.show });
     const roles = user.role === 'admin' ? (await api<{ roles: StaffRole[] }>('/api/admin/roles')).roles : [];
@@ -48,7 +48,6 @@ export default function Users() {
               choices={[
                 { id: '', label: 'All' },
                 { id: 'admins', label: 'Staff' },
-                { id: 'no_credits', label: 'Out of credits' },
                 { id: 'disabled', label: 'Disabled' },
               ]}
               current={s.show}
@@ -61,7 +60,7 @@ export default function Users() {
           </div>
           <div className={css('card')}>
             <Table
-              head={['User', 'Role', 'Credits', 'Spent', 'Items', 'Jobs', 'Last job', 'Joined', '']}
+              head={['User', 'Role', 'Used in organizations', 'Old credits', 'Items', 'Jobs', 'Last job', 'Joined']}
               rows={list.map((u) => [
                 <div key="u">
                   {u.name}
@@ -73,41 +72,22 @@ export default function Users() {
                   <div className="muted small">{u.email}</div>
                 </div>,
                 u.role,
-                <b key="c">{number(u.credits)}</b>,
-                number(u.spent),
+                <b key="c">{shownCredits(u.org_used)}</b>,
+                shownCredits(u.credits),
                 number(u.generations),
                 number(u.jobs),
                 ago(u.last_job),
                 ago(u.created),
-                <button
-                  key="b"
-                  className="btn small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setGiving(u);
-                  }}
-                >
-                  Credits
-                </button>,
               ])}
               onRow={(i) => setOpen(list[i].id)}
               empty="No users match."
             />
           </div>
           <p className="muted small" style={{ marginTop: 10 }}>
-            Select a user to see their jobs, credits and items, and to manage the account.
+            Select a user to see their jobs, use and items, and to manage the account. Nobody has credits of their own:
+            credits are added to an organization, in Organizations.
           </p>
           {open !== null && <UserDrawer id={open} roles={roles} onClose={() => setOpen(null)} />}
-          {giving && (
-            <CreditsDialog
-              people={[giving]}
-              onClose={() => setGiving(null)}
-              after={() => {
-                setGiving(null);
-                void refresh();
-              }}
-            />
-          )}
         </>
       )}
     </Loaded>

@@ -42,7 +42,7 @@ class Anthropic(Adapter):
         super().__init__(base_url or ANTHROPIC)
         self.http = http
 
-    async def _get(self, path, key, **params):
+    async def _get(self, path, key, seen=None, **params):
         headers = {"x-api-key": str(key or ""), "anthropic-version": VERSION}
         try:
             if self.http is not None:
@@ -54,15 +54,20 @@ class Anthropic(Adapter):
             raise ProviderProblem("Anthropic's API did not answer ({}).".format(type(error).__name__))
         if response.status_code >= 400:
             raise _problem(response)
+        if seen is not None:
+            seen["organization"] = response.headers.get("anthropic-organization-id", "")
         return response.json()
 
     async def whoami(self, key):
-        """Asks for a list of one model: no tokens are spent."""
+        """Asks for a list of one model: no tokens are spent. "organization": the Anthropic organization the key is of,
+        as its answer says: keys of one organization share their rate limits and credit (claude_takeover.py)."""
         if not key:
             raise KeyProblem("No Anthropic API key yet.", "invalid")
-        await self._get("/v1/models", key, limit=1)
+        seen = {}
+        await self._get("/v1/models", key, seen, limit=1)
         return {"key": {"label": "", "mode": "live", "max_concurrent": None},
-                "provider": {"name": "Anthropic", "version": VERSION}, "checked": time.time()}
+                "provider": {"name": "Anthropic", "version": VERSION}, "checked": time.time(),
+                "organization": str(seen.get("organization") or "")[:80]}
 
     async def models(self, key):
         body = await self._get("/v1/models", key, limit=100)

@@ -2,17 +2,27 @@
 // effort per model, whether a plan runs without Approve, and the "explain" switch per conversation; the workflow used
 // last for each kind, the kind and the project Create opened on, and the skills used lately. Loaded once the user is
 // known (SessionGate waits for it), read at once by whoever needs them, and saved as they change. Choices this browser
-// kept before (localStorage) are sent once, for whatever the server does not have yet, and then forgotten here.
+// kept before (localStorage) are sent once, for whatever the server does not have yet, and then forgotten here; never
+// the agent's model and effort (Task 17: everyone was moved to Pro once, and an old browser must not undo that).
 
 import { useSyncExternalStore } from 'react';
 import { agentPreferences, setAgentPreferences, type AgentPreferences } from '@scene/shared/api/agent';
 import { setStudioPreferences, studioPreferences, type StudioPreferences } from '@scene/shared/api/preferences';
 import { prefs } from '../common/prefs';
 
-const AGENT: AgentPreferences = { retry_once: false, model: null, effort: {}, permission: 'always', explain: {} };
+const AGENT: AgentPreferences = {
+  retry_once: false,
+  model: null,
+  effort: {},
+  permission: 'always',
+  explain: {},
+  mode: null,
+};
 const STUDIO: StudioPreferences = { workflows: {}, kind: null, project: null, skills: [], seen: [] };
 
 let agent = AGENT;
+let fromServer = false; // whether `agent` is the server's answer (false before load and when it could not be had)
+let unsent: Partial<AgentPreferences> | null = null; // agent changes not yet sent (setAgent)
 let studio = STUDIO;
 let version = 0;
 const listeners = new Set<() => void>();
@@ -21,19 +31,15 @@ const changed = () => {
   for (const fn of listeners) fn();
 };
 
-/** What this browser kept before the choices moved to the server: sent once where the server has nothing yet. */
-function fromThisBrowser(server: { agent: AgentPreferences; studio: StudioPreferences }) {
+/** What this browser kept before the choices moved to the server: sent once where the server has nothing yet. The
+ * agent's model and effort kept here are only forgotten, never sent. */
+export function fromThisBrowser(server: { agent: AgentPreferences; studio: StudioPreferences }) {
   const keys = prefs.keys().filter((k) => k.startsWith('scene.'));
   const value = (key: string) => prefs.get(key) || null;
   const under = (start: string) =>
     Object.fromEntries(keys.filter((k) => k.startsWith(start)).map((k) => [k.slice(start.length), prefs.get(k)]));
   const toAgent: Partial<AgentPreferences> = {};
   const toStudio: Partial<StudioPreferences> = {};
-  // a model picked before 17 October was forgotten then (scene.agent.model.v): only a later one is kept
-  const model = prefs.get('scene.agent.model.v') === '2' ? value('scene.agent.model') : null;
-  if (model && !server.agent.model) toAgent.model = model;
-  const effort = under('scene.agent.effort.');
-  if (Object.keys(effort).length && !Object.keys(server.agent.effort).length) toAgent.effort = effort;
   const permission = value('scene.agent.permission');
   if ((permission === 'all' || permission === 'videos') && server.agent.permission === 'always')
     toAgent.permission = permission;
@@ -67,6 +73,8 @@ function fromThisBrowser(server: { agent: AgentPreferences; studio: StudioPrefer
 export const userPrefs = {
   agent: () => agent,
   studio: () => studio,
+  /** Whether the agent's settings here are the server's (loaded, or answered since); false while it can't be reached. */
+  agentFromServer: () => fromServer,
 
   /** The user's choices from the server; with none to be had (offline), the defaults. */
   async load() {
@@ -74,6 +82,7 @@ export const userPrefs = {
       const [a, s] = await Promise.all([agentPreferences(), studioPreferences()]);
       agent = a;
       studio = s;
+      fromServer = true;
       const { toAgent, toStudio, moved } = fromThisBrowser({ agent: a, studio: s });
       if (Object.keys(toAgent).length) agent = await setAgentPreferences(toAgent);
       if (Object.keys(toStudio).length) studio = await setStudioPreferences(toStudio);
@@ -81,6 +90,7 @@ export const userPrefs = {
     } catch {
       agent = AGENT;
       studio = STUDIO;
+      fromServer = false;
     }
     changed();
   },
@@ -88,6 +98,7 @@ export const userPrefs = {
   /** The agent's settings as the server answered a change made elsewhere. */
   saved(found: AgentPreferences) {
     agent = found;
+    fromServer = true;
     changed();
   },
 
@@ -100,7 +111,22 @@ export const userPrefs = {
       explain: { ...agent.explain, ...patch.explain },
     };
     changed();
-    void setAgentPreferences(patch).catch(() => {}); // kept here for this visit either way
+    // the changes made in one synchronous go (a mode: its model, effort and name) are sent as one request, so those
+    // can't undo each other on the server; separate changes still go as separate requests, and two of those in flight
+    // at once can still race on the server's read-and-write of the row
+    const first = !unsent;
+    unsent = {
+      ...unsent,
+      ...patch,
+      ...(patch.effort || unsent?.effort ? { effort: { ...unsent?.effort, ...patch.effort } } : {}),
+      ...(patch.explain || unsent?.explain ? { explain: { ...unsent?.explain, ...patch.explain } } : {}),
+    };
+    if (first)
+      queueMicrotask(() => {
+        const send = unsent;
+        unsent = null;
+        if (send) void setAgentPreferences(send).catch(() => {}); // kept here for this visit either way
+      });
   },
   setStudio(patch: Partial<StudioPreferences>) {
     const next = { ...studio, ...patch, workflows: { ...studio.workflows, ...patch.workflows } };

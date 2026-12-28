@@ -10,8 +10,13 @@ import pytest
 from scene import ffjob, motion
 from test_agent_shots import hosted
 from test_api import register
+from orgs_help import into_quick
 from test_film_api import item, made
 
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 def run(coro):
     return asyncio.run(coro)
@@ -149,6 +154,15 @@ def test_an_ffmpeg_op_files_each_output_as_what_it_is(client):
                                  inputs=[{"name": "a.mp4", "item": clip}], outputs=[]))[0]
     assert measured["kind"] == "text" and "mean_volume" in measured["context"]["log"]
 
+    # Task 29 Fix 4: a finished cut carries its own name and goes on Final video, listed on its canvas (made() finds it
+    # among the items of no run), never a working file of the chat's run called "ffmpeg command"
+    cut = made(client, post(op="ffmpeg", argv=["-i", "a.mp4", "-c", "copy", "cut.mp4"], inputs=[{"name": "a.mp4", "item": clip}],
+                            outputs=[{"name": "cut.mp4"}], reason="the cut", run="tab1-abc", name="Final Diwali cut v2",
+                            board="Final video"))[0]
+    assert cut["name"] == "Final Diwali cut v2"
+    placed = client.get("/api/library/placement", params={"project": cut["project_id"] or 0}).json()["boards"]
+    assert [(b["name"], b["stacks"]) for b in placed] == [("Final video", [{"group": "final", "items": [cut["id"]]}])]
+
     jobs_before = len(client.app.state.db.all("SELECT id FROM jobs"))
     for body, words in ((dict(argv=["-i", "C:/Windows/win.ini", "o.mp4"], inputs=[], outputs=OUT), "outside the folder"),
                         (dict(argv=["-i", "a.mp4", "o.mp4"], inputs=[{"name": "a.mp4", "item": 999999}], outputs=OUT), "not in your library")):
@@ -248,6 +262,7 @@ def test_an_html_op_draws_the_page_and_files_a_still_as_a_picture(client):
 def test_the_agent_writes_a_command_and_a_page_with_its_film_tool(client, monkeypatch):
     me = register(client)
     clip = item(client, me, "Clip", "video", "clip.mp4", ["-f", "lavfi", "-i", "color=c=blue:s=160x90:r=24:d=2", "-pix_fmt", "yuv420p"])
+    into_quick(client, clip)   # where the module's agent works (in_quick)
     client.app.state.db.run("UPDATE generations SET about = 'A blue frame.' WHERE id = ?", (clip,))   # NeuralCore needn't look at it
     command = json.dumps({"argv": ["-i", "a.mp4", "-vf", "drawtext=fontfile=Anton-Regular.ttf:text='Take 3\\: go':fontsize=20",
                                    "-pix_fmt", "yuv420p", "slate.mp4"],

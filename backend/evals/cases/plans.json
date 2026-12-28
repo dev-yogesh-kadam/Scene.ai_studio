@@ -59,7 +59,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -118,7 +118,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -156,7 +156,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -226,7 +226,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -289,7 +289,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    },
    {
     "thought": "Reading the message.",
@@ -316,7 +316,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -381,7 +381,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -660,7 +660,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    },
    {
     "thought": "The studio's note asks for stills first; a montage of streets needs no character stills, so I keep the shots.",
@@ -915,7 +915,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -960,7 +960,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -1007,7 +1007,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -1042,7 +1042,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {

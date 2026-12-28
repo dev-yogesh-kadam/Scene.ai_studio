@@ -41,11 +41,18 @@ def split(path):
     return parts[0], "/".join(parts[1:])
 
 
-def write(base, path, text):
-    """Write one text file of a project. Returns {"project", "path", "characters", "files"}."""
+LIBRARY_FILE = "library.json"   # the studio's own list of the library items a project mounts (library.py)
+
+
+def write(base, path, text, library_file=False):
+    """Write one text file of a project. Returns {"project", "path", "characters", "files"}. library_file: True only for
+    motion_use (library.use), which writes the project's library.json; nobody else may write it."""
     project, inner = split(path)
     if not inner:
         raise PageError("Give the file's path inside the project: {}/index.html.".format(project))
+    if inner.lower() == LIBRARY_FILE and not library_file:
+        raise PageError("library.json is the studio's own list of the ready-made items this project mounts: add an item "
+                        "with motion_use.")
     if Path(inner).suffix.lower() not in TYPES:
         raise PageError("Only text files are written here ({}). Pictures, clips, sounds and fonts come in as the "
                         "render's media.".format(", ".join(sorted(TYPES))))

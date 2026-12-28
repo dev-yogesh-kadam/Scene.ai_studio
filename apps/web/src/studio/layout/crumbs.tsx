@@ -7,6 +7,7 @@ import { PAGES } from '../pages';
 import { pageOf } from '../place';
 import { classesOf } from '../../common/cx';
 import css0 from './crumbs.module.css';
+import { Icon } from '../../common/components/Icon/Icon';
 const css = classesOf(css0);
 
 export type Crumb = { label: string; href?: string };
@@ -51,7 +52,7 @@ export function Crumbs({ trail }: { trail: Crumb[] | null }) {
         <Fragment key={i}>
           {i > 0 && (
             <span className={css('crumb-sep')} aria-hidden="true">
-              ›
+              <Icon name="right" />
             </span>
           )}
           {s.href && i < steps.length - 1 ? <Link to={s.href}>{s.label}</Link> : <b>{s.label}</b>}

@@ -6,6 +6,7 @@ import { Segmented } from '../../../common/components/Segmented';
 import { Drawer } from '../shared/Drawer';
 import { useConsole } from '../shared/context';
 import { Facts, Section, ago, number, span } from '../shared/ui';
+import { shownCredits } from '../../../common/format';
 import { ResolutionSwitches } from './ResolutionSwitches';
 import { AUDIENCE, succeeded, type Report, type Workflow } from './workflowData';
 
@@ -92,11 +93,9 @@ export function WorkflowDrawer({
                 onError={(text) => setNotice({ text, ok: false })}
               />
               <p className="muted small">
-                {`Untick one to switch it off for this workflow (768p counts as 720p). ${
-                  everyKind.length
-                    ? `Off for every ${w.kind} workflow: ${everyKind.map((t) => t + 'p').join(', ')}. `
-                    : ''
-                }A job asked at one that is off is made at the next one down (or up, when none is lower) and says so. Only workflows that take a resolution change.`}
+                {`Untick one to switch it off for this model (768p counts as 720p). ${
+                  everyKind.length ? `Off for every ${w.kind} model: ${everyKind.map((t) => t + 'p').join(', ')}. ` : ''
+                }A job asked at one that is off is made at the next one down (or up, when none is lower) and says so. Only models that take a resolution change.`}
               </p>
             </Section>
           )}
@@ -116,9 +115,12 @@ export function WorkflowDrawer({
                 ['Model', w.model],
                 ['Type', w.kind],
                 ['What it does', w.description],
+                ['License', [w.license, w.license_note].filter(Boolean).join(': ')],
                 [
                   'Price',
-                  w.example ? `${number(w.example)} credits ${w.kind === 'image' ? 'an image' : 'for 5 s'}` : 'Free',
+                  w.example
+                    ? `${shownCredits(w.example)} credits ${w.kind === 'image' ? 'an image' : 'for 5 s'}`
+                    : 'Free',
                 ],
                 ['Jobs', number(w.jobs)],
                 ['Succeeded', succeeded(w)],

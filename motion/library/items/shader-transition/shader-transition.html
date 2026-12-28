@@ -1,0 +1,184 @@
+<!doctype html>
+<!--
+  Shader Transition (the studio's own item, Task 21 Part 6): one of the transition shaders of HyperFrames' registry
+  (v0.9.22, Apache-2.0; shaders.js) laid between the user's two pictures. The first picture holds, the shader carries it
+  into the second over `seconds`, and the second holds to the end. Without pictures it draws two plain cards.
+  Seek-safe: every frame is draw(t) of one paused GSAP timeline; nothing random, no timers, nothing fetched.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Shader Transition</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <script src="shaders.js"></script>
+    <style>
+      html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0b0d12; }
+      #st-root { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+      #st-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    </style>
+  </head>
+  <body>
+    <div
+      id="st-root"
+      data-composition-id="shader-transition"
+      data-width="1920"
+      data-height="1080"
+      data-start="0"
+      data-duration="3"
+      data-composition-variables='[
+        {"id":"from","type":"image","label":"First picture (before the cut)","default":""},
+        {"id":"to","type":"image","label":"Second picture (after the cut)","default":""},
+        {"id":"shader","type":"enum","label":"Transition","default":"cross-warp-morph","options":["cross-warp-morph","domain-warp-dissolve","whip-pan","flash-through-white","light-leak","ripple-waves","swirl-vortex","sdf-iris","glitch","chromatic-radial-split","cinematic-zoom","ridged-burn","thermal-distortion","gravitational-lens"]},
+        {"id":"seconds","type":"number","label":"Length of the transition (s)","default":2,"min":0.3,"max":3},
+        {"id":"fit","type":"enum","label":"Picture fit","default":"cover","options":["cover","contain"]},
+        {"id":"background","type":"color","label":"Ground behind a contained picture","default":"#0b0d12"}
+      ]'
+    >
+      <canvas id="st-canvas" class="clip" data-start="0" data-duration="3" data-track-index="0" width="1920" height="1080"></canvas>
+    </div>
+
+    <script>
+      (function () {
+        "use strict";
+        var ROOT = document.getElementById("st-root");
+        var CANVAS = document.getElementById("st-canvas");
+
+        function readVars() {
+          var out = {};
+          try {
+            JSON.parse(ROOT.getAttribute("data-composition-variables")).forEach(function (d) { out[d.id] = d.default; });
+          } catch (err) {}
+          var hf = window.__hyperframes;
+          var given = hf && typeof hf.getVariables === "function" ? hf.getVariables() : null;
+          if (given && typeof given === "object") {
+            Object.keys(given).forEach(function (k) { if (given[k] !== undefined && given[k] !== null) out[k] = given[k]; });
+          }
+          return out;
+        }
+        var V = readVars();
+        var SHADERS = window.__stShaders || {};
+        var name = Object.prototype.hasOwnProperty.call(SHADERS, V.shader) ? V.shader : "cross-warp-morph";
+        var W = Math.round(parseFloat(ROOT.getAttribute("data-width")) || 1920);
+        var H = Math.round(parseFloat(ROOT.getAttribute("data-height")) || 1080);
+        var LENGTH = Math.max(0.3, Math.min(3, parseFloat(V.seconds) || 2));
+        var GROUND = /^#[0-9a-fA-F]{3,8}$/.test(String(V.background || "")) ? String(V.background) : "#0b0d12";
+        var FIT = V.fit === "contain" ? "contain" : "cover";
+        CANVAS.width = W;
+        CANVAS.height = H;
+
+        // a picture of the render's media (assets/<name>), or "" for the plain card
+        function media(value) {
+          var v = String(value || "").trim();
+          return /^assets\/[A-Za-z0-9][\w.-]{0,120}\.(png|jpe?g|webp|gif|svg)$/i.test(v) ? v : "";
+        }
+        function load(src) {
+          return new Promise(function (resolve, reject) {
+            if (!src) { resolve(null); return; }
+            var img = new Image();
+            img.onload = function () { resolve(img); };
+            img.onerror = function () { reject(new Error("the picture " + src + " could not be read")); };
+            img.src = src;
+          });
+        }
+        // the picture drawn at the film's size (cover or contain), or a plain card of the given colours
+        function card(img, top, bottom) {
+          var c = document.createElement("canvas");
+          c.width = W;
+          c.height = H;
+          var ctx = c.getContext("2d");
+          if (!img) {
+            var g = ctx.createLinearGradient(0, 0, W, H);
+            g.addColorStop(0, top);
+            g.addColorStop(1, bottom);
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, W, H);
+            return c;
+          }
+          ctx.fillStyle = GROUND;
+          ctx.fillRect(0, 0, W, H);
+          var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+          var s = FIT === "cover" ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
+          ctx.drawImage(img, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s);
+          return c;
+        }
+
+        var gl = CANVAS.getContext("webgl", { preserveDrawingBuffer: true, antialias: false });
+        var state = { ready: false, from: null, to: null, pass: null, trans: null };
+        var VERT = "attribute vec2 a_pos; varying vec2 v_uv; void main(){v_uv=a_pos*0.5+0.5; v_uv.y=1.0-v_uv.y; gl_Position=vec4(a_pos,0,1);}";
+        var HEAD = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_from, u_to; uniform float u_progress; uniform vec2 u_resolution;\n";
+
+        function shader(src, type) {
+          var s = gl.createShader(type);
+          gl.shaderSource(s, src);
+          gl.compileShader(s);
+          if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error("shader: " + gl.getShaderInfoLog(s));
+          return s;
+        }
+        function program(frag) {
+          var p = gl.createProgram();
+          gl.attachShader(p, shader(VERT, gl.VERTEX_SHADER));
+          gl.attachShader(p, shader(HEAD + frag, gl.FRAGMENT_SHADER));
+          gl.linkProgram(p);
+          if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error("link: " + gl.getProgramInfoLog(p));
+          return p;
+        }
+        function texture(source) {
+          var t = gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, t);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+          return t;
+        }
+        function easeInOut(p) { return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
+
+        function draw(t) {
+          if (!state.ready) return;
+          var p = Math.max(0, Math.min(1, t / LENGTH));
+          var prog = p <= 0 || p >= 1 ? state.pass : state.trans;
+          var from = p >= 1 ? state.to : state.from;
+          gl.viewport(0, 0, W, H);
+          gl.useProgram(prog);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, from);
+          gl.uniform1i(gl.getUniformLocation(prog, "u_from"), 0);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, state.to);
+          gl.uniform1i(gl.getUniformLocation(prog, "u_to"), 1);
+          gl.uniform1f(gl.getUniformLocation(prog, "u_progress"), easeInOut(p));
+          gl.uniform2f(gl.getUniformLocation(prog, "u_resolution"), W, H);
+          var pos = gl.getAttribLocation(prog, "a_pos");
+          gl.bindBuffer(gl.ARRAY_BUFFER, state.quad);
+          gl.enableVertexAttribArray(pos);
+          gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+
+        var clock = { t: 0 };
+        var tl = gsap.timeline({ paused: true });
+        tl.to(clock, { t: 3, duration: 3, ease: "none", onUpdate: function () { draw(clock.t); } }, 0);
+        window.__timelines = window.__timelines || {};
+        window.__timelines["shader-transition"] = tl;
+
+        window.__hf = window.__hf || {};
+        window.__hf.buildReady = window.__hf.buildReady || {};
+        window.__hf.buildReady["shader-transition"] = Promise.all([load(media(V.from)), load(media(V.to))]).then(function (pictures) {
+          if (!gl) throw new Error("WebGL is not available");
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+          state.quad = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, state.quad);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+          state.pass = program("void main(){gl_FragColor=texture2D(u_from,v_uv);}");
+          state.trans = program(SHADERS[name].glsl);
+          state.from = texture(card(pictures[0], "#1b2a4a", "#0b0d12"));
+          state.to = texture(card(pictures[1], "#f2a541", "#c8553d"));
+          state.ready = true;
+          draw(clock.t);
+        });
+      })();
+    </script>
+  </body>
+</html>

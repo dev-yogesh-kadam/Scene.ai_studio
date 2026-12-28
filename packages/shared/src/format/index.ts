@@ -32,10 +32,6 @@ export function fileSize(bytes: number | null | undefined) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-export function credits(amount: number) {
-  return `${amount.toLocaleString()} cr`;
-}
-
 export function initials(name: string) {
   return name
     .split(/\s+/)

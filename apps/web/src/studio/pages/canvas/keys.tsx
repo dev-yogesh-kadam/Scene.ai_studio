@@ -1,68 +1,35 @@
-// The canvas's keyboard (U1): the sheet "?" opens, listing every key, and Delete, which asks first and then deletes the
-// selected frames' items from the library (and so from the canvas).
+// Delete on the canvas: it asks first, saying how many library items go, then deletes the selected frames' items from
+// the library (and so from the canvas), and the selected texts and strokes with them. The sheet listing every key is features/shortcuts/shortcutSheet.
 
 import type { QueryClient } from '@tanstack/react-query';
 import { api } from '../../../common/api';
-import { ask, openDialog } from '../../../common/components/Dialog';
+import { ask } from '../../../common/components/Dialog';
 import type { Item } from '../../../common/media/item';
 import { canvasKeys } from './useCanvasLayout';
-import s from './keys.module.css';
 
-const KEYS: [string, string][] = [
-  ['Enter', 'Open the selected frame'],
-  ['Delete', 'Delete the selected frames (asks first)'],
-  ['Arrow keys', 'Move the selected frames'],
-  ['D', 'Download the selected frames'],
-  ['Escape', 'Let go of the selection'],
-  ['1', 'Fit everything on the screen'],
-  ['0', 'Zoom to 100%'],
-  ['Ctrl or ⌘ + J', 'Show or hide the panel'],
-  ['?', 'This list'],
-];
-
-export function shortcutSheet() {
-  return openDialog<void>(
-    (close) => (
-      <>
-        <h2>Keyboard shortcuts</h2>
-        <dl className={s.keys}>
-          {KEYS.map(([key, what]) => (
-            <div key={key}>
-              <dt>
-                <kbd>{key}</kbd>
-              </dt>
-              <dd>{what}</dd>
-            </div>
-          ))}
-        </dl>
-        <div className="row">
-          <span className="grow" />
-          <button type="button" className="btn primary" onClick={() => close()} autoFocus>
-            Done
-          </button>
-        </div>
-      </>
-    ),
-    { label: 'Keyboard shortcuts' },
-  );
-}
-
-/** Delete the chosen frames' items, once the user says so; `say` tells how it went. */
+/** Delete the chosen frames' items, once the user says so; `say` tells how it went. `also`: texts and strokes selected
+ *  with them (`notes` of them), taken away by `then` once the user says yes. */
 export async function removeItems(
   chosen: Item[],
   project: number,
   client: QueryClient,
   say: (text: string, error?: boolean) => void,
+  also?: { notes: number; then: () => void },
 ) {
   if (!chosen.length) return;
   const one = chosen.length === 1;
+  const notes = also?.notes ?? 0;
   const sure = await ask({
-    title: one ? `Delete "${chosen[0].name}"?` : `Delete ${chosen.length} items?`,
-    message: `${one ? 'It is' : 'They are'} deleted from the library and this canvas, for good. This can't be undone.`,
+    title: one ? `Delete "${chosen[0].name}"?` : `Delete ${chosen.length} library items?`,
+    message:
+      `${one ? 'This library item is' : `These ${chosen.length} library items are`} deleted from the library and this ` +
+      `canvas, for good. This can't be undone.` +
+      (notes ? ` The ${notes === 1 ? 'text or drawing' : `${notes} texts and drawings`} selected go too.` : ''),
     confirm: 'Delete',
     danger: true,
   });
   if (!sure) return;
+  also?.then();
   const failed: string[] = [];
   for (const item of chosen)
     await api('/api/library/' + item.id, { method: 'DELETE' }).catch(() => failed.push(item.name));

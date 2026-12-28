@@ -18,7 +18,8 @@ def account(client, email="ada@example.com", password="correct horse", **extra):
 
 def test_a_fresh_installation_keeps_sign_up_closed_and_gives_no_free_credits(tmp_path):
     defaults = Settings()
-    assert defaults.allow_signup is False and defaults.signup_credits == 0 and defaults.signup_invite == ""
+    # Task 5: signup_credits is no longer a setting at all (a new account never gets credits)
+    assert defaults.allow_signup is False and not hasattr(defaults, "signup_credits") and defaults.signup_invite == ""
     # A config.json made from the example does not open it either; nor does a config.json that says nothing.
     example = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
     assert example.get("allow_signup") is False and not example.get("signup_credits")
@@ -49,9 +50,10 @@ def test_an_invite_code_is_asked_for_when_one_is_set(client):
     assert len(entries) == 2 and all("invite" in e["detail"] for e in entries)
 
 
-def test_a_new_account_starts_with_the_credits_the_studio_gives(client):
-    assert account(client).json()["credits"] == 500      # the tests' signup_credits
-    client.app.state.settings.signup_credits = 0
+def test_a_new_account_starts_with_no_credits(client):
+    # Changed on purpose in Task 5: no welcome credits, whatever an old setting says (8-organization-credits-only.md)
+    client.app.state.db.set_setting("signup_credits", "500")
+    assert account(client).json()["credits"] == 0
     assert account(client, "eve@example.com").json()["credits"] == 0
 
 

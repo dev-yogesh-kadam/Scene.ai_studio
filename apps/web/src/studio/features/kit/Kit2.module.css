@@ -50,7 +50,7 @@
   z-index: 3;
   box-shadow:
     0 0 0 1px var(--line-strong),
-    0 18px 30px -12px rgba(0, 0, 0, 0.55);
+    var(--depth-overlay);
 }
 .kit-row.lifted .kit-grip {
   cursor: grabbing;
@@ -64,18 +64,18 @@
 }
 .mem-thumb.video svg {
   position: absolute;
-  width: 14px;
-  height: 14px;
-  color: #fff;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+  width: 16px;
+  height: 16px;
+  color: var(--on-media);
+  filter: drop-shadow(0 1px 2px var(--media-shade));
 }
 .mem-act svg {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
 }
 .mem-chev svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 .mem-chev.open svg {
   transform: rotate(90deg);
@@ -83,4 +83,47 @@
 .mem-raw-btn.on {
   color: var(--text);
   border-color: var(--line-strong);
+}
+
+/* A copy of a project asset with a newer version there (Task 30 Release B): the row and its notice are one card. */
+.kit-has-newer {
+  border-radius: var(--radius-s);
+  box-shadow: 0 0 0 1px var(--accent);
+  overflow: hidden;
+}
+.kit-has-newer > .kit-row {
+  border-radius: 0;
+  box-shadow: none;
+}
+.kit-newer {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.kit-newer > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+.kit-newer-main {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.kit-newer-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kit-newer-pair > svg {
+  color: var(--muted);
+}
+.kit-newer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }

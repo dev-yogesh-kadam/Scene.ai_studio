@@ -64,15 +64,6 @@ def test_each_project_and_user_has_its_own_and_a_deleted_tab_takes_its_turns(cli
     assert client.app.state.db.one("SELECT COUNT(*) AS n FROM conversation_messages")["n"] == 0
 
 
-def test_the_phone_lists_the_newest_turn_waiting_for_approval(client):
-    register(client)
-    project = client.post("/api/projects", json={"name": "Film"}).json()["id"]
-    client.put("/api/boards/agent", json={"project": project, "data": {"tabs": [{"id": TAB[len("agent-"):], "name": "Shots"}]}})
-    client.put("/api/boards/" + TAB, json={"project": project, "data": CONVERSATION})
-    waiting = client.get("/api/mobile/waiting").json()["plans"]
-    assert [(w["tab_name"], w["instruction"], w["steps"], w["total"]) for w in waiting] == [("Shots", "Make it longer", 2, 80)]
-
-
 def test_boards_become_conversations_and_go_back_with_what_was_said_since(scratch):  # noqa: F811
     import json
     schema.upgrade(scratch, "0009")
@@ -151,3 +142,31 @@ def test_a_nul_character_in_a_turn_does_not_stop_the_save(client):
     data = dict(CONVERSATION, runs=[dict(CONVERSATION["runs"][0], reply="ffmpeg said: a\x00b")], rev=1, writer="w")
     assert client.put("/api/boards/" + TAB, json={"project": 0, "data": data}).json() == {"ok": True}
     assert board(client)["runs"][0]["reply"] == "ffmpeg said: ab"
+
+
+def test_a_fork_copies_the_conversation_its_run_and_session_and_leaves_the_original_as_it_was(client):
+    from scene import runs
+    me = register(client)
+    project = client.post("/api/projects", json={"name": "Film"}).json()["id"]
+    original = dict(CONVERSATION, rev=3, writer="w1")
+    client.put("/api/boards/" + TAB, json={"project": project, "data": original})
+    db, source = client.app.state.db, TAB[len("agent-"):]
+    runs.write(db, me["id"], source, "/motion/status", "chunked")
+    runs.keep_thread(db, me["id"], source, project, {"id": "session-original-1", "last": "abc", "sent": 3})
+
+    answer = client.post("/api/agent/fork", json={"project": project, "from": source, "to": "forkd1"})
+    assert answer.status_code == 200 and answer.json() == {"ok": True, "turns": 2}
+    copy = board(client, kind="agent-forkd1", project=project)
+    assert copy["rev"] == 1 and copy["forked_from"] == source and copy["direction"] == CONVERSATION["direction"]
+    assert all(turn["forked"] for turn in copy["runs"])                       # its credits were the original's
+    assert [turn["state"] for turn in copy["runs"]] == ["done", "dismissed"]  # the plan waiting stays the original's
+    assert runs.read(db, me["id"], "forkd1", "/motion/status")["value"] == "chunked"
+    thread = runs.kept_thread(db, me["id"], "forkd1", project)
+    assert thread["id"] == "session-original-1" and thread["fork"] is True    # forked by Claude Code on its first message
+    assert runs.kept_thread(db, me["id"], source, project).get("fork") is None
+    assert board(client, project=project) == original                         # the original as it was
+
+    again = client.post("/api/agent/fork", json={"project": project, "from": source, "to": "forkd1"})
+    assert again.status_code == 409                                           # never over a tab that has one
+    none = client.post("/api/agent/fork", json={"project": project, "from": "nothing1", "to": "forkd2"})
+    assert none.status_code == 404

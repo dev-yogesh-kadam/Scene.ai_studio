@@ -1,0 +1,14 @@
+{
+ "title": "SDXL",
+ "description": "Stable Diffusion XL base 1.0, 25 steps at 1024x1024.",
+ "pick_when": "A quick classic SDXL picture. Needs sd_xl_base_1.0.safetensors on the server.",
+ "capability": "image",
+ "labels": {
+  "10:text": "Prompt",
+  "11:text": "Negative prompt"
+ },
+ "defaults": {
+  "10:text": ""
+ },
+ "output_name": "7.filename_prefix"
+}

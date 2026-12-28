@@ -1,0 +1,186 @@
+.sm-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin: 0 0 18px;
+}
+.sm-intro p {
+  margin: 0;
+  max-width: 78ch;
+}
+.sm-groups {
+  display: grid;
+  gap: 16px;
+}
+.sm-group.sm-group {
+  padding: 18px 20px;
+  margin: 0;
+}
+.sm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.sm-head h2 {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.sm-head :global(.btn) svg {
+  width: 14px;
+  height: 14px;
+}
+.sm-count {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sm-count.full {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.sm-picker {
+  display: none;
+}
+.sm-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.sm-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* never wider than its column, whatever its boxes would like */
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.sm-thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--media-ground);
+}
+.sm-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sm-thumb:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.sm-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 6px;
+  background: var(--media-chip);
+  color: var(--on-media);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sm-badge svg {
+  width: 13px;
+  height: 13px;
+}
+.sm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sm-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sm-field input,
+.sm-field textarea,
+.sm-select {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text);
+  font: 13px/1.35 var(--sans);
+}
+.sm-field input::placeholder,
+.sm-field textarea::placeholder {
+  color: var(--faint);
+  font-style: italic;
+}
+.sm-field textarea {
+  min-height: 52px;
+  resize: vertical;
+}
+.sm-field input:focus-visible,
+.sm-field textarea:focus-visible,
+.sm-select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.sm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sm-row .sm-select {
+  flex: 1 1 90px;
+  width: auto;
+  height: 30px;
+  padding: 0 6px;
+}
+.sm-empty {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sm-sending {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.sm-sending progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.sm-problem {
+  margin: 0 0 12px;
+  color: var(--bad);
+  font-size: 13px;
+}

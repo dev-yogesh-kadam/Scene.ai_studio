@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import math
 import re
 import time
 import uuid
@@ -10,7 +11,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
-from .. import guardrails, sharing, health, kit, media, memory, placement, runs
+from .. import payer as payer_lock
+from .. import guardrails, orgs, sharing, health, kit, media, memory, placement, runs
 from ..db import as_everyone, offload
 from ..catalog import KINDS
 from ..comfy import workflows
@@ -18,9 +20,33 @@ from ..providers import workflows as provider_workflows
 from ..references import REFERENCES, kept_reference, keep_reference, media_kind, owns_upload, read_upload
 from ..security import same_origin
 from .deps import COOKIE, current_user, limited, uploading, user_for_token
+from .deps import project_ref as project_number
 
 router = APIRouter(prefix="/api", tags=["studio"])
-PAGE = re.compile(r"^#/[a-z]{1,20}$")   # a page of the studio, as the browser names it: "#/canvas"
+# A page of the studio as the browser names it: its address, "/canvas/PRJ.../module/MOD..." (or "#/canvas" from an older
+# tab). Only its page part ("/canvas") is kept for the console's list of who is online; a canvas's ids are used only to
+# count the user there (who's here), once the server has found them in that project.
+PAGE = re.compile(r"^(?:#)?/([a-z][a-z-]{0,19})(?:/[A-Za-z0-9/]{0,80})?$")
+CANVAS = re.compile(r"^/canvas/(PRJ[A-Za-z0-9]{13})(?:/module/(MOD[A-Za-z0-9]{13}))?$")
+SILENT = 75   # seconds with nothing from a page (it pings every 20): a closed laptop's connection is closed
+
+
+def _place_of(db, user, path):
+    """{"project", "module"} the canvas address names, when the user is in that project; else None."""
+    found = CANVAS.match(path)
+    if not found or user.get("viewing"):   # an admin's read-only view never counts as that user
+        return None
+    project_ref, module_ref = found.group(1), found.group(2)
+    with as_everyone():
+        row = db.one("SELECT p.id, p.parent_id, pp.ref AS parent_ref FROM projects p LEFT JOIN projects pp ON pp.id = p.parent_id "
+                     "WHERE p.ref = ?", (module_ref or project_ref,))
+    if row is None or (module_ref and row["parent_ref"] != project_ref) or (not module_ref and row["parent_id"]):
+        return None
+    try:
+        here = sharing.require(db, user, row["id"], "viewer")
+    except HTTPException:
+        return None
+    return {"project": here["top_id"], "module": row["id"]}
 
 
 def current_announcement(db):
@@ -36,7 +62,13 @@ def current_announcement(db):
 def by_source(wf):
     """Whether a job is as long as the video it is given, and billed by that: an upscale, and any workflow whose presets
     file says {"pricing": {"source": "video"}} (a lip sync)."""
-    return wf["id"].startswith("upscaler/") or (wf["profile"].get("pricing") or {}).get("source") == "video"
+    return wf["id"].startswith("upscaler/") or (wf["profile"].get("pricing") or {}).get("source") in ("video", "audio")
+
+
+def source_kind(wf):
+    """The kind of file a job billed by its source is as long as: "audio" for a talking video made from a voice track
+    (OpenRouter's HeyGen Avatar 6), else "video"."""
+    return "audio" if (wf["profile"].get("pricing") or {}).get("source") == "audio" else "video"
 
 
 async def billed_seconds(state, wf, schema, settings, user_id=None):
@@ -66,10 +98,13 @@ async def billed_seconds(state, wf, schema, settings, user_id=None):
         return float(given)
     parent = settings.get("parent")
     if user_id and isinstance(parent, int):
-        row = await state.db.aone("SELECT filename, context FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'", (parent, user_id))
+        # the video it is made from, as the person may open it (sharing.item_open): in an organization's project a
+        # colleague's video too, so the card's price and the approval's are the same
+        row = await offload(sharing.item_open, state.db, user_id, parent)
+        row = row if row and row["kind"] == "video" else None
         if row:
             known = json.loads(row["context"] or "{}").get("duration")
-            path = None if known else await offload(state.outputs.folder, user_id) / row["filename"]
+            path = None if known else await offload(state.outputs.folder, row["user_id"]) / row["filename"]
             return float(known) if known else (await media.probe(path))["seconds"] if path.is_file() else None
     return None
 
@@ -87,12 +122,26 @@ def _history(state):
     return found
 
 
-async def price(state, wf, settings, user_id=None):
-    """Time estimate and credit cost of a job with these settings. The cost follows what was asked for, not the time."""
+async def price(state, wf, settings, user_id=None, history=None):
+    """Time estimate and credit cost of a job with these settings. The cost follows what was asked for, not the time.
+    A paid model (OpenRouter's) is priced only by its own price row: with none, it is refused, never priced at its
+    kind's rate (far below what it costs the studio). `history`: the past jobs the estimate reads (_history), when a
+    caller pricing many at once read them once."""
+    if (((wf.get("profile") or {}).get("provider") or {}).get("limits") or {}).get("paid"):
+        own = await offload(state.credits.pricing, wf["id"]) or {}
+        if own.get("credits_per_second") is None and own.get("base_credits") is None:
+            raise HTTPException(400, "{} has no price of its own yet: an admin sets one in the console's Pricing.".format(
+                (wf.get("profile") or {}).get("title") or wf["id"]))
     schema = workflows.describe(wf)
-    estimate = workflows.estimate(wf, settings, await offload(_history, state))
+    estimate = workflows.estimate(wf, settings, history if history is not None else await offload(_history, state))
     estimate["seconds"] = await billed_seconds(state, wf, schema, settings, user_id)
     chosen = workflows.context(schema, settings)
+    if (((wf.get("profile") or {}).get("provider") or {}).get("limits") or {}).get("picture"):
+        # A paid picture model: each picture given and each byte of the prompt may add to its price (credits.table_price)
+        chosen.update(references=_pictures_given(schema, settings), prompt_bytes=_prompt_bytes(schema, settings))
+    elif (((wf.get("profile") or {}).get("provider") or {}).get("limits") or {}).get("paid"):
+        # A paid video model: OpenRouter adds a price for each picture given, frames too (credits.PER_PICTURE, Task 9)
+        chosen["pictures"] = _images_given(schema, settings)
     # What each other resolution and quality would cost, for the page to show beside them ("1080p · 200 cr"): priced
     # together, with the workflow's rates and factors read once.
     others = {"quality": [c["id"] for o in schema["options"] if o["id"] == "quality" for c in o["choices"]],
@@ -101,15 +150,77 @@ async def price(state, wf, settings, user_id=None):
         others["resolution"] = [c["id"] for o in schema["options"] if o["id"] == "resolution" for c in o["choices"]]
     asked = [(group, v) for group, values in others.items() for v in values]
     priced = await offload(state.credits.costs, wf["id"], estimate["seconds"], [chosen] + [dict(chosen, **{g: v}) for g, v in asked])
+    if priced[0] is None:   # a paid picture model at a size or quality with no price of its own: refused, never guessed
+        raise HTTPException(400, "{} has no price of its own at this size and quality yet: an admin sets one in the "
+                                 "console's Pricing.".format((wf.get("profile") or {}).get("title") or wf["id"]))
     estimate["credits"] = priced[0]
-    estimate["choices"] = {group: {str(v): cost for (g, v), cost in zip(asked, priced[1:]) if g == group}
+    estimate["choices"] = {group: {str(v): cost for (g, v), cost in zip(asked, priced[1:]) if g == group and cost is not None}
                            for group, values in others.items() if values}
+    limits = (((wf.get("profile") or {}).get("provider") or {}).get("limits") or {})
+    if limits.get("per_character") or limits.get("eleven_model"):
+        await _priced_by_provider(state, wf, settings, estimate, limits, user_id)
     return await offload(guardrails.check_quote, state.db, estimate)   # a length or price that makes no sense is refused
+
+
+def _pictures_given(schema, settings):
+    """How many reference pictures a job gives (frames not counted)."""
+    kinds = {r["id"]: r["kind"] for r in schema["refs"]}
+    frames = {schema["slots"].get("first_frame"), schema["slots"].get("last_frame")} - {None}
+    return sum(1 for slot, given in (settings.get("refs") or {}).items()
+               if given and kinds.get(slot) == "image" and slot not in frames)
+
+
+def _images_given(schema, settings):
+    """How many pictures a job gives, frames included."""
+    kinds = {r["id"]: r["kind"] for r in schema["refs"]}
+    return sum(1 for slot, given in (settings.get("refs") or {}).items() if given and kinds.get(slot) == "image")
+
+
+def _prompt_bytes(schema, settings):
+    """The prompt's length in UTF-8 bytes: at least its tokens, for a model that bills them."""
+    roles = {c["role"]: c for c in schema["controls"] if c["role"]}
+    if "prompt" not in roles:
+        return 0
+    words = (settings.get("values") or {}).get(roles["prompt"]["id"], roles["prompt"]["default"])
+    return len(str(words or "").encode("utf-8"))
+
+
+async def _priced_by_provider(state, wf, settings, estimate, limits, user_id):
+    """A voiceover priced by its characters, not as 5 seconds whatever its length (credits.character_cost), refused past
+    the most a job takes; and an ElevenLabs job refused before any Studio credit is taken when the plan's ElevenLabs
+    credits left can't make it (admins are told the numbers and the reset date, members only that it is unavailable)."""
+    from ..providers import elevenlabs
+    graph, _ = workflows.build_prompt(wf, dict(settings, clips=1))
+    sent = provider_workflows.provider_input(wf, graph)
+    model = (wf["profile"].get("provider") or {}).get("model")
+    if limits.get("per_character"):
+        count = elevenlabs.characters(sent.get("text"))
+        most = limits.get("characters")
+        if isinstance(most, int) and count > most:
+            raise HTTPException(400, elevenlabs.TOO_LONG.format(most=most, n=count))
+        priced = await offload(state.credits.character_cost, wf["id"], count)
+        if priced is not None:
+            estimate["credits"] = priced
+            estimate["characters"] = count
+    if not limits.get("eleven_model") or state.router is None:
+        return
+    need = elevenlabs.eleven_credits(model, sent, limits)
+    lefts = [(c["key"].get("info") or {}).get("eleven") or {} for c in await offload(state.router.candidates, model)]
+    known = [e for e in lefts if isinstance(e.get("left"), (int, float))]
+    if not known or any(e["left"] >= need for e in known):
+        return   # not known yet (never checked): ElevenLabs itself says no with a 402
+    estimate["eleven"] = {"need": need, "left": max(e["left"] for e in known)}
+    user = await state.db.aone("SELECT role FROM users WHERE id = ?", (user_id,)) if user_id else None
+    if (user or {}).get("role") == "admin":
+        best = max(known, key=lambda e: e["left"])
+        raise HTTPException(400, "Not enough ElevenLabs credits: this needs about {:,}, the plan has {:,} left{}.".format(
+            need, int(best["left"]), " until it resets on " + best["resets"] if best.get("resets") else ""))
+    raise HTTPException(400, elevenlabs.UNAVAILABLE if model == elevenlabs.SPEECH else elevenlabs.SOUND_UNAVAILABLE)
 
 
 def switched_on(state, workflow_id, user):
     if not state.credits.enabled(workflow_id, user):
-        raise HTTPException(400, "This workflow is switched off for now.")
+        raise HTTPException(400, "This model is switched off for now.")
 
 
 def fit_resolution(state, schema, settings, used=None):
@@ -215,7 +326,36 @@ async def estimate(settings: dict, request: Request, user: dict = Depends(curren
     wf = await state.catalog.load(str(settings.get("workflow", "")))
     await offload(switched_on, state, wf["id"], user)
     note = await offload(fit_resolution, state, workflows.describe(wf), settings)   # priced at the resolution it would be made at
-    return dict(await price(state, wf, settings, user["id"]), balance=await offload(state.credits.balance, user["id"]), resolution_note=note)
+    workflows.pin_options(workflows.describe(wf), settings, fresh=True)   # new work: today's defaults, as Generate makes it
+    return dict(await price(state, wf, settings, user["id"]), resolution_note=note, **await payer_words(state, user, settings))
+
+
+async def payer_words(state, user, settings):
+    """Who would pay, for a price shown before generating ("240 credits from North Films"): {"payer": the organization's
+    name, "balance": its credits, "left_today", "left_month" (None: no limit)}, or {"payer": None, "balance": None} where
+    nothing may be paid (no organization to make it in)."""
+    try:
+        project_id = project_number(settings.get("project_id"))
+        if project_id:
+            await offload(sharing.require_making, state.db, user, project_id)
+            payer = await offload(state.credits.payer_for, user, project_id)
+            org_id, name = payer.org_id, payer.org_name
+        else:   # Quick creations of the organization chosen (not made for a price)
+            org = await offload(orgs.pick, state.db, user, str(settings.get("org") or "") or None)
+            org_id, name = org["id"], org["name"]
+    except HTTPException:
+        return {"payer": None, "balance": None}
+    standing = await offload(state.credits.standing, org_id, user["id"])
+    # the module's and the project's limits, where they have one (Task 14): {"module": {name, limit, left, ...}, "project"}
+    from .. import module_limits
+    limits = await offload(module_limits.here, state.db, user, project_id) if project_id else {}
+    found = await offload(orgs.by_id, state.db, org_id)
+    # payer_ref: the organization to ask for more when a limit stops the work (Task 6)
+    return {"payer": name, "payer_ref": found["ref"] if found else None, "balance": standing["balance"], "left_today": standing["left_today"],
+            "left_month": standing["left_month"], "month_resets": standing["month_resets"],
+            "month_resets_words": standing["month_resets_words"],
+            "payer_role": (await offload(orgs.role_of, state.db, org_id, user["id"])),
+            "module_limit": limits.get("module"), "project_limit": limits.get("project")}
 
 
 @router.get("/jobs")
@@ -270,7 +410,7 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     or {"asset_id": ...} for one of the user's saved assets.
     """
     state = request.app.state
-    form = await request.form(max_files=24, max_fields=64)
+    form = await request.form(max_files=32, max_fields=64)   # Seedance takes up to 30 reference pictures in one job
     try:
         settings = json.loads(form["settings"])
     except (KeyError, ValueError, TypeError):
@@ -281,13 +421,20 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     settings["workflow"] = wf["id"]   # the id it goes by now, if it was asked for by the id of a workflow it replaced
     slots = workflows.refs_in_use(schema, settings)   # a file for a slot the chosen mode does not read is not sent on
 
-    project_id = settings.get("project_id") or None
-    if project_id:   # the user's own project, or one shared with them as a creator or more
-        await offload(sharing.require, state.db, user, project_id, "creator")
+    # Where it is made: a project of an organization where the user is a creator or more (an older project starts nothing:
+    # sharing.OLDER), or, started outside a project (Home's quick bar, Create), their Quick creations project of the
+    # organization they chose ("org": its ref; with none, the only one they are in). The project decides who pays.
+    project_id = await offload(orgs.place_of_work, state.db, user, project_number(settings.get("project_id")),
+                               str(settings.get("org") or "") or None)
+    settings["project_id"] = project_id
+    settings.pop("org", None)
 
-    # The library item this is made from, if any: the canvas puts the result on the same row.
+    # The library item this is made from, if any: the canvas puts the result on the same row. One the user made counts
+    # only where they are still let in (in an organization's project the project role decides: sharing.item_role).
     parent = settings.get("parent")
-    owned = isinstance(parent, int) and await state.db.aone("SELECT 1 FROM generations WHERE id = ? AND user_id = ?", (parent, user["id"]))
+    owned = isinstance(parent, int) and await offload(sharing.item_open, state.db, user["id"], parent)
+    if owned and not await offload(sharing.source_fits, state.db, user["id"], owned, project_id):
+        owned = None   # from another organization: it is not carried here (the result goes on no row of it)
     if isinstance(parent, int) and not owned and project_id:   # another member's frame in the same shared project
         with as_everyone():
             owned = await state.db.aone("SELECT 1 FROM generations WHERE id = ? AND project_id = ?", (parent, project_id))
@@ -303,7 +450,7 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     settings["clean_voice"] = settings.get("clean_voice") is True and bool(schema["slots"].get("voice_track"))
 
     # The length of a video the user brought to an upscaler or a lip sync, measured here: it is what the job is charged by.
-    videos = {r["id"] for r in schema["refs"] if r["kind"] == "video"} if by_source(wf) else set()
+    videos = {r["id"] for r in schema["refs"] if r["kind"] == source_kind(wf)} if by_source(wf) else set()
     settings.pop("source_seconds", None)
     # A provider's model that limits its reference videos' lengths: each one's length, for limits_problem.
     clip_limits = ((wf["profile"].get("provider") or {}).get("limits") or {}).get("reference_clips")
@@ -344,16 +491,23 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
             # Only a file this user added: another user's file name must not be usable.
             if not await offload(owns_upload, state.db, user["id"], ref["comfy_name"]):
                 raise HTTPException(400, "A reference file used here is not one of yours. Add it again.")
-            if slot in measured:   # a kept clip (the clip before, under Chain): its length, for the model's limits
+            if slot in measured or slot in videos:   # a kept clip or voice track: its length, for limits and billing
                 try:
                     data = await offload(state.storage.read_bytes, REFERENCES, str(ref["comfy_name"]))
                 except (OSError, KeyError, ValueError):
                     data = None
                 if data:
-                    video_seconds[slot] = await _video_seconds(state, data, str(ref["comfy_name"]))
+                    await measure(slot, data, str(ref["comfy_name"]))
             refs[slot] = {"comfy_name": str(ref["comfy_name"]), "name": str(ref.get("name", ""))[:200]}
     kinds = {r["id"]: r["kind"] for r in schema["refs"]}
     labels = {r["id"]: r["label"] for r in schema["refs"]}
+    # A numbered reference picture past the list's end (the 31st of a model that takes 30) is refused, never dropped
+    # unseen, before anything is stored or charged. (Other slots the model does not have are left out as before: a
+    # form switched to another model keeps the files of the slots it had.)
+    listed = [r["id"] for r in schema["refs"] if r.get("order")]
+    numbered = {k[4:] for k in form.keys() if k.startswith("ref:") and re.fullmatch(r"ref_\d+", k[4:])}
+    if listed and numbered - set(listed):
+        raise HTTPException(400, "{} takes at most {} reference pictures; this job gives {}.".format(schema["title"], len(listed), len(numbered)))
     for key, upload in form.multi_items():
         if not key.startswith("ref:") or key[4:] not in slots or not hasattr(upload, "filename"):
             continue
@@ -372,6 +526,19 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
             pass   # the job does not depend on the copy
     settings["refs"] = refs
 
+    limits = (wf["profile"].get("provider") or {}).get("limits") or {}
+    if limits.get("paid") and by_source(wf):
+        # A paid model billed by its source's length (a voice track): measured here, never assumed. Rounded up to a whole
+        # second, which is what is charged; one that can't be measured is refused before any credits are taken.
+        measured_seconds = settings.get("source_seconds")
+        if not isinstance(measured_seconds, (int, float)) or isinstance(measured_seconds, bool) or measured_seconds <= 0:
+            raise HTTPException(400, "The {} could not be measured: add it again as an MP3, WAV or M4A file.".format(
+                "voice track" if source_kind(wf) == "audio" else "video"))
+        settings["source_seconds"] = float(math.ceil(round(measured_seconds, 3)))
+    # every option written into the job (Task 9): a later change of a default never changes it. A plan's step (queued by
+    # plans.py) is saved work that keeps what it was priced at; a page's request is new work, at today's defaults.
+    from ..jobs import QUEUEING
+    workflows.pin_options(schema, settings, fresh=QUEUEING.get() is None)
     resolution_note = await offload(fit_resolution, state, schema, settings)   # a resolution switched off is made at the next one allowed
     _, ctx = workflows.build_prompt(wf, dict(settings, clips=1))  # fails here, not in the queue, if a setting is wrong
     if wf["profile"].get("provider"):   # a provider's model: its limits, said now rather than by the provider in the queue
@@ -385,31 +552,46 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     if "prompt" in roles:
         settings["prompt"] = str(values.get(roles["prompt"]["id"], roles["prompt"]["default"]) or "")
         needs_caption(wf, settings, roles["prompt"]["id"])
-    settings["details"] = [[c["label"].split(" (")[0], values.get(c["id"], c["default"])] for c in schema["controls"] if not c["role"]]
-    settings["workflow_title"] = schema["title"]
+    workflows.job_facts(schema, settings, ctx)   # details, the options that applied, the model's name
     quote = await price(state, wf, settings, user["id"])
+    if limits.get("paid") and not quote["credits"] > 0:   # a paid model priced at 0: refused, never made for free
+        raise HTTPException(400, payer_lock.NO_PRICE)
     name = str(settings.get("name") or wf["id"].split("/", 1)[1]).strip()[:80]
-    over = await offload(state.credits.cap_problem, user["id"], quote["credits"])
-    if over:
-        raise HTTPException(429, over)
+    # Who pays: the project's organization, for this person (never what the page says). Its limits and balance are an
+    # early no here; the charge itself is made with the job, in one transaction (jobs.add).
+    payer = await offload(state.credits.payer_for, user, project_id)
+    await offload(state.credits.check, payer, quote["credits"])
     run_of = settings.get("run_of") if isinstance(settings.get("run_of"), str) and runs.RUN.match(settings["run_of"]) else ""
     settings["run_of"] = run_of
     over = await offload(guardrails.run_problem, state.db, user["id"], run_of, quote["credits"])   # the most one run may use
     if over:
         raise HTTPException(429, over)
-    if not await offload(state.credits.charge, user["id"], quote["credits"], "generation"):
-        raise HTTPException(402, "This needs {} credits and you have {}. Ask an admin for more.".format(
-            quote["credits"], await offload(state.credits.balance, user["id"])))
     job_id = await offload(state.jobs.add, user["id"], name, wf["id"], settings, workflows.summary(schema, ctx),
-                            quote["minutes"] * 60 if quote["minutes"] else None, quote["credits"], project_id, quote["seconds"])
+                            quote["minutes"] * 60 if quote["minutes"] else None, quote["credits"], project_id, quote["seconds"],
+                            payer=payer)
     return {"id": job_id, "credits": quote["credits"], "resolution_note": resolution_note}
 
 
 @router.delete("/jobs/{job_id}")
-async def delete_job(job_id: str, request: Request, user: dict = Depends(current_user)):
-    if not await offload(request.app.state.jobs.remove, user["id"], job_id):
-        raise HTTPException(404, "No such job.")
-    return {"ok": True}
+async def delete_job(job_id: str, request: Request, confirm: bool = False, user: dict = Depends(current_user)):
+    """Cancel a job, or take a finished one off the list. A paid model's clip that was sent is made and charged anyway:
+    without `confirm` the answer is a 409 asking first (jobs.STILL_CHARGED); with it, the studio stops waiting for it."""
+    from ..jobs import LET_GO, StillCharged
+    job = await request.app.state.db.aone("SELECT project_id, user_id FROM jobs WHERE id = ? AND user_id = ?", (job_id, user["id"]))
+    if job is not None and await offload(_lost_job, request.app.state.db, user, job):
+        raise HTTPException(404, "No such job.")   # made in an organization they left: it finishes into the project
+    try:
+        if not await offload(request.app.state.jobs.remove, user["id"], job_id, confirm):
+            raise HTTPException(404, "No such job.")
+    except StillCharged as asked:
+        raise HTTPException(409, str(asked), headers={"X-Scene-Confirm": "still-charged"})
+    return {"ok": True, **({"words": LET_GO} if confirm else {})}
+
+
+def _lost_job(db, user, job):
+    """Whether a job of the user's is in an organization's project they are no longer let into."""
+    return (bool(job["project_id"]) and sharing.in_org_project(db, job["project_id"])
+            and sharing.role_in(db, user["id"], job["project_id"])[0] is None)
 
 
 @router.get("/ref-preview")
@@ -439,7 +621,7 @@ async def events(ws: WebSocket):
             # The page tells which part of the studio it shows, for the admin's list of who is online. It also asks
             # now and then whether the connection still works ("ping"), and is answered with where its jobs stand.
             try:
-                said = json.loads(await ws.receive_text())
+                said = json.loads(await asyncio.wait_for(ws.receive_text(), SILENT))
                 if said.get("ping"):
                     # The session is checked again: one signed out, ended by an admin or of a disabled account stops here.
                     if await offload(user_for_token, state.db, token) is None:
@@ -450,9 +632,34 @@ async def events(ws: WebSocket):
                 page = str(said.get("page", ""))
             except (ValueError, AttributeError):
                 continue
-            if PAGE.match(page):
-                state.hub.set_page(ws, page)
-    except WebSocketDisconnect:
+            shown = PAGE.match(page)
+            if shown:
+                state.hub.set_page(ws, "/" + shown.group(1))
+                state.hub.set_place(ws, user["id"], await offload(_place_of, state.db, user, page.lstrip("#")))
+    except (WebSocketDisconnect, asyncio.TimeoutError):
         pass
     finally:
         state.hub.discard(user["id"], ws)
+
+
+@router.post("/jobs/{job_id}/retry", dependencies=[limited("jobs", 30, 60)])
+async def retry_job(job_id: str, request: Request, user: dict = Depends(current_user)):
+    """Run one of the user's failed or cancelled jobs again with the same settings. Its first run was given back, so
+    this is charged like a new job: {"id", "credits"}."""
+    state = request.app.state
+    job = await state.db.aone("SELECT * FROM jobs WHERE id = ? AND user_id = ?", (job_id, user["id"]))
+    if job is None or await offload(_lost_job, state.db, user, job):
+        raise HTTPException(404, "No such job.")
+    if job["status"] not in ("failed", "cancelled"):
+        raise HTTPException(400, "Only a failed or cancelled job can be run again.")
+    # Run again where it was made, if the user may still make things there (an older project starts nothing); one
+    # made in no project (before organizations) is not run again: nothing is made outside a project.
+    if not job["project_id"]:
+        raise HTTPException(409, sharing.NO_PROJECT)
+    project_id = await offload(orgs.place_of_work, state.db, user, job["project_id"])
+    cost = job["cost"] or 0
+    payer = await offload(state.credits.payer_for, user, project_id)   # the project's organization pays, as for any job
+    await offload(state.credits.check, payer, cost)
+    new_id = await offload(state.jobs.add, user["id"], job["name"], job["workflow"], dict(json.loads(job["settings"]), project_id=project_id),
+                            job["summary"], job["est_seconds"], cost, project_id, job["seconds_requested"], payer=payer, note="Run again")
+    return {"id": new_id, "credits": cost}

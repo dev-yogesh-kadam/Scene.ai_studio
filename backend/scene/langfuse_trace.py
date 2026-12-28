@@ -147,7 +147,7 @@ def _usage(model, usage):
     read, written = count("cached"), count("written")
     tokens = {"input": max(0, count("prompt") - read - written), "output": count("answer"),
               "cache_read_input_tokens": read, "cache_creation_input_tokens": written}
-    prices = Credits.token_prices(model)
+    prices = Credits.token_prices(model)   # a call's sum of requests: Haiku 5.5's lower price (Credits.token_usd)
     if not prices:
         return tokens, None
     dollars = {name: round(tokens[name] * price / 1e6, 8) for name, price in zip(tokens, prices)}
@@ -274,9 +274,15 @@ class Sender:
         if dollars:
             attributes.append(_text("langfuse.observation.cost_details", json.dumps(dollars)))
             if self.credits is not None:   # the same tokens in the studio's money: what a turn charges a user is made of these
+                # charged: with the agent's markup; cost: ours alone, without it (Task 9), beside each other
                 worth = self.credits.token_cost(model or asked, usage)
+                ours = self.credits.token_cost(model or asked, usage, markup=False)
+                per_unit = self.credits.inr_per_1000 / 1000
                 attributes += [_text("langfuse.observation.metadata.credits", worth),
-                               _text("langfuse.observation.metadata.rupees", round(worth * self.credits.inr_per_1000 / 1000, 2)),
+                               _text("langfuse.observation.metadata.rupees", round(worth * per_unit, 2)),
+                               _text("langfuse.observation.metadata.cost_credits", ours),
+                               _text("langfuse.observation.metadata.cost_rupees", round(ours * per_unit, 2)),
+                               _text("langfuse.observation.metadata.agent_markup", self.credits.agent_markup),
                                _text("langfuse.observation.metadata.inr_per_usd", self.credits.inr_per_usd)]
         if tool:
             attributes.append(_text("langfuse.observation.metadata.tool", tool))

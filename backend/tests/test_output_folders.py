@@ -31,8 +31,15 @@ def test_work_is_filed_by_project_and_module_and_follows_them(client):
 
     client.put("/api/library/{}".format(main_item["id"]), json={"project_id": other})          # moved to another project
     assert path(main_item).startswith("Other ({})/Module 1/".format(other)) and (home / path(main_item)).is_file()
-    client.put("/api/library/{}".format(main_item["id"]), json={"project_id": None})
-    assert path(main_item).startswith("No project/")
+    # out of its organization (to no project): refused since 0039, so its file stays where it is
+    assert client.put("/api/library/{}".format(main_item["id"]), json={"project_id": None}).status_code == 400
+    assert path(main_item).startswith("Other ({})/Module 1/".format(other))
+    # an older item (a project from before organizations) still goes to no project, and its file to "No project/"
+    from orgs_help import older_project
+    old = older_project(client, me["email"], "Old reel")
+    old_item = upload(client, old)
+    assert client.put("/api/library/{}".format(old_item["id"]), json={"project_id": None}).status_code == 200
+    assert path(old_item).startswith("No project/") and (home / path(old_item)).is_file()
 
     backup = home.parent.parent / "backup-copy.png"
     backup.write_bytes(PNG)                                                                      # stands for E:\SceneBackups

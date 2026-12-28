@@ -1,5 +1,5 @@
 """The provider registry (migration 0015, providers/registry.py), the router (providers/router.py) and the console's
-Servers & APIs → Providers (api/providers.py). The v1 adapter and a job made through it: test_provider_v1.py."""
+Servers & APIs → Providers (api/providers.py), with the tests' fake model provider (fake_models.py)."""
 
 import asyncio
 import contextlib
@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from fake_v1 import FakeV1
+import fake_models
+from fake_models import KIND, FakeModels
 from scene import vault
 from scene.providers import registry, router as router_module
 from scene.providers.base import KeyProblem, ProviderProblem, RequestProblem
@@ -31,17 +32,16 @@ def migration(name="0015_providers.py"):
 def bridge_kind_allowed(db):
     """The test database is at the newest migration, where 0017 took the LUFI bridge's provider kind away and 0019
     ComfyUI's: they are allowed again while a test replays 0015's copy (which makes them from the old settings and
-    servers), then taken away."""
-    then = migration("0018_local_tools.py").KINDS   # the kinds allowed before ComfyUI went
-    newest = migration("0019_drop_comfyui.py").KINDS   # the kinds the newest migration allows
+    servers), then taken away. The kinds of now stay allowed too: registry.seed makes the one-only cards (OpenRouter,
+    0029; ElevenLabs, 0031) whatever the database had."""
+    now = fake_models.allowed_kinds()   # the kinds the tests' database allows (ComfyUI is one again since 0023)
     db.run("ALTER TABLE providers DROP CONSTRAINT IF EXISTS providers_kind_known")
-    db.run("ALTER TABLE providers ADD CONSTRAINT providers_kind_known CHECK (kind IN {})".format(then[:-1] + ", 'claude_bridge')"))
+    db.run("ALTER TABLE providers ADD CONSTRAINT providers_kind_known CHECK (kind IN {})".format(now[:-1] + ", 'claude_bridge')"))
     try:
         yield
     finally:
         db.run("DELETE FROM providers WHERE kind IN ('claude_bridge', 'comfyui')")
-        db.run("ALTER TABLE providers DROP CONSTRAINT IF EXISTS providers_kind_known")
-        db.run("ALTER TABLE providers ADD CONSTRAINT providers_kind_known CHECK (kind IN {})".format(newest))
+        fake_models.allow_kind(db)   # the kinds the tests' database allows
 
 
 # ---------------------------------------------------------------- the migration's copy
@@ -80,8 +80,7 @@ def the_copy_of_0015(db):
     assert db.one("SELECT COUNT(*) AS n FROM endpoints")["n"] == 3   # nothing taken out
     from scene.config import Settings
     registry.seed(db, Settings())   # at start: the last 4 the migration could not read
-    # (and On this PC's one key, with no secret: migration 0018's, made by the seed on an emptied test database)
-    assert [k["last4"] for k in db.all("SELECT last4 FROM provider_keys ORDER BY id")] == ["", "3456", "8765", "cdef", ""]
+    assert [k["last4"] for k in db.all("SELECT last4 FROM provider_keys ORDER BY id")] == ["", "3456", "8765", "cdef"]
     found = registry.claude_values(db, Settings())   # the code of now: the bridge is not one of its providers
     assert found == {"claude_connection": "this_pc", "anthropic_api_key": "sk-ant-xyz98765"}
 
@@ -95,18 +94,18 @@ def test_an_installation_without_a_claude_connection_gets_anthropic_for_the_agen
 
 # ---------------------------------------------------------------- the router
 
-def a_v1(db, name="Generation server", priority=0, keys=1, model="seedance_2_5", **key_fields):
-    provider_id = registry.add_provider(db, "scene_provider_v1", name, "http://100.64.0.30:8189", priority)
+def a_provider(db, name="Generation server", priority=0, keys=1, model="seedance_2_5", **key_fields):
+    provider_id = registry.add_provider(db, KIND, name, priority=priority)
     made = []
     for n in range(keys):
-        key_id = registry.add_key(db, provider_id, "sa_live_{}{:08d}".format(name[:3].lower(), n), "key {}".format(n + 1), **key_fields)
+        key_id = registry.add_key(db, provider_id, "fk_live_{}{:08d}".format(name[:3].lower(), n), "key {}".format(n + 1), **key_fields)
         registry.save_models(db, provider_id, key_id, [{"id": model, "name": "Seedance 2.5", "capability": "text_to_video"}])
         made.append(key_id)
     return provider_id, made
 
 
 def test_the_router_picks_the_least_busy_healthy_key(database):
-    _, (a, b) = a_v1(database, keys=2, max_concurrent=2)
+    _, (a, b) = a_provider(database, keys=2, max_concurrent=2)
     router = Router(database)
     first, problem = router.pick("seedance_2_5")
     assert problem == "" and first["key"]["id"] == a   # a tie: the first key
@@ -119,7 +118,7 @@ def test_the_router_picks_the_least_busy_healthy_key(database):
 
 
 def test_the_router_skips_cooled_down_full_and_over_cap_keys(database):
-    _, (a, b, c) = a_v1(database, keys=3)
+    _, (a, b, c) = a_provider(database, keys=3)
     database.run("UPDATE provider_keys SET cooldown_until = ? WHERE id = ?", (time.time() + 60, a))
     database.run("UPDATE provider_keys SET daily_cap = 100 WHERE id = ?", (b,))
     database.run("INSERT INTO users (id, email, name, password_hash, created) VALUES (1, 'a@x', 'A', 'x', ?)", (time.time(),))
@@ -137,12 +136,12 @@ def test_the_router_skips_cooled_down_full_and_over_cap_keys(database):
 
 
 def test_a_key_problem_tries_the_next_key_once_and_cools_the_key(database):
-    _, (a, b, c) = a_v1(database, keys=3)
+    _, (a, b, c) = a_provider(database, keys=3)
     router, tried = Router(database), []
 
     async def attempt(choice):
         tried.append(choice["key"]["id"])
-        assert choice["secret"].startswith("sa_live_")   # the call has the key; nothing else does
+        assert choice["secret"].startswith("fk_live_")   # the call has the key; nothing else does
         if choice["key"]["id"] == a:
             raise KeyProblem("Too many jobs at once.", "rate_limited", 30)
         return "started"
@@ -167,8 +166,8 @@ def test_a_key_problem_tries_the_next_key_once_and_cools_the_key(database):
 
 
 def test_a_provider_problem_tries_the_next_provider_once_and_a_request_problem_never(database):
-    first, _ = a_v1(database, "Generation server", priority=0)
-    second, _ = a_v1(database, "Backup", priority=1)
+    first, _ = a_provider(database, "Generation server", priority=0)
+    second, _ = a_provider(database, "Backup", priority=1)
     router, tried = Router(database), []
 
     async def down(choice):
@@ -192,7 +191,7 @@ def test_a_provider_problem_tries_the_next_provider_once_and_a_request_problem_n
 
 
 def test_an_invalid_key_rests_until_fixed(database):
-    _, (a, b) = a_v1(database, keys=2)
+    _, (a, b) = a_provider(database, keys=2)
     router = Router(database)
 
     async def revoked(choice):
@@ -205,39 +204,63 @@ def test_an_invalid_key_rests_until_fixed(database):
     assert [c["key"]["id"] for c in router.candidates("seedance_2_5")] == [b]   # left out for good
 
 
+def test_refresh_skips_claude_on_this_pc_and_still_reads_the_others(database, capsys):
+    """Claude on this PC has no adapter (base.py) but its accounts are provider_keys rows since 0028: refresh() leaves
+    it out quietly and reads every other provider as before."""
+    local = next((p for p in registry.providers(database) if p["kind"] == "claude_local"), None)
+    local_id = local["id"] if local else database.run(
+        "INSERT INTO providers (kind, name, base_url, active, priority, created) VALUES ('claude_local', 'Claude on this PC', '', 1, 0, ?)",
+        (time.time(),))
+    database.run("UPDATE providers SET active = 1 WHERE id = ?", (local_id,))
+    account = database.run("INSERT INTO provider_keys (provider_id, label, secret, last4, active, priority, status, created) "
+                           "VALUES (?, 'Subscription', '', '', 1, 0, 'unknown', ?)", (local_id, time.time()))
+    before = dict(registry.key(database, account))
+    other, (key_id,) = a_provider(database, model="old_model")
+    router = Router(database)
+    fake = FakeModels(live=("fk_live_gen00000000",))
+    router.adapters[other] = fake
+    capsys.readouterr()
+    asyncio.run(router.refresh())
+    assert capsys.readouterr().out == ""
+    assert dict(registry.key(database, account)) == before   # the account row is untouched
+    assert {m["model_id"] for m in registry.models(database, other)} == {m["id"] for m in fake.offered}
+    assert registry.key(database, key_id)["status"] == "ok"
+
+
 # ---------------------------------------------------------------- the console
 
 @pytest.mark.no_models
 def test_adding_a_key_checks_it_first_and_never_gives_it_back(client, monkeypatch):
-    fake = FakeV1()
-    monkeypatch.setattr(router_module, "V1", lambda base_url: __import__("scene.providers.v1", fromlist=["V1"]).V1(base_url, http=fake.client()))
+    fake = FakeModels()
+    real = router_module.Router.adapter
+    monkeypatch.setattr(router_module.Router, "adapter", lambda self, provider: fake if provider["kind"] == KIND else real(self, provider))
     register(client)
     desk = console(client)
     listed = desk.get("/api/admin/providers").json()
-    # On this PC is not listed: the test studio has no tools' Python (conftest), as on Zoro
-    assert "router" not in listed and [p["kind"] for p in listed["providers"]] == ["claude_local", "anthropic"]
-    bad = desk.post("/api/admin/providers/keys", json={"kind": "scene_provider_v1", "base_url": "http://fake-v1",
-                                                       "secret": "sa_live_wrong0000"}).json()
+    # Claude's two, and the one-only cards that are listed with no key (OpenRouter, 0029; ElevenLabs, 0031)
+    assert "router" not in listed and [p["kind"] for p in listed["providers"]] == ["claude_local", "anthropic", "openrouter",
+                                                                                     "elevenlabs"]
+    bad = desk.post("/api/admin/providers/keys", json={"kind": KIND, "secret": "fk_live_wrong0000"}).json()
     assert bad["saved"] is False and "not known" in bad["check"]["error"]
-    assert len(bad["providers"]) == 2   # nothing saved, not even the provider
-    good = desk.post("/api/admin/providers/keys", json={"kind": "scene_provider_v1", "base_url": "fake-v1", "name": "Zoro",
-                                                        "secret": "sa_live_alpha1234", "label": "studio A"}).json()
+    assert len(bad["providers"]) == 4   # nothing saved, not even the provider
+    good = desk.post("/api/admin/providers/keys", json={"kind": KIND, "name": "Zoro",
+                                                        "secret": "fk_live_alpha1234", "label": "studio A"}).json()
     assert good["saved"] and good["check"]["ok"] and good["check"]["models"] == 2 and good["check"]["credits"] == 91296
-    provider = next(p for p in good["providers"] if p["kind"] == "scene_provider_v1")
-    assert provider["base_url"] == "http://fake-v1" and provider["models"] == 2
+    provider = next(p for p in good["providers"] if p["kind"] == KIND)
+    assert provider["models"] == 2
     key = provider["keys"][0]
     assert (key["label"], key["last4"], key["status"], key["credits"]["available"]) == ("studio A", "1234", "ok", 91296)
     for answer in (good, desk.get("/api/admin/providers").json()):
-        assert "sa_live_alpha1234" not in json.dumps(answer)   # never sent back
+        assert "fk_live_alpha1234" not in json.dumps(answer)   # never sent back
     stored = client.app.state.db.one("SELECT secret FROM provider_keys WHERE id = ?", (key["id"],))["secret"]
     assert stored.startswith(vault.MARK) and "alpha" not in stored
-    anyway = desk.post("/api/admin/providers/keys", json={"provider_id": provider["id"], "secret": "sa_live_wrong0000",
+    anyway = desk.post("/api/admin/providers/keys", json={"provider_id": provider["id"], "secret": "fk_live_wrong0000",
                                                           "save_anyway": True}).json()
     assert anyway["saved"] and next(p for p in anyway["providers"] if p["id"] == provider["id"])["keys"][1]["status"] == "invalid"
     changed = desk.put("/api/admin/providers/keys/%d" % key["id"], json={"max_concurrent": 3, "daily_cap": 5000, "active": False}).json()
     shown = next(p for p in changed["providers"] if p["id"] == provider["id"])["keys"][0]
     assert (shown["max_concurrent"], shown["daily_cap"], shown["active"]) == (3, 5000, False)
-    fake.revoked.add("sa_live_alpha1234")
+    fake.revoked.add("fk_live_alpha1234")
     tested = desk.post("/api/admin/providers/keys/%d/test" % key["id"]).json()
     assert tested["check"]["ok"] is False and tested["check"]["status"] == "invalid"
     desk.delete("/api/admin/providers/keys/%d" % key["id"])

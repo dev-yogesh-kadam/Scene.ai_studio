@@ -10,6 +10,7 @@ import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from './RunDrawer.module.css';
 import css2 from '../shared/Console.module.css';
+import { Loading } from '../../../common/components/States';
 const css = classesOf(css0, css1, css2);
 
 export type Langfuse = { url: string; project: string };
@@ -215,7 +216,11 @@ export function RunDrawer({ run, models, onClose }: { run: RunRow; models: strin
     <Drawer title="Agent run" onClose={onClose}>
       {() =>
         !found ? (
-          <p className={query.error ? 'error' : 'muted'}>{query.error ? query.error.message : 'Loading…'}</p>
+          query.error ? (
+            <p className="error">{query.error.message}</p>
+          ) : (
+            <Loading />
+          )
         ) : (
           <>
             <Section title="Run">

@@ -35,7 +35,7 @@
 }
 .asset-thumb :global(.note) {
   font-size: 30px;
-  color: #fff;
+  color: var(--on-media);
 }
 .asset-name {
   font-weight: 600;
@@ -55,7 +55,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font: 500 12px/16px var(--sans);
+  font: var(--t-callout);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

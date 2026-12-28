@@ -1,23 +1,12 @@
 .media {
   min-width: 0;
 }
+/* The picture is the one media tile (MediaTile.module.css): radius 12, a 2 px lift on hover, no zoom, the name under
+   it; its Download and More are the one button over media, a dark glass circle. */
 .media .thumb {
-  position: relative;
   aspect-ratio: 16 / 9;
   background: var(--media-ground);
   cursor: pointer;
-  border-radius: var(--radius-media);
-  overflow: hidden;
-  box-shadow: 0 0 0 1px var(--line);
-  transition:
-    transform 0.3s var(--ease-out),
-    box-shadow 0.3s var(--ease-out);
-}
-.media .thumb:hover {
-  transform: translateY(-2px);
-  box-shadow:
-    0 0 0 1px var(--line-strong),
-    var(--lift);
 }
 .media .thumb video,
 .media .thumb img {
@@ -27,9 +16,10 @@
   display: block;
 }
 .media .thumb :global(.note) {
-  font-size: 36px;
-  color: #fff;
+  font-size: 30px;
+  color: var(--on-media);
 }
+/* a label over a picture: a solid dark pill (C1: only floating controls are glass) */
 .media .kind {
   position: absolute;
   left: 8px;
@@ -38,56 +28,11 @@
   text-transform: capitalize;
   padding: 0 8px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.5);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  color: #fff;
+  background: var(--media-chip);
+  color: var(--on-media);
 }
 .media .meta {
   padding: 10px 2px 0;
-}
-.media .title {
-  font-weight: 600;
-  font-size: 14px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pop-title {
-  padding: 6px 10px 4px;
-  color: var(--muted);
-  font: 600 11px/1.4 var(--sans);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.pop-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  font: 13px/1.35 var(--sans);
-}
-.pop-item:hover,
-.pop-item:focus-visible {
-  background: var(--hover);
-}
-.pop-item > :global(.icon) {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  color: var(--muted);
-}
-.pop-item > span {
-  display: grid;
-  gap: 2px;
-  flex: 1;
 }
 .media .rated {
   position: absolute;
@@ -98,18 +43,15 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.6);
-  color: #6fe3a5;
+  background: var(--media-chip-strong);
+  color: var(--on-media-ok);
 }
 .media .rated :global(.icon) {
-  width: 14px;
-  height: 14px;
-}
-.pop-item:active {
-  scale: 0.97;
+  width: 16px;
+  height: 16px;
 }
 .media .thumb:active {
-  scale: 0.98;
+  scale: var(--press);
   filter: brightness(0.88);
 }
 .media {
@@ -129,32 +71,8 @@
   opacity: 0;
   translate: 0 -4px;
   transition:
-    opacity 0.18s var(--ease-out),
-    translate 0.18s var(--ease-out);
-}
-.card-tool {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 10px;
-  background: rgba(12, 12, 14, 0.55);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
-  backdrop-filter: blur(14px) saturate(160%);
-  color: #fff;
-  cursor: pointer;
-}
-.card-tool:hover {
-  background: rgba(12, 12, 14, 0.78);
-}
-.card-tool:active {
-  scale: 0.92;
-}
-.card-tool :global(.icon) {
-  width: 17px;
-  height: 17px;
+    opacity var(--quick-ms) var(--quick),
+    translate var(--quick-ms) var(--quick);
 }
 .card-go {
   position: absolute;
@@ -168,24 +86,25 @@
   padding: 0 14px 0 10px;
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  color: #0b0b0b;
+  background: var(--media-pill);
+  color: var(--on-media-pill);
   font: 600 12px/1 var(--sans);
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.7);
+  box-shadow: var(--depth-raised);
   opacity: 0;
   translate: -50% 6px;
   transition:
-    opacity 0.18s var(--ease-out),
-    translate 0.18s var(--ease-out);
+    opacity var(--quick-ms) var(--quick),
+    translate var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
 }
 .card-go :global(.icon) {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 .card-go:active {
-  scale: 0.95;
+  scale: var(--press);
 }
 .card-go:disabled {
   opacity: 0.6;
@@ -204,7 +123,7 @@
   opacity: 0;
 }
 .media .kind {
-  transition: opacity 0.18s var(--ease-out);
+  transition: opacity var(--quick-ms) var(--quick);
 }
 @media (hover: none) {
   .card-tools,
@@ -223,8 +142,8 @@
   height: 45%;
   pointer-events: none;
   opacity: 0;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.45));
-  transition: opacity 0.2s var(--ease-out);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--media-shade) 58%, transparent));
+  transition: opacity var(--quick-ms) var(--quick);
 }
 .media .thumb:hover::after {
   opacity: 1;

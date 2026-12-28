@@ -11,11 +11,11 @@ GOAL
 One line: what happens, who, where.
 
 ASSETS
-One line per reference the step fills, one subject and one job each, named the way the workflow's labels or
-prompt_tips say ("the main character", "the background", or <Picture 2> on H3 Chunk): a person "face, hair and
+One line per reference the step fills, one subject and one job each, named the way the model's labels or
+prompt_tips say ("the main character", "the background"): a person "face, hair and
 clothing only"; a place "layout and light only, ignore any people in it"; a prop "shape, material and colour only";
 a voice "the voice of the main character only"; a motion video "camera movement and pacing only", never its people,
-place or look. Two pictures of one person (H3 All in One's "same person, other angle", a sheet and a close face) are
+place or look. Two pictures of one person (MiniMax H3's "same person, other angle", a sheet and a close face) are
 one line: "both pictures show the main character, one person"; one person's pictures never make two people. A frame
 taken from a clip is never a person's reference: their identity comes from their sheet or portrait. Never name a
 reference the step does not fill.

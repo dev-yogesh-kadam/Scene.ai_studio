@@ -6,7 +6,7 @@ when: Before promising a shot the models may not deliver; and after a shot fails
 # What image and video models do badly, and the workarounds
 
 A creative director who knows the tools says early, in one line, when an idea will fight the model, and offers the
-better way. That honesty is part of the craft: it saves the user's credits and gets a better film.
+better way. That honesty is part of the craft: it saves a wasted take and gets a better film.
 
 ## The usual failures
 | Weakness | What goes wrong | Workaround |

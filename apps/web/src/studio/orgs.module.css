@@ -1,0 +1,264 @@
+/* Organizations: the switcher in the account menu, the sidebar's first row, the screen for someone in none, the
+   notice on an older project and the move window. Studio's tokens only, so both themes follow. */
+
+/* Task 29: the organization shown, as a card in the account menu: a heading, then a box with its tile, name, role,
+   members and the switch button. */
+.card {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-1) var(--sp-2);
+}
+.cardHead,
+.listHead {
+  padding: var(--sp-1) var(--sp-2) 0;
+  color: var(--muted);
+  font: var(--t-callout);
+}
+.cardBody {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--hover);
+  cursor: pointer;
+  transition: border-color var(--quick-ms) var(--quick);
+}
+.cardBody:hover {
+  border-color: var(--line-strong);
+}
+.cardWords {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  flex: 1;
+}
+.cardMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--muted);
+  font: var(--t-callout);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.roleChip {
+  flex: none;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px; /* a pill: no token for it */
+  color: var(--text);
+  font: var(--t-caption);
+  line-height: 16px;
+}
+.tile {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: var(--t-headline);
+}
+.tile :global(.icon) {
+  width: 16px;
+  height: 16px;
+}
+.switchBtn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick);
+}
+.switchBtn:hover,
+.switchBtn[aria-expanded='true'] {
+  background: var(--surface);
+  color: var(--text);
+}
+.switchBtn :global(.icon) {
+  width: 18px;
+  height: 18px;
+}
+
+/* The list of every organization: over the account menu, or the sidebar's menu. A long one scrolls inside. */
+.list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.rows {
+  display: flex;
+  flex-direction: column;
+  max-height: min(360px, 55vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rows > * {
+  flex-shrink: 0;
+}
+.back {
+  color: var(--muted);
+  font-weight: 600;
+}
+.sep {
+  height: 1px;
+  margin: var(--sp-1);
+  background: var(--line);
+}
+.orgItem {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.orgItem[aria-checked='true'] {
+  color: var(--text);
+}
+/* a menu row's spans share its width (.pop-item > span): only the name does here */
+.orgItem > span {
+  flex: none;
+}
+.orgItem > .itemName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mark {
+  display: inline-flex;
+  width: 16px;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.role {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The sidebar's first row: the organization shown, "Organization" under it, the up/down chevron (Task 23). */
+.orgRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+.orgRow:hover,
+.orgRow[aria-expanded='true'] {
+  background: var(--hover);
+}
+.orgRow:active {
+  scale: var(--press);
+}
+.orgRow > :global(.icon) {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: var(--faint);
+}
+.orgMark {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 7px;
+}
+.orgWords {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+.orgWords > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chipName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.none {
+  max-width: 560px;
+  margin: 48px auto;
+  padding: 0 16px;
+  text-align: center;
+}
+
+/* the heading takes the focus when the screen appears (for screen readers), with no ring: it is not a control */
+.none h1:focus {
+  outline: none;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.joinForm {
+  margin: 20px auto 0;
+  max-width: 420px;
+  text-align: left;
+}
+
+.older {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.movePreview ul {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+}
+
+/* requests for a higher limit waiting for me (Task 6) */
+.count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--brand); /* the accent fill: white on it is 4.7:1 */
+  color: var(--on-accent);
+  font: 600 11px/18px var(--sans);
+  text-align: center;
+}

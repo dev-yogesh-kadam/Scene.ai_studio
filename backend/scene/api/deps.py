@@ -5,7 +5,7 @@ import time
 
 from fastapi import Depends, HTTPException, Request
 
-from .. import staff
+from .. import claude, staff
 from ..db import act_for, act_for_everyone, offload
 from ..security import LIMITS, client_address, token_hash
 
@@ -43,6 +43,7 @@ async def current_user(request: Request):
     if user.get("viewing") and request.method not in ("GET", "HEAD", "OPTIONS"):
         raise HTTPException(403, "This is a read-only view of {}'s studio: nothing can be changed or made.".format(user["name"]))
     act_for(user["id"])
+    claude.CALLER.set({"id": user["id"], "role": user["role"]})   # whose Claude subscription a call may run on
     return user
 
 
@@ -71,6 +72,7 @@ async def admin_user(request: Request):
     if "/api/admin/" in request.url.path and not staff.may(user["role"], request.url.path, request.method):
         raise HTTPException(403, "Your role ({}) can't do this. Ask an admin.".format(staff.label(user["role"])))
     act_for_everyone()
+    claude.CALLER.set({"id": user["id"], "role": user["role"]})
     return user
 
 
@@ -110,12 +112,21 @@ def limited(name, limit, seconds, by="user"):
     per visitor address (`by="address"`, for the routes used before signing in)."""
     async def check(request: Request):
         who = client_address(request) if by == "address" else (await current_user(request))["id"]
-        key = "{}|{}".format(name, who)
-        limits = request.app.state.limits
-        if not await counted(limits.allow, key, limit, seconds):
-            raise HTTPException(429, "Too many requests. Wait a little and try again.",
-                                headers={"Retry-After": str(await counted(limits.retry_after, key, seconds))})
+        await _refuse(request, "{}|{}".format(name, who), limit, seconds)
     return Depends(check)
+
+
+async def _refuse(request, key, limit, seconds):
+    limits = request.app.state.limits
+    if not await counted(limits.allow, key, limit, seconds):
+        raise HTTPException(429, "Too many requests. Wait a little and try again.",
+                            headers={"Retry-After": str(await counted(limits.retry_after, key, seconds))})
+
+
+async def refuse_over(request, name, user_id):
+    """costly(name) inside a route, for one that first answers what it must not count (a message to the agent sent
+    again with the same turn id, api/workspace.agent_plan_route): counted now, 429 when over."""
+    await _refuse(request, "{}|{}".format(name, user_id), *LIMITS[name])
 
 
 def costly(name):

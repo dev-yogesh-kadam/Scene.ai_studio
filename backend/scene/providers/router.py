@@ -1,14 +1,11 @@
 """The router: given a model (and its capability), which provider and key runs it.
 
-1. The providers that offer the model (their keys' cached /v1/models), switched on, and their keys switched on and not
+1. The providers that offer the model (their keys' cached models), switched on, and their keys switched on and not
    found invalid. None at all: the job fails at once, saying so ("No provider has a key for Seedance 2.5: add one in
    Servers & APIs → Providers"), and its credits come back.
 2. Of those, leave out keys in cooldown, at their most at once (max_concurrent, else what whoami said, else 1) and over
    their daily cap (studio credits of today's jobs on that key).
-3. A key that is ready first: its last check found it well (status "ok"), and for On this PC its tool was found
-   installed. So when On this PC and a Scene provider both offer a model (transcribe, separate_voice), the one that can
-   run it is picked. On this PC is not a candidate at all where it is not offered (local.offered: no Python there, as on
-   Zoro, or SCENE_LOCAL_TOOLS=off).
+3. A key that is ready first: its last check found it well (status "ok").
 4. Then the least busy (running ÷ allowed); ties by the provider's priority, then the key's (lower first), then age.
 
 What a call's problem means (base.py):
@@ -17,8 +14,8 @@ What a call's problem means (base.py):
 - ProviderProblem: the next provider offering the same model is tried, once.
 - RequestProblem: never retried; the job fails with the provider's words.
 
-Every job of a model runs this way: the Scene providers (v1.py) and On this PC (local.py) are the only places models
-come from."""
+Every job of a model runs this way, on a provider of a kind in base.MODEL_KINDS (none since migration 0022 removed the
+Scene providers and On this PC)."""
 
 import asyncio
 import time
@@ -26,10 +23,10 @@ import time
 from ..db import as_everyone, offload
 from . import registry
 from .anthropic_api import Anthropic
-from .base import KeyProblem, ProviderProblem, RequestProblem
-from . import local
-from .local import LocalTools
-from .v1 import V1
+from .base import KEYLESS, KeyProblem, ProviderProblem, RequestProblem
+from .comfyui import ComfyUI
+from .elevenlabs import ElevenLabs
+from .openrouter import OpenRouter
 
 COOL_DEFAULT = 60          # seconds a rate-limited key rests when the provider did not say
 COOL_NO_CREDIT = 3600      # an hour for a key out of credit
@@ -38,16 +35,7 @@ SPEND_FRESH = 10           # seconds a key's spend today is kept
 REFRESH_EVERY = 600        # seconds between two reads of each key's models (registry.save_models)
 FIRST_WAIT = 30            # seconds after the start before the first read
 VOICES_FRESH = 600         # seconds a provider's voice list is kept
-SPEECH = "speech"          # the voiceover model's id at a Scene provider (its capability as its id)
-
-
-def local_tools(settings):
-    """The tools on this PC (local.py), with the Python, work folder and model folder the settings give."""
-    if settings is None:
-        return LocalTools()
-    storage = settings.path("storage_dir")
-    return LocalTools(python=str(settings.path("local_tools_python")), work_dir=str(storage / "cache" / "local_tools"),
-                      models_dir=str(storage / "models"), switch=getattr(settings, "local_tools", "auto"))
+SPEECH = "speech"          # the voiceover model's id (its capability as its id)
 
 
 # A language as a person or a model writes it -> the tag a voiceover takes (language and region). India first: the
@@ -74,6 +62,18 @@ def language_tag(value):
     if len(head) in (2, 3) and head.isalpha() and len(region) == 2 and region.isalpha():
         return "{}-{}".format(head.lower(), region.upper())
     return text
+
+
+def voice_rows(voices):
+    """An adapter's voice list as the studio shows it: [{"id", "name", "language", "gender", "engine" (gemini,
+    elevenlabs ...: only gemini takes style_instructions), "preview_url"}], a voice with no id left out. None stays None
+    (the provider has no such list)."""
+    if voices is None:
+        return None
+    return [{"id": str(v["id"])[:200], "name": str(v.get("name") or v["id"])[:120],
+             "language": str(v.get("language") or "")[:40], "gender": str(v.get("gender") or "")[:20],
+             "engine": str(v.get("engine") or "").lower()[:40], "preview_url": str(v.get("preview_url") or "")[:2000]}
+            for v in voices if isinstance(v, dict) and v.get("id")]
 
 
 class NoProvider(Exception):
@@ -109,12 +109,15 @@ class Router:
         if provider["id"] in self.adapters:
             return self.adapters[provider["id"]]
         kind = provider["kind"]
-        if kind == "scene_provider_v1":
-            return V1(provider["base_url"])
         if kind == "anthropic":
             return Anthropic(provider["base_url"])
-        if kind == LocalTools.kind:
-            return local_tools(self.settings)
+        if kind == "comfyui":
+            logs = self.settings.path("storage_dir") / "comfy_prompts" if hasattr(self.settings, "path") else None
+            return ComfyUI(provider["base_url"], logs)   # each prompt it sends is kept there (comfyui.log_prompt)
+        if kind == "openrouter":
+            return OpenRouter()   # its address is fixed (https://openrouter.ai/api/v1), never the console's
+        if kind == "elevenlabs":
+            return ElevenLabs()   # its address is fixed (https://api.elevenlabs.io), never the console's
         raise ValueError("No adapter for providers of kind {}.".format(kind))
 
     # ------------------------------------------------------------ what can run a model
@@ -124,12 +127,10 @@ class Router:
         self._candidates.clear()
 
     def candidates(self, model_id):
-        """Every (provider, key, model) that could ever run this model: switched on, not invalid, and not On this PC
-        where it is not offered (its models may still be cached from a database made elsewhere). Kept FRESH seconds."""
+        """Every (provider, key, model) that could ever run this model: switched on and not invalid. Kept FRESH seconds."""
         kept = self._candidates.get(model_id)
         if kept and time.time() - kept[0] < FRESH:
             return kept[1]
-        here = local.offered_by(self.settings)
         with as_everyone():
             rows = self.db.all(
                 "SELECT m.model_id, m.name AS model_name, m.capability, m.typical_seconds, m.can_cancel, "
@@ -140,8 +141,6 @@ class Router:
                 "AND k.status <> 'invalid' ORDER BY p.priority, p.id, k.priority, k.id", (str(model_id),))
         found = []
         for r in rows:
-            if r["p_kind"] == LocalTools.kind and not here:
-                continue
             found.append(Choice(
                 provider={"id": r["p_id"], "kind": r["p_kind"], "name": r["p_name"], "base_url": r["p_url"], "priority": r["p_priority"]},
                 key={"id": r["k_id"], "label": r["k_label"], "priority": r["k_priority"], "max_concurrent": r["max_concurrent"],
@@ -195,13 +194,8 @@ class Router:
 
     def ready(self, choice):
         """Whether this key is ready to run its model: its last check found it well (status "ok": a key not checked yet
-        is "unknown"), and for On this PC its tool was found installed at the last look (local.ready_now)."""
-        if choice["key"].get("status") != "ok":
-            return False
-        if choice["provider"]["kind"] == LocalTools.kind:
-            python = str(self.settings.path("local_tools_python")) if self.settings is not None else ""
-            return local.ready_now(python, choice["model"]["model_id"])
-        return True
+        is "unknown")."""
+        return choice["key"].get("status") == "ok"
 
     def pick(self, model_id, skip_keys=(), skip_providers=()):
         """(Choice or None, problem). A Choice when a key can run it now; (None, "") when every key that could is busy,
@@ -259,13 +253,15 @@ class Router:
         keys that could are all busy after a failover, and the last problem when the failover did not help; a key taken
         for a call that failed is released here. `first`: a Choice already picked (and taken) by the queue."""
         skip_keys, skip_providers, key_tried, provider_tried = set(), set(), False, False
-        choice = first
+        choice, last = first, None
         while True:
             if choice is None:
                 choice, problem = await offload(self.pick, model_id, skip_keys, skip_providers)
                 if problem:
                     raise NoProvider(problem)
                 if choice is None:
+                    if last is not None:   # a failover found nothing else free: the problem that started it says why
+                        raise last
                     raise ProviderProblem("Every key that can make {} is busy or resting: try again in a moment.".format(
                         await offload(self.name_of, model_id)))
                 if job_id is not None:
@@ -274,6 +270,7 @@ class Router:
                 armed = await offload(self.with_secret, choice)
                 result = await attempt(armed)
             except (KeyProblem, ProviderProblem, RequestProblem) as problem:
+                last = problem
                 if job_id is not None:
                     self.release(choice, job_id)
                 if isinstance(problem, KeyProblem):
@@ -311,14 +308,15 @@ class Router:
         kept = self._voices.get(wanted)
         if kept and time.time() - kept[0] < VOICES_FRESH:
             return kept[1], kept[2]
-        every = [c for c in await offload(self.candidates, SPEECH) if c["provider"]["kind"] == "scene_provider_v1"]
+        every = [c for c in await offload(self.candidates, SPEECH)
+                 if hasattr(await offload(self.adapter, c["provider"]), "voices")]   # the providers that list voices
         if not every:
             return [], "No provider key has the voiceover model yet: add one in Servers & APIs → Providers."
         words, found = "", None
         for choice in every[:2]:   # a second key if the first is refused
             try:
                 armed = await offload(self.with_secret, choice)
-                found = await (await offload(self.adapter, choice["provider"])).voices(armed["secret"], *wanted)
+                found = voice_rows(await (await offload(self.adapter, choice["provider"])).voices(armed["secret"], *wanted))
                 break
             except (KeyProblem, ProviderProblem, RequestProblem) as problem:
                 words = "The voices could not be read: {}".format(problem)
@@ -389,6 +387,8 @@ class Router:
         self.forget()
         return {"ok": True, "status": "ok", "error": "", "models": len(found),
                 "credits": (said.get("credits") or {}).get("available") if isinstance(said.get("credits"), dict) else None,
+                "usd": said.get("usd") if isinstance(said.get("usd"), dict) else None,
+                "eleven": said.get("eleven") if isinstance(said.get("eleven"), dict) else None,
                 "alerts": said.get("alerts") or []}
 
     async def refresh(self):
@@ -396,6 +396,8 @@ class Router:
         its last good list."""
         rows = await offload(registry.providers, self.db, True)
         for provider in rows:
+            if provider["kind"] in KEYLESS:   # Claude on this PC has no adapter: its account rows are not keys to read
+                continue
             for key_row in await offload(registry.keys, self.db, provider["id"]):
                 if not key_row["active"]:
                     continue

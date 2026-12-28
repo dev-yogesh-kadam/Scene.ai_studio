@@ -3,6 +3,7 @@
 // priced by the second of video, like everything else that is made.
 
 import { useQueryClient } from '@tanstack/react-query';
+import { shownCredits } from '../../../common/format';
 import { useEffect, useState } from 'react';
 import { motionEstimate, motionRender, type MotionField, type MotionTemplate } from '@scene/shared/api/make';
 import { Field } from '../../../common/components/AuthForm';
@@ -10,6 +11,7 @@ import { Icon } from '../../../common/components/Icon/Icon';
 import { cx } from '../../../common/cx';
 import type { Item } from '../../../common/media/item';
 import { JOBS } from '../../live';
+import { AskForMore, limitStopOf, type LimitStop } from '../credits/credits';
 import s from './QuickActions.module.css';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared.module.css';
@@ -26,7 +28,7 @@ export function useMotionCost(body: unknown) {
     let live = true;
     const timer = setTimeout(() => {
       motionEstimate(JSON.parse(key) as unknown).then(
-        (quote) => live && setCost(quote.credits ? quote.credits + ' cr' : 'Free'),
+        (quote) => live && setCost(quote.credits ? `${shownCredits(quote.credits)} cr` : 'Free'),
         () => live && setCost(''),
       );
     }, 300);
@@ -43,8 +45,10 @@ export function useRender() {
   const client = useQueryClient();
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState({ text: '', ok: false });
+  const [stop, setStop] = useState<LimitStop | null>(null); // a limit stopped it: Ask for more beside the words
   const send = async (body: unknown) => {
     setNote({ text: '', ok: false });
+    setStop(null);
     setSending(true);
     try {
       await motionRender(body);
@@ -52,10 +56,11 @@ export function useRender() {
       setNote({ text: 'Rendering. It will appear on the canvas.', ok: true });
     } catch (e) {
       setNote({ text: (e as Error).message, ok: false });
+      setStop(limitStopOf(e));
     }
     setSending(false);
   };
-  return { sending, note, setNote, send };
+  return { sending, note, setNote, send, stop };
 }
 
 export function Sending() {
@@ -158,6 +163,7 @@ export function MotionForm({
         <p className={cx(render.note.ok ? 'notice ok' : 'error notice', s.notice, render.note.ok && s.ok)}>
           {render.note.text}
         </p>
+        <AskForMore stop={render.stop} />
       </div>
       <div className={s['quick-foot']}>
         <button className={cx('btn generate', s.generate)} disabled={blocked} onClick={go}>

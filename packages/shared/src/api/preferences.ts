@@ -7,6 +7,7 @@ export type StudioPreferences = {
   project: number | null; // the project Create used last
   skills: string[]; // the skills used lately, newest first
   seen: string[]; // the one-time tips already shown
+  hover_play?: boolean; // frames on the canvas play when the pointer rests on them (on unless turned off)
 };
 
 export const studioPreferences = () => api<StudioPreferences>('/api/preferences');

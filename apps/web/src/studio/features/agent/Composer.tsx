@@ -55,6 +55,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ ch
   useLayoutEffect(() => {
     chat.box = box.current;
   });
+  // "Use" on the Skills page opens the canvas with ?skill=<id>: the box that is showing starts with that /command, once.
+  useEffect(() => {
+    if (hidden) return;
+    const query = new URLSearchParams(location.search);
+    const wanted = query.get('skill');
+    if (!wanted || !/^[a-z0-9][a-z0-9-]*$/.test(wanted)) return;
+    query.delete('skill');
+    history.replaceState(history.state, '', location.pathname + (query.size ? '?' + query.toString() : ''));
+    box.current?.skillFirst(wanted);
+    pushRecent(wanted);
+    box.current?.focus();
+  }, [hidden]);
   useImperativeHandle(
     ref,
     () => ({
@@ -181,7 +193,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ ch
       <input
         ref={upload}
         type="file"
-        accept="image/*,video/*,audio/*,.heic,.heif,.avif,.docx,.pdf,.txt,.md,.srt,.json,.csv,.tsv,.svg"
+        accept="image/*,video/*,audio/*,.heic,.heif,.avif,.docx,.pdf,.txt,.md,.srt,.json,.csv,.tsv,.svg,.glb"
         multiple
         hidden
         onChange={(e) => {
@@ -210,6 +222,17 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ ch
         >
           <Icon name="plus" />
         </button>
+        <button
+          ref={skillsButton}
+          type="button"
+          className={cx('icon-btn', s['agent-skills'])}
+          aria-haspopup="listbox"
+          title="Skills — or type /name"
+          aria-label="Skills"
+          onClick={() => setMenu(menu?.mode === 'box' ? null : { mode: 'box', search: '', slash: null })}
+        >
+          <Icon name="skill" />
+        </button>
         <Suggest list={offered} hidden={chat.busy} onUse={() => attachAll(offered)} />
         <span style={{ flex: 1 }} />
         <span
@@ -230,22 +253,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ ch
         >
           {chat.saveProblem || chat.status.text}
         </span>
-        <button
-          ref={skillsButton}
-          type="button"
-          className={cx('icon-btn', s['agent-skills'])}
-          aria-haspopup="listbox"
-          title="Skills — or type /name"
-          aria-label="Skills"
-          onClick={() => setMenu(menu?.mode === 'box' ? null : { mode: 'box', search: '', slash: null })}
-        >
-          <Icon name="skill" />
-        </button>
         <ModelPicker chat={chat} />
         <PermissionPicker chat={chat} />
         <button
           type="button"
-          className={cx(s['agent-send'], stopping && s.stopping)}
+          className={cx('send-btn', s['agent-send'], stopping && s.stopping)}
           aria-label={tip}
           onClick={() => (chat.pending ? chat.pending.stop() : generating ? void stopGeneration(chat) : send())}
         >

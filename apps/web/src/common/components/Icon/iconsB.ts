@@ -55,6 +55,20 @@ export const ICONS_B = {
       },
     ],
   ],
+  'eye-off': [
+    [
+      'path',
+      {
+        d: 'M10.6 5.6A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C4 8.3 2.5 12 2.5 12S6 18.5 12 18.5a9.4 9.4 0 0 0 5.4-1.6',
+      },
+    ],
+    [
+      'path',
+      {
+        d: 'M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18',
+      },
+    ],
+  ],
   people: [
     [
       'circle',
@@ -353,4 +367,48 @@ export const ICONS_B = {
       },
     ],
   ],
+  keyboard: [
+    ['path', { d: 'M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }],
+    ['path', { d: 'M7 9h.01M11 9h.01M15 9h.01M7 13h.01M17 9h.01M11 13h.01M15 13h.01M8 16h8' }],
+  ],
+  layers: [['path', { d: 'M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5' }]],
+  map: [['path', { d: 'M3.5 6.5 9 4.5l6 2 5.5-2v13L15 19.5l-6-2-5.5 2zM9 4.5v13M15 6.5v13' }]],
+  addperson: [
+    ['circle', { cx: '10', cy: '8', r: '3.2' }],
+    ['path', { d: 'M4 19.5c.6-3.4 3-5.3 6-5.3s5.4 1.9 6 5.3M18.5 8v6M15.5 11h6' }],
+  ],
+  // Report a bug: a beetle, its body split down the middle, three legs a side and two feelers
+  bug: [
+    ['path', { d: 'M8 12a4 4 0 0 1 8 0v3a4 4 0 0 1-8 0z' }],
+    ['path', { d: 'M9.8 8.3a2.2 2.2 0 0 1 4.4 0M10.2 6.4 8.8 4.8M13.8 6.4l1.4-1.6M12 12v7' }],
+    ['path', { d: 'M8 13.5H4.5M16 13.5h3.5M8.5 10.2 5.6 8.6M15.5 10.2l2.9-1.6M8.6 17 5.6 18.8M15.4 17l3 1.8' }],
+  ],
+  // The canvas's Move tool: the arrow pointer, tipped up and to the left
+  pointer: [['path', { d: 'M6 3.5v15.4l4.2-4 2.7 5.8 2.8-1.3-2.7-5.7 5.8-.5z' }]],
+  // Share: a box with an arrow leaving it upward
+  share: [
+    [
+      'path',
+      {
+        d: 'M12 3.5v11M8 7.5l4-4 4 4M7.5 11H6a1.5 1.5 0 0 0-1.5 1.5v6A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-6A1.5 1.5 0 0 0 18 11h-1.5',
+      },
+    ],
+  ],
+  // The player's sound: a speaker with its waves, and with a cross when muted
+  volume: [['path', { d: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11' }]],
+  mute: [['path', { d: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5' }]],
+  // The pages (the sidebar, or its menu where there is none): a window with a column down its left side
+  sidebar: [
+    ['path', { d: 'M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM9.5 4.5v15' }],
+  ],
+  // Close and remove: a cross (in place of a typed ×)
+  close: [['path', { d: 'M6.5 6.5l11 11M17.5 6.5l-11 11' }]],
+  // Arrows with a shaft, for moving things and for going back or on (in place of typed ← → ↓; ↑ is arrowup)
+  arrowleft: [['path', { d: 'M19 12H5M11 6l-6 6 6 6' }]],
+  arrowright: [['path', { d: 'M5 12h14M13 6l6 6-6 6' }]],
+  arrowdown: [['path', { d: 'M12 5v14M6 13l6 6 6-6' }]],
+  // Switch between things (an organization): two arrows, one each way
+  switch: [['path', { d: 'M4.5 8.5h14M15 5l3.5 3.5L15 12M19.5 15.5h-14M9 12l-3.5 3.5L9 19' }]],
+  // Opens somewhere else (in place of a typed ↗)
+  open: [['path', { d: 'M8 16 16 8M9.5 8H16v6.5' }]],
 } satisfies Record<string, IconPart[]>;

@@ -1,5 +1,7 @@
 // The library drawer: everything the user has made or brought in, to bring onto this canvas. A click on work of
-// another project moves it here; on work already here, opens it.
+// another project moves it here; on work already here, opens it. It closes by itself when the canvas is pressed or Esc
+// is pressed (CanvasPage); its tab and search words are the page's, so they are still there when it opens again.
+// Esc in the search box clears the words first.
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -12,8 +14,10 @@ import type { Item } from '../../../common/media/item';
 import { LoadMore, useLibraryPages } from '../../features/media/useLibraryPages';
 import { canvasKeys } from './useCanvasLayout';
 import s from './Shelf.module.css';
+import { Loading } from '../../../common/components/States';
 import { classesOf } from '../../../common/cx';
 import css0 from './Shared.module.css';
+import { Icon } from '../../../common/components/Icon/Icon';
 const css = classesOf(css0);
 
 const KINDS = [
@@ -25,17 +29,19 @@ const KINDS = [
 
 type Props = {
   project: number;
+  kind: string; // the tab: '', image, video, audio
+  q: string; // the search words
+  onKind: (kind: string) => void;
+  onQ: (q: string) => void;
   onClose: () => void;
   onOpen: (item: Item) => void;
   onMoved: (item: Item) => void; // it is on this canvas now: selected there
   note: (text: string, error?: boolean) => void;
 };
 
-export function Shelf({ project, onClose, onOpen, onMoved, note }: Props) {
+export function Shelf({ project, kind, q, onKind, onQ, onClose, onOpen, onMoved, note }: Props) {
   const client = useQueryClient();
-  const [kind, setKind] = useState('');
-  const [q, setQ] = useState('');
-  const [typed, setTyped] = useState(''); // asked of the server a moment after the typing stops
+  const [typed, setTyped] = useState(q); // asked of the server a moment after the typing stops
   useEffect(() => {
     const timer = setTimeout(() => setTyped(q), 250);
     return () => clearTimeout(timer);
@@ -67,21 +73,51 @@ export function Shelf({ project, onClose, onOpen, onMoved, note }: Props) {
       <div className={s['library-head']}>
         <b>Library</b>
         <span style={{ flex: 1 }} />
+        {!!project && (
+          <button
+            type="button"
+            className="btn small quiet"
+            title="Copy one of the project's assets into this module's NeuralCore"
+            onClick={() =>
+              void import('../../features/assets/pick')
+                .then(({ pickProjectAssets }) => pickProjectAssets({ module: project }))
+                .then(
+                  (picked) => {
+                    if (!picked?.length) return;
+                    void client.invalidateQueries({ queryKey: ['kit', project] });
+                    note(
+                      picked.length === 1
+                        ? `${picked[0].name} is in this module's NeuralCore.`
+                        : `${picked.length} assets are in this module's NeuralCore.`,
+                    );
+                  },
+                  (e: Error) => note(e.message, true),
+                )
+            }
+          >
+            <Icon name="layers" /> Project assets
+          </button>
+        )}
         <Link className="btn small quiet" to="/library">
           Open page
         </Link>
         <button className="icon-btn" aria-label="Close the library" title="Close" onClick={onClose}>
-          ×
+          <Icon name="close" />
         </button>
       </div>
-      <Segmented choices={KINDS} current={kind} onPick={setKind} className={s.kinds} />
+      <Segmented choices={KINDS} current={kind} onPick={onKind} className={s.kinds} />
       <input
-        type="search"
-        className="search"
+        type="text"
         placeholder="Search by name"
         aria-label="Search the library"
         value={q}
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => onQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !q) return; // with no words, Esc closes the Library (CanvasPage)
+          e.preventDefault();
+          e.stopPropagation();
+          onQ('');
+        }}
       />
       <div className={s['library-grid']}>
         {shown.length ? (
@@ -115,14 +151,12 @@ export function Shelf({ project, onClose, onOpen, onMoved, note }: Props) {
               </button>
             );
           })
-        ) : (
+        ) : all.items ? (
           <p className="muted small">
-            {all.items
-              ? all.items.length || kind || typed
-                ? 'Nothing matches.'
-                : 'Your library is empty.'
-              : 'Loading…'}
+            {all.items.length || kind || typed ? 'Nothing matches.' : 'Your library is empty.'}
           </p>
+        ) : (
+          <Loading />
         )}
         <LoadMore pages={all} />
       </div>

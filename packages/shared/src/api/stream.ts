@@ -8,23 +8,35 @@ export type Line = { type?: string; [key: string]: unknown };
 
 export async function requestLines(
   path: string,
-  { json, signal }: { json?: unknown; signal?: AbortSignal } = {},
+  {
+    json,
+    signal,
+    method = 'POST',
+    onOpen,
+  }: {
+    json?: unknown;
+    signal?: AbortSignal;
+    method?: 'GET' | 'POST';
+    onOpen?: () => void; // the server answered OK: what was sent has arrived (the lines follow)
+  } = {},
   onLine: (line: Line) => void = () => {},
   // a 401 means the session ended: the studio's handler (setOnUnauthorized) takes the user back to sign in, as for request()
   onUnauthorized: (() => void) | null = () => unauthorized(path),
 ) {
   const response = await fetch(path, {
-    method: 'POST',
+    method,
     credentials: 'same-origin',
     signal,
-    body: JSON.stringify(json),
-    headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+    ...(method === 'POST'
+      ? { body: JSON.stringify(json), headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' } }
+      : { headers: { Accept: 'application/x-ndjson' } }),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     if (response.status === 401) onUnauthorized?.();
     throw new ApiError(response.status, reasonOf(response.status, body), body);
   }
+  onOpen?.();
   if (!response.body) return;
   await readLines(response.body, onLine);
 }

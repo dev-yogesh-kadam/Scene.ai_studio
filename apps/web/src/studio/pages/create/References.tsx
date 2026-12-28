@@ -1,5 +1,6 @@
 // The reference boxes of the Create form: drop a file on one, click it, or pick from the project's NeuralCore. A list of
-// references shows the filled boxes and one empty one, up to its maximum.
+// references shows the filled boxes and one empty one, up to its maximum; several files can be picked or dropped on it
+// at once (they fill the next boxes in order) and a filled one moved earlier or later (← →).
 
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import { KIT, addToKitDialog, pickFromKit, typeForSlot } from '../../features/kit/kit';
@@ -9,6 +10,7 @@ import s from './CreatePage.module.css';
 import { classesOf } from '../../../common/cx';
 import css0 from './CreatePage.module.css';
 import css1 from './References.module.css';
+import { Icon } from '../../../common/components/Icon/Icon';
 const css = classesOf(css0, css1);
 
 const ACCEPT = { image: 'image/*', video: 'video/*', audio: 'audio/*,video/*' };
@@ -31,16 +33,58 @@ export function withRef(form: JobForm, slot: Slot, value: File | RefValue | null
   return { ...form, refs };
 }
 
+/** The form with several files put in a list of references at once, from `slot` on, in the order given: each goes in
+ *  the next box of the list (a filled one is replaced only when it is `slot` itself). Files past the list's maximum
+ *  are left out; `left` says how many. */
+export function withRefs(form: JobForm, slot: Slot, files: File[]): { form: JobForm; left: number } {
+  if (!slot.order || files.length < 2) return { form: files[0] ? withRef(form, slot, files[0]) : form, left: 0 };
+  const listed = form.wf.refs.filter((r) => r.order).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  let next = form;
+  let i = 0;
+  for (const box of listed) {
+    if (i >= files.length) break;
+    if ((box.order ?? 0) < (slot.order ?? 0) || (box.id !== slot.id && next.refs[box.id])) continue;
+    next = withRef(next, box, files[i++]);
+  }
+  return { form: next, left: files.length - i };
+}
+
+/** The form with the numbered reference in `slot` moved one place earlier (-1) or later (+1): the prompt's image 1 is
+ *  the first sent, so the order is the order the model reads them in. */
+export function movedRef(form: JobForm, slot: Slot, by: -1 | 1): JobForm {
+  const listed = form.wf.refs.filter((r) => r.order).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const at = listed.findIndex((r) => r.id === slot.id);
+  const other = listed[at + by];
+  if (at < 0 || !other || !form.refs[slot.id] || !form.refs[other.id]) return form;
+  const refs = { ...form.refs, [slot.id]: form.refs[other.id], [other.id]: form.refs[slot.id] };
+  return { ...form, refs };
+}
+
 export function References({ form, onChange }: { form: JobForm; onChange: (form: JobForm) => void }) {
   const wf = form.wf;
   const filled = wf.refs.filter((r) => r.order && form.refs[r.id]).length;
   const shown = wf.refs.filter((r) => inUse(r, form.options) && (!r.order || r.order <= filled + 1));
   if (!shown.length) return <div />;
   const set = (slot: Slot, value: File | RefValue | null) => onChange(withRef(form, slot, value));
+  const setMany = (slot: Slot, files: File[]) => {
+    const { form: next, left } = withRefs(form, slot, files);
+    onChange(next);
+    const most = wf.refs.filter((r) => r.order).length;
+    if (left) window.alert(`This model takes at most ${most} reference pictures: the last ${left} were left out.`);
+  };
+  const frameSlots = [wf.slots?.first_frame, wf.slots?.last_frame].filter(Boolean);
+  const mixed = frameSlots.some((id) => form.refs[id as string]) && filled > 0;
   return (
     <div className={s['form-section']}>
       <h2>References</h2>
       <p className="muted">{`All optional unless marked with *. Drop a file on a box, click it, or pick one from this project's ${KIT}.`}</p>
+      {mixed && (
+        <p className="note warn" role="alert">
+          A first or last frame and reference pictures can't be used together: keep the frames or the pictures. To open
+          on a picture while using references, make it the first reference picture and write "Use @Image1 as the first
+          frame." in the prompt.
+        </p>
+      )}
       <div className={s.refs}>
         {shown.map((slot) => (
           <RefBox
@@ -49,6 +93,10 @@ export function References({ form, onChange }: { form: JobForm; onChange: (form:
             current={form.refs[slot.id]}
             projectId={form.projectId}
             onSet={(v) => set(slot, v)}
+            onSetMany={slot.order ? (files) => setMany(slot, files) : undefined}
+            onMove={slot.order && form.refs[slot.id] ? (by) => onChange(movedRef(form, slot, by)) : undefined}
+            first={slot.order === 1}
+            last={!slot.order || slot.order >= filled}
           />
         ))}
       </div>
@@ -61,12 +109,25 @@ function RefBox({
   current,
   projectId,
   onSet,
+  onSetMany,
+  onMove,
+  first,
+  last,
 }: {
   slot: Slot;
   current?: RefValue;
   projectId: number | null;
   onSet: (value: File | RefValue | null) => void;
+  onSetMany?: (files: File[]) => void;
+  onMove?: (by: -1 | 1) => void;
+  first?: boolean;
+  last?: boolean;
 }) {
+  const put = (list: FileList | null | undefined) => {
+    const files = Array.from(list ?? []);
+    if (files.length > 1 && onSetMany) onSetMany(files);
+    else if (files[0]) onSet(files[0]);
+  };
   const file = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const stop = (fn: () => void) => (e: MouseEvent) => {
@@ -102,7 +163,7 @@ function RefBox({
       onDrop={(e: DragEvent) => {
         e.preventDefault();
         setOver(false);
-        if (e.dataTransfer.files[0]) onSet(e.dataTransfer.files[0]);
+        put(e.dataTransfer.files);
       }}
     >
       <div className={s['ref-label']}>{slot.label + (slot.optional ? '' : ' *')}</div>
@@ -136,19 +197,40 @@ function RefBox({
             {`Add to ${KIT}`}
           </button>
         )}
+        {onMove && !first && (
+          <button
+            type="button"
+            className="btn small quiet"
+            title="Move one place earlier"
+            onClick={stop(() => onMove(-1))}
+          >
+            <Icon name="arrowleft" />
+          </button>
+        )}
+        {onMove && !last && (
+          <button
+            type="button"
+            className="btn small quiet"
+            title="Move one place later"
+            onClick={stop(() => onMove(1))}
+          >
+            <Icon name="arrowright" />
+          </button>
+        )}
       </div>
       {current && (
         <button type="button" className={css('remove')} title="Remove" onClick={stop(() => onSet(null))}>
-          ×
+          <Icon name="close" />
         </button>
       )}
       <input
         ref={file}
         type="file"
         accept={ACCEPT[slot.kind]}
+        multiple={Boolean(onSetMany)}
         hidden
         onChange={(e) => {
-          if (e.target.files?.[0]) onSet(e.target.files[0]);
+          put(e.target.files);
           e.target.value = '';
         }}
       />

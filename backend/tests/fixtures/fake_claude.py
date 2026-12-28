@@ -15,8 +15,14 @@ to be one, and writes down how it was started.
 - FAKE_CLAUDE_SAY=signed_out: it says it is not signed in and exits 1.
 - FAKE_CLAUDE_LIMITS: a rate_limit_info (JSON) it reports before each result, as on a Claude subscription.
 - FAKE_CLAUDE_LOG: a file to which a JSON line is added for each run: its arguments, folder, API key, the "no memory"
-  variable, its system prompt, the messages it was sent and each one's client_composed, and the control requests
-  it was sent.
+  variable, its Claude Code folder (CLAUDE_CONFIG_DIR), its system prompt, the messages it was sent and each one's
+  client_composed, and the control requests it was sent.
+- Run with CLAUDE_CONFIG_DIR (an account of its own, claude_accounts.py), that folder is its own Claude Code's: the
+  sign-in is kept in fake-auth.txt there, the email it is signed in as read from fake-email.txt (else
+  owner@example.com), the limits it reports from fake-limits.json, and fake-say.txt "signed_out" makes it fail so.
+- An account that can't answer: fake-out.txt in its folder, or FAKE_CLAUDE_OUT ({API key: what}), says what: "limit"
+  (a rejected rate limit event, resetting at FAKE_CLAUDE_RESETS, and a 429), "billing" (402) or "overloaded" (529). A
+  message that says "call <tool>" calls the tool first, so the limit comes after it.
 """
 
 import json
@@ -26,8 +32,15 @@ import sys
 args = sys.argv[1:]
 log = {"args": args, "cwd": os.getcwd(), "api_key": os.environ.get("ANTHROPIC_API_KEY"),
        "auth_token": os.environ.get("ANTHROPIC_AUTH_TOKEN"),
-       "memory": os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY"), "system": None, "messages": [], "composed": [],
-       "controls": []}
+       "memory": os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY"), "config_dir": os.environ.get("CLAUDE_CONFIG_DIR"),
+       "system": None, "messages": [], "composed": [], "controls": []}
+HOME = os.environ.get("CLAUDE_CONFIG_DIR") or ""
+
+
+def own(name):
+    """A file of this account's own folder, its text ("" when there is none or no folder)."""
+    path = os.path.join(HOME, name) if HOME else ""
+    return open(path, encoding="utf-8").read().strip() if path and os.path.exists(path) else ""
 
 
 def value(flag):
@@ -50,7 +63,7 @@ if "-v" in args or "--version" in args:
     sys.exit(0)
 def auth_file(write=None):
     """FAKE_CLAUDE_AUTH_FILE: where `auth login` and `auth logout` keep the sign-in ("signed_in" / "signed_out")."""
-    path = os.environ.get("FAKE_CLAUDE_AUTH_FILE")
+    path = os.path.join(HOME, "fake-auth.txt") if HOME else os.environ.get("FAKE_CLAUDE_AUTH_FILE")
     if not path:
         return ""
     if write is not None:
@@ -81,13 +94,13 @@ if args[:2] == ["auth", "status"]:
     elif os.environ.get("ANTHROPIC_API_KEY"):   # as Claude Code says it: the key, not the account it is signed in with
         print(json.dumps({"loggedIn": True, "authMethod": "api_key", "apiKeySource": "ANTHROPIC_API_KEY"}))
     else:
-        print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "email": "owner@example.com", "orgName": "Owner",
-                          "subscriptionType": "pro"}))
+        print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "email": own("fake-email.txt") or "owner@example.com",
+                          "orgName": "Owner", "subscriptionType": "pro"}))
     sys.exit(0)
 if value("--system-prompt-file"):
     with open(value("--system-prompt-file"), encoding="utf-8") as prompt:
         log["system"] = prompt.read()
-if os.environ.get("FAKE_CLAUDE_SAY") == "signed_out":
+if os.environ.get("FAKE_CLAUDE_SAY") == "signed_out" or own("fake-say.txt") == "signed_out":
     keep()
     sys.stderr.write("Invalid API key · Please run /login\n")
     sys.exit(1)
@@ -144,9 +157,24 @@ def answer(message):
         reply = "seen {} pictures".format(pictures) if pictures else "hello"
         if "call " in text and sdk_server:
             reply = "the tool said: " + call_tool(text.split("call ", 1)[1].split()[0], {"query": "Mira"})
-    if os.environ.get("FAKE_CLAUDE_LIMITS"):   # a plan's limits, as a subscription's Claude Code reports them
+    if own("fake-limits.json") or os.environ.get("FAKE_CLAUDE_LIMITS"):   # a plan's limits, as a subscription's Claude Code reports them
         say({"type": "rate_limit_event", "uuid": "fake-limits", "session_id": session,
-             "rate_limit_info": json.loads(os.environ["FAKE_CLAUDE_LIMITS"])})
+             "rate_limit_info": json.loads(own("fake-limits.json") or os.environ["FAKE_CLAUDE_LIMITS"])})
+    out = own("fake-out.txt") or json.loads(os.environ.get("FAKE_CLAUDE_OUT") or "{}").get(os.environ.get("ANTHROPIC_API_KEY") or "", "")
+    if out:   # this account can't answer: as Claude Code says it (a rate limit event, an assistant error, the result)
+        log["out"] = out
+        if out == "limit":
+            say({"type": "rate_limit_event", "uuid": "fake-out", "session_id": session,
+                 "rate_limit_info": {"status": "rejected", "resetsAt": int(os.environ.get("FAKE_CLAUDE_RESETS") or 4102444800),
+                                     "rateLimitType": "five_hour"}})
+        kind, status, said_text = {"limit": ("rate_limit", 429, "Claude AI usage limit reached"),
+                                   "billing": ("billing_error", 402, "Credit balance is too low"),
+                                   "overloaded": ("server_error", 529, "API Error: 529 Overloaded")}[out]
+        say({"type": "assistant", "error": kind, "session_id": session,
+             "message": {"role": "assistant", "model": "fake", "content": [{"type": "text", "text": said_text}]}})
+        say({"type": "result", "subtype": "success", "is_error": True, "session_id": session, "result": said_text,
+             "api_error_status": status, "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1, "usage": {}})
+        return
     say({"type": "result", "subtype": "success", "is_error": False, "session_id": session, "result": reply,
          "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1,
          "structured_output": {"reply": reply}, "usage": {"input_tokens": 10, "output_tokens": 5}})

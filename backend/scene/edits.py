@@ -5,10 +5,11 @@ under an "edit/..." workflow that has no workflow file.
 The request that queues one checks it and writes what is to be done into the job's settings; `run` carries it out.
 """
 
+import glob
 import time
 from pathlib import Path
 
-from . import core, credits, detect, ffjob, film, logo, media, montage, motion, reframe, runs
+from . import brand as brands, captions, core, credits, detect, exports, ffjob, film, film_templates, hfqueue, layers, logo, looks, matte, media, montage, motion, reframe, retouch, runs, sound
 from .db import as_everyone, offload
 
 TIMELINE = "edit/timeline"   # the clips of a timeline joined into one video
@@ -39,8 +40,22 @@ FILM = {
     "html": ("edit/html", "Motion page", ".mp4", "video"),           # a page written whole, drawn by HyperFrames
     "ffmpeg": ("edit/ffmpeg", "ffmpeg command", ".txt", "text"),     # a command written whole; each output files as its type
     "logo": ("edit/logo", "Logo, cut out", ".png", "image"),          # a brand's logo made ready for motion (logo.py)
+    "captions": ("edit/captions", "Captions", ".mp4", "video"),       # a transcript's words on a clip, + SRT and VTT (captions.py)
+    "level": ("edit/level", "Sound levelled", ".mp4", "video"),       # one clip's or sound's loudness (sound.py)
+    "cut_pauses": ("edit/cut_pauses", "Long pauses cut", ".mp4", "video"),   # + its transcript moved along (sound.py)
+    # Video looks (looks.py, matte.py): a grade drawn by HyperFrames (or 2-4 grades compared in one picture), a speed
+    # ramp on HyperFrames' rate lane, a face, plate or email hidden between two times, a person cut out (+ its plate)
+    "grade": ("edit/grade", "Graded", ".mp4", "video"),
+    "speed": ("edit/speed", "Speed changed", ".mp4", "video"),
+    "hide": ("edit/hide", "Hidden", ".mp4", "video"),
+    "cutout": ("edit/cutout", "Person cut out", ".webm", "video"),
+    # A public page's colours, words, screens and logo (capture.py): its pictures filed as the module's, its words as text
+    "capture": ("edit/capture", "Site captured", ".json", "text"),
+    # A page or project film made again as another format, size or frame rate (exports.py): rendered from its page
+    "export": (exports.WORKFLOW, "Export", ".mp4", "video"),
 }
 ANY = ("video", "image", "audio", "text")   # what an ffmpeg command may take in
+PROJECT_MEDIA = ANY + ("model",)              # what a motion project may play or show: a 3D model (.glb) too (Part 6)
 TITLES = {TIMELINE: "Timeline export", SOUND: "Sound on a video", MOTION: "Motion graphics", ASSEMBLE: "Final cut",
           **{workflow: title for workflow, title, _, _ in FILM.values()}}
 
@@ -49,8 +64,9 @@ def is_edit(workflow_id):
     return workflow_id.startswith("edit/")
 
 
-async def run(job, folder, db, node_path="", tmp_dir=None):
-    """Carry out one edit job. `folder` is where the user's finished work is kept.
+async def run(job, folder, db, node_path="", tmp_dir=None, progress=None, assets_dir=None, outputs=None):
+    """Carry out one edit job. `folder` is where the user's finished work is kept. progress(step, steps, words): told
+    how far a long op has got (the cutout's frames).
     Returns what was made: [(file, kind in the library, context: length and frame size)], most often one file."""
     def item(item_id, kind="video"):
         """One of the user's library items and its file. It may have been deleted since the job was queued.
@@ -63,6 +79,17 @@ async def run(job, folder, db, node_path="", tmp_dir=None):
                 {"video": "A video", "image": "A picture", "audio": "The sound", "sound": "The sound"}.get(kind, "A file")))
         return folder / row["filename"]
 
+    if job["settings"].get("batch") and outputs is not None and job.get("project_id"):
+        def item(item_id, kind="video"):   # noqa: F811 (a batch row: the module's files, by the module's own rule)
+            """A file of the batch's module this row uses, as kit.item_in_module lets its user reach it (their own, or the
+            module keeper's: an editor running the owner's template), checked again now; never anyone else's."""
+            from . import kit
+            kinds = kind if isinstance(kind, tuple) else ("audio", "video") if kind == "sound" else (kind,)
+            row = kit.item_in_module(db, job["user_id"], job["project_id"], item_id, kinds)
+            path = outputs.folder(row["user_id"]) / row["filename"] if row else None
+            if path is None or not path.is_file():
+                raise media.MediaError("A file this video was to be made from is no longer in the module.")
+            return path
     op = next((name for name, entry in FILM.items() if entry[0] == job["workflow"]), None)
     make = {TIMELINE: _timeline, SOUND: _sound, MOTION: _motion, ASSEMBLE: _assemble}.get(job["workflow"]) or (_film if op else None)
     if make is None:
@@ -71,9 +98,18 @@ async def run(job, folder, db, node_path="", tmp_dir=None):
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / "{}_{}_{}{}".format(job["workflow"].split("/", 1)[1], time.strftime("%Y%m%d_%H%M%S"), job["id"][:4], suffix)
     try:
-        made = await make(dict(job["settings"], op=op) if op else job["settings"], item, target, node_path, tmp_dir)
+        given = dict(job["settings"], op=op, _progress=progress) if op else job["settings"]
+        if op in ("html", "export") and assets_dir is not None and job.get("project_id"):   # the module's brand, as it is now (brand.py)
+            given = dict(given, _brand=await offload(brands.of_module, db, job["user_id"], job["project_id"], assets_dir))
+        if op == "export" or (op == "html" and job["settings"].get("update")):   # the film itself: its row and its page's media
+            given = dict(given, _lookup=exports.lookup_for(db, job["user_id"], folder), _folder=folder)
+        if op == "capture":
+            given = dict(given, _db=db)
+        made = await make(given, item, target, node_path, tmp_dir)
     except BaseException:   # a failure or a cancel: leave no half-written file behind
-        for path in [target, *target.parent.glob(target.stem + "_*" + suffix)]:
+        # the result, a sound made instead of a clip (.m4a), and every file made beside it (target_<what>.<any>: stills,
+        # sheets, a transcript, SRT and VTT)
+        for path in [target, target.with_suffix(".m4a"), *target.parent.glob(glob.escape(target.stem) + "_*")]:
             path.unlink(missing_ok=True)
         raise
     files = made.pop("files", None) or [target]
@@ -258,8 +294,41 @@ async def _film(settings, item, target, node_path, tmp_dir):
         return await reframe.crop(await offload(item, settings["video"]), settings["shape"], target, settings["x"], settings["y"])
     if op == "html":
         return await _html(settings, item, target, node_path, tmp_dir)
+    if op == "capture":
+        return await _capture(settings, target, node_path, tmp_dir)
+    if op == "export":
+        try:
+            base = await settings["_lookup"](settings["video"])
+            return await exports.export(base, settings["_lookup"], target, exports.choice(settings), settings["_folder"], node_path,
+                                        tmp_dir, settings.get("_progress"), settings.get("_brand"))
+        except exports.ExportError as error:
+            raise media.MediaError(str(error))
+    if op == "level":
+        made = await sound.level(await offload(item, settings["item"], ("video", "audio")), target, settings["loudness"])
+        return {"seconds": made["seconds"], "width": made["width"], "height": made["height"], "files": [made["file"]],
+                "each": [{"_kind": made["kind"]}], "loudness": settings["loudness"]}
+    if op == "cut_pauses":
+        source = await offload(item, settings["video"], ("video", "audio"))
+        text = (await offload(item, settings["transcript"], "text")).read_text(encoding="utf-8", errors="replace")
+        try:
+            return await sound.cut_pauses(source, text, target, settings["longest"], settings["keep"], tmp_dir)
+        except captions.CaptionError as error:
+            raise media.MediaError(str(error))
+    if op == "captions":
+        video = await offload(item, settings["video"])
+        text = (await offload(item, settings["transcript"], "text")).read_text(encoding="utf-8", errors="replace")
+        try:
+            return await captions.make(video, text, target, settings["style"], settings.get("place", "auto"), settings.get("fixes"),
+                                       node=node_path, work_dir=tmp_dir)
+        except captions.CaptionError as error:
+            raise media.MediaError(str(error))
     if op == "ffmpeg":
         return await _ffmpeg(settings, item, target, tmp_dir)
+    if op in ("grade", "speed", "hide", "cutout"):
+        try:
+            return await _looks(settings, item, target, node_path, tmp_dir)
+        except (looks.LookError, matte.MatteError) as error:
+            raise media.MediaError(str(error))
     if op == "logo":
         made = await logo.prepare(await offload(item, settings["logo"], (settings["kind"],)), settings["kind"], target, node_path, tmp_dir)
         files = made.pop("files")
@@ -365,14 +434,85 @@ async def _composite(settings, item, target):
 async def _html(settings, item, target, node_path, tmp_dir):
     """A page the agent wrote whole, drawn by HyperFrames (motion.render_page): a video, a see-through WebM, a GIF or a
     still of its last moment, filed as its type."""
-    files = {m["name"]: await offload(item, m["item"], ANY) for m in settings.get("media") or []}
+    files = {m["name"]: await offload(item, m["item"], PROJECT_MEDIA if settings.get("project_dir") else ANY)
+             for m in settings.get("media") or []}
+    brand = settings.get("_brand")
     if settings.get("project_dir"):   # a project written file by file (pages.py): a video and its review sheets, or stills
-        return await motion.render_project(settings["project_dir"], target, settings["fps"], settings["format"], files,
-                                           settings.get("frames"), settings.get("review", True), node_path, tmp_dir)
+        prepare = None
+        if settings.get("variables") is not None:   # a batch row: the template with the row's values (film_templates.py)
+            try:
+                spec = await offload(film_templates.read_folder, settings["project_dir"])
+            except film_templates.TemplateError as error:
+                raise media.MediaError(str(error))
+            prepare = lambda project, folder: film_templates.apply(project, spec, settings["variables"], folder)
+            hfqueue.POLITE.set(True)   # its HyperFrames steps let anyone waiting go first (this task's own context)
+        if settings.get("update") and prepare is None:   # the film again after a small change: only the changed scene, if it can
+            try:
+                old = await settings["_lookup"](settings["update"])
+            except exports.ExportError as error:
+                raise media.MediaError(str(error))
+            kept = layers.rendered_dir(settings["_folder"], old["id"])
+            made = await retouch.update(settings["project_dir"], old["path"], kept if (kept / "index.html").is_file() else None,
+                                        target, settings["fps"], files, node_path, tmp_dir, brand,
+                                        inputs={"old_media": old["settings"].get("media"), "media": settings.get("media"),
+                                                "old_stamp": old["context"].get("library_stamp")})
+            part, whole = made.pop("partial", None), made.pop("whole", None)
+            made["each"][0]["_name"] = "{} · {}".format(old["name"][:60], "after a small change")
+            made["each"][0]["update_of"] = old["id"]
+            made["notes"] = [("Only {} was rendered again ({:g} of {:g} s, from {:g} s to {:g} s); the rest of the film was "
+                              "copied from item {} frame for frame.").format(", ".join(part["scenes"]), part["rendered_seconds"],
+                                                                         part["of_seconds"], *part["span"], old["id"])
+                             if part else "The whole film was rendered again: {}.".format(whole)]
+            made["rendered"] = part or {"whole": whole}
+            made["library_stamp"] = retouch.library_stamp()
+            return made
+        made = await motion.render_project(settings["project_dir"], target, settings["fps"], settings["format"], files,
+                                           settings.get("frames"), settings.get("review", True), node_path, tmp_dir,
+                                           brand=brand, prepare=prepare)
+        if not settings.get("frames"):   # what else made it: an update compares it (retouch.update)
+            made["library_stamp"] = retouch.library_stamp()
+        return made
     made = await motion.render_page(settings["html"], settings["width"], settings["height"], settings["duration"], target,
-                                    settings["fps"], settings["format"], files, node_path, tmp_dir)
+                                    settings["fps"], settings["format"], files, node_path, tmp_dir, brand=brand)
     file = made.pop("file", None) or target
     return dict(made, files=[file], each=[{"_kind": "image" if settings["format"] in ("gif", "png") else "video"}])
+
+
+async def _capture(settings, target, node_path, tmp_dir):
+    """A public page captured (capture.py): its screens and logo as pictures, its colours, fonts and words as a JSON text.
+    The hosts it may not reach are read now from the studio's provider settings (settings["_ports"]: its own ports)."""
+    import json
+    import shutil
+    import tempfile
+    from . import capture
+    from .config import load_settings
+    settings_now = load_settings()
+    blocked = await offload(capture.configured_hosts, settings["_db"], settings_now)
+    work = Path(tempfile.mkdtemp(prefix="scene-capture-", dir=tmp_dir))
+    try:
+        found = await capture.run(settings["url"], work, blocked, capture.own_ports(settings_now), node_path)
+        if not found["ok"] or not found["screens"]:
+            raise media.MediaError("The page couldn't be captured: {}".format(found.get("why") or "it showed no screen "
+                                                                               "(it may block headless browsers)")[:400])
+        files, each = [target], [{"_kind": "text", "_name": "Site capture · {}".format(settings["host"])}]
+        summary = {k: found[k] for k in ("title", "colours", "fonts", "words", "status")}
+        summary.update(url=settings["url"], refused=found["refused"], screens=len(found["screens"]))
+        target.write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+        for n, path in enumerate(found["screens"], start=1):
+            out = target.with_name("{}_screen{}{}".format(target.stem, n, path.suffix.lower()))
+            shutil.copyfile(path, out)
+            files.append(out)
+            each.append({"_kind": "image", "_name": "Site screen {} · {}".format(n, settings["host"])})
+        if found["logo"] is not None:
+            out = target.with_name("{}_logo{}".format(target.stem, found["logo"].suffix.lower()))
+            shutil.copyfile(found["logo"], out)
+            files.append(out)
+            each.append({"_kind": "text" if out.suffix == ".svg" else "image", "_name": "Site logo · {}".format(settings["host"])})
+        return {"seconds": 0, "width": 0, "height": 0, "files": files, "each": each}
+    except capture.CaptureError as error:
+        raise media.MediaError(str(error))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 async def _ffmpeg(settings, item, target, tmp_dir):
@@ -387,9 +527,43 @@ async def _ffmpeg(settings, item, target, tmp_dir):
         kind = ffjob.kind_of(name)
         found = await media.probe(path) if kind != "text" else {"seconds": 0.0, "width": 0, "height": 0}
         each.append({"_kind": kind, "output": name, "duration": round(found["seconds"], 1), "width": found["width"],
+                     **({"audio": bool(found.get("audio"))} if kind == "video" else {}),
                      "height": found["height"], **({"_name": "{} · {}".format(settings["workflow_title"], name)} if len(names) > 1 else {})})
     each[0]["log"] = made["log"]   # once: what ffmpeg said (a measurement is read from it)
     return {"seconds": each[0]["duration"], "width": each[0]["width"], "height": each[0]["height"], "files": made["files"], "each": each}
+
+
+async def _looks(settings, item, target, node_path, tmp_dir):
+    """A look laid on a clip or a picture (looks.py) or a person cut out of one (matte.py), checked when queued."""
+    op = settings["op"]
+    if op == "speed":
+        return await looks.speed(await offload(item, settings["video"]), target, settings.get("rate"), settings.get("preset"),
+                                 [(p["at"], p["rate"]) for p in settings["points"]] if settings.get("points") else None,
+                                 settings.get("from", 0.0), settings.get("to"), node_path, tmp_dir)
+    if op == "hide":
+        return await looks.hide(await offload(item, settings["video"]), target, settings["from"], settings["to"], settings["what"],
+                                settings.get("box"), settings.get("box_to"), settings["style"], tmp_dir)
+    source = await offload(item, settings["source"], (settings["kind"],))
+    if op == "cutout":
+        return await matte.cut_out(source, settings["kind"], target, settings.get("_progress"), tmp_dir, settings.get("plate", True))
+    lut = await offload(item, settings["lut"], "text") if settings.get("lut") else None
+    if settings.get("compare"):
+        grades = [dict(g, grade=looks.with_lut(g["grade"], lut)) for g in settings["compare"]]
+        return await looks.compare(source, settings["kind"], target, grades, settings.get("at"), node_path, tmp_dir, lut=lut)
+    grading = looks.with_lut(settings["grade"], lut)
+    made = await looks.grade(source, settings["kind"], target, grading, node_path, tmp_dir, lut=lut)
+    more = settings.get("more") or []
+    if not more:
+        return made
+    files = made.pop("files", None) or [target]   # one grade for many clips: each graded the same, each its own file
+    each = made.pop("each", None) or [{"_name": "Graded · clip 1"}]
+    for n, clip in enumerate(more, start=2):
+        out = Path(target).with_name("{}_clip{}{}".format(Path(target).stem, n, Path(target).suffix))
+        done = await looks.grade(await offload(item, clip), "video", out, grading, node_path, tmp_dir, lut=lut)
+        files.append(out)
+        each.append({"_name": "Graded · clip {}".format(n), "duration": round(done["seconds"], 1), "width": done["width"],
+                     "height": done["height"]})
+    return dict(made, files=files, each=each)
 
 
 async def _audio_check(settings, item, target):

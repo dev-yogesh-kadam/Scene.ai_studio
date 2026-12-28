@@ -1,0 +1,136 @@
+{
+ "title": "FLUX 3 Image Klein",
+ "description": "FLUX 3 Image Klein text-to-image (FLUX Kommunity (outputs OK < $5M revenue)). Your prompt is expanded by BFL's prompt upsampler first (recommended by BFL).",
+ "pick_when": "A picture from a short idea: its upsampler writes the detail (second on a product shot in the studio's test, lower on scenes). References up to 16. Its licence allows use below $5M revenue.",
+ "output_name": "9.filename_prefix",
+ "labels": {},
+ "required_refs": [],
+ "optional_refs": [],
+ "controls": [
+  {
+   "node": "37",
+   "input": "aspect_ratio",
+   "type": "choice",
+   "choices": [
+    "1:1",
+    "16:9",
+    "9:16",
+    "4:3"
+   ],
+   "label": "Aspect ratio",
+   "primary": true
+  }
+ ],
+ "options": [
+  {
+   "id": "quality",
+   "label": "Quality",
+   "default": "draft",
+   "choices": [
+    {
+     "id": "draft",
+     "label": "Draft",
+     "hint": "fewer steps, fast upscale"
+    },
+    {
+     "id": "final",
+     "label": "Final",
+     "hint": "full steps + SeedVR2 upscale"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "when": {
+    "quality": "draft"
+   },
+   "set": {
+    "506.steps": 16,
+    "45.switch": false
+   }
+  },
+  {
+   "when": {
+    "quality": "final"
+   },
+   "set": {
+    "506.steps": 16,
+    "45.switch": true
+   }
+  }
+ ],
+ "hide": [
+  "210",
+  "38",
+  "39",
+  "40",
+  "41",
+  "42",
+  "43",
+  "44",
+  "45",
+  "47",
+  "500",
+  "501",
+  "502",
+  "503",
+  "504",
+  "505",
+  "506",
+  "507",
+  "508",
+  "509",
+  "510",
+  "511",
+  "512",
+  "200",
+  "201",
+  "202",
+  "203"
+ ],
+ "pricing": {},
+ "hints": [
+  "Your prompt is expanded by BFL's prompt upsampler first (recommended by BFL).",
+  "Sizes: 1:1 1536x1536, 16:9 2752x1536, 9:16 1536x2752, 4:3 2048x1536 (rendered at the model's native size, then upscaled).",
+  "References 0-16, all optional. Call them <ref_image_0>, <ref_image_1> ... in the prompt (first reference = <ref_image_0>) and say what to keep from each (face, outfit, product, style, place)."
+ ],
+ "seed": {
+  "targets": [
+   [
+    "106",
+    "value"
+   ]
+  ],
+  "mode": "random",
+  "min": 0,
+  "max": 4294967295
+ },
+ "family": {
+  "id": "flux",
+  "title": "Text to Image: FLUX",
+  "choice_label": "Speed",
+  "variant": "balanced",
+  "variant_label": "Balanced",
+  "variant_hint": "FLUX 3 Klein, about 11 s",
+  "default": true,
+  "order": [
+   "fast",
+   "balanced",
+   "best"
+  ]
+ },
+ "refs": {
+  "mode": "dynamic",
+  "min": 0,
+  "max": 16,
+  "node_class": "LoadImage",
+  "node_input": "image",
+  "node_id": "ref_{n}",
+  "target_node": "210",
+  "target_input": "images.image{i}",
+  "first_index": 0,
+  "label": "REFERENCE {n} (character, product, outfit, style or location)",
+  "prompt_tag": "<ref_image_{i}>"
+ }
+}

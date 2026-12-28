@@ -18,6 +18,7 @@ import {
 } from './Health';
 import { StorageCards, type Storage } from './Storage';
 import { ClientErrorsCard, type ClientErrors } from './ClientErrors';
+import { BugReportsCard, type BugReports } from './BugReports';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
@@ -57,7 +58,7 @@ const gb = (v: number) => (v / 1024 ** 3).toFixed(1) + ' GB';
 
 export default function System() {
   const query = useSection('system', [], async () => {
-    const [s, b, st, alerts, browsers, guard] = await Promise.all([
+    const [s, b, st, alerts, browsers, guard, bugs] = await Promise.all([
       api<State>('/api/admin/system'),
       api<Backups>('/api/admin/backups'),
       api<Storage>('/api/admin/storage'),
@@ -65,12 +66,13 @@ export default function System() {
       api<ClientErrors>('/api/admin/client-errors'),
       // shown to those whose role may read it
       api<Guardrails>('/api/admin/guardrails').catch(() => null),
+      api<BugReports>('/api/admin/system/bug-reports').catch(() => null), // a studio older than this page has none
     ]);
-    return { s, b, st, alerts, browsers, guard };
+    return { s, b, st, alerts, browsers, guard, bugs };
   });
   return (
     <Loaded query={query}>
-      {({ s, b, st, alerts, browsers, guard }) => {
+      {({ s, b, st, alerts, browsers, guard, bugs }) => {
         const disk = s.storage;
         return (
           <div className={css('grid-2')}>
@@ -113,6 +115,7 @@ export default function System() {
                 ]}
               />
             </div>
+            {bugs && <BugReportsCard b={bugs} />}
             <ClientErrorsCard c={browsers} />
             <BackupsCard b={b} />
             <StorageCards st={st} />

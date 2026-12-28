@@ -1,19 +1,14 @@
+/* Where you are, in the bar across the top beside the logo: plain words, no card of their own (Task 23). */
 .crumbs {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 44px;
-  padding: 0 16px 0 12px;
-  margin-left: -8px;
-  border: 1px solid var(--line);
-  border-left: 0;
-  border-radius: 0 14px 14px 0;
-  background: var(--material);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  font-size: 14px;
+  gap: 6px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 550;
   white-space: nowrap;
-  max-width: 52vw;
   overflow: hidden;
 }
 .crumbs a {
@@ -24,18 +19,61 @@
   color: var(--text);
 }
 .crumbs b {
-  font-weight: 500;
+  font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .crumb-sep {
+  flex: none;
   color: var(--faint, var(--muted));
 }
-.shell.on-canvas .crumbs {
-  display: none;
+/* On a canvas: the project (to its page), then the module, whose button opens the project's menu. */
+.crumb-project {
+  display: block;
+  min-width: 0;
+  max-width: 32vw;
+  height: 34px; /* every control in the bar is 34px */
+  padding: 0 2px;
+  line-height: 34px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-@media (max-width: 860px) {
-  .crumbs {
+.crumb-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+.crumb-menu:hover,
+.crumb-menu[aria-expanded='true'] {
+  background: var(--hover);
+}
+.crumb-menu:active {
+  scale: var(--press);
+}
+.crumb-menu :global(.icon) {
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+}
+/* A phone: a page's trail gives way (the menu has the pages); a canvas keeps the module, the way to its menu. */
+@media (max-width: 560px) {
+  .crumbs:not(.canvas-crumbs) {
+    display: none;
+  }
+  .canvas-crumbs .crumb-project,
+  .canvas-crumbs .crumb-sep {
     display: none;
   }
 }

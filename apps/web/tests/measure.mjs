@@ -1,13 +1,14 @@
 // Requests and bytes per page with a big library (not part of the test suites): a studio of its own with 500 items in
-// one project, made from four real ones by the fake v1 provider and copied in the database. Each page is opened fresh
+// one project, made from four real ones by a model provider and copied in the database. Each page is opened fresh
 // (no cache) and everything it asks for until the network is quiet is counted.
+// No model provider is set up for the tests since Studio_automation was removed (2026-12-19): the content this makes
+// comes from image jobs, so it waits for a fake of the next model provider.
 //
 //   node tests/measure.mjs [items]        default 500; prints a table and writes tests/look/shots/measure.json
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
-import { addToStudio, startFakeV1 } from './support/fake-v1.mjs';
 import { REPO, client, startStudio } from './support/studio.mjs';
 
 const COUNT = Number(process.argv[2]) || 500;
@@ -20,7 +21,8 @@ async function seed(studio) {
   const me = client(studio.base);
   await me.call('/api/auth/login', { method: 'POST', json: account });
   const project = (await me.call('/api/projects', { method: 'POST', json: { name: 'Big film' } })).data;
-  const workflow = (await me.call('/api/workflows')).data.workflows.find((w) => w.kind === 'image').id;
+  const workflow = (await me.call('/api/workflows')).data.workflows.find((w) => w.kind === 'image')?.id;
+  if (!workflow) throw new Error('The studio offers no image model to make the content with: set up a model provider.');
   for (const name of ['One', 'Two', 'Three', 'Four']) {
     const form = new FormData();
     form.append('settings', JSON.stringify({ workflow, values: {}, name, project_id: project.id }));
@@ -62,13 +64,11 @@ db.commit()
   return project;
 }
 
-const fake = await startFakeV1({ port: 8599 });
 const studio = await startStudio({ port: PORT, consolePort: PORT + 9 });
 const browser = await chromium.launch();
 const results = {};
 try {
   await client(studio.base).call('/api/auth/register', { method: 'POST', json: account });
-  await addToStudio(studio, fake, account, client); // the first account: an admin
   const project = await seed(studio);
   for (const [name, path] of [
     ['Home', '/home'],
@@ -114,7 +114,6 @@ try {
 } finally {
   studio.stop();
   await browser.close();
-  await fake.stop();
 }
 const kb = (n) => (n / 1024).toFixed(1).padStart(8) + ' KB';
 console.log(

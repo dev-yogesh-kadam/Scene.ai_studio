@@ -13,8 +13,9 @@ data, outputs and backups beside it, outside the repo:
 Everything is published on `127.0.0.1` only, since Docker-published ports bypass ufw. Reach it from another machine
 with an SSH tunnel (below), or set `SCENE_BIND` / `SCENE_CONSOLE_BIND` in `.env` to Zoro's Tailscale address.
 
-The files: `docker-compose.yml` (this folder), `.env.example` (copy to `.env`, gitignored), and
-`../../langfuse/docker-compose.zoro.yml` for Langfuse.
+The files: `docker-compose.yml` (this folder), `.env.example` (copy to `.env`, gitignored), and, for Langfuse,
+`~/scene/langfuse` on Zoro. Langfuse's files are no longer in the repo (since 25 December): copy them to Zoro from
+`C:\Langfuse_sceneai` on the studio PC (step 3).
 
 ## First install
 
@@ -47,13 +48,23 @@ grep -v '^#' .env | grep -c '<'    # 0: nothing left to fill in
 
 Copy `SCENE_SECRET_KEY` somewhere safe, apart from the backups: without it the keys saved in the console can't be read.
 
-**3. Langfuse** (optional; the studio runs without it). Fill in its `.env` the same way: `.env.example` lists each
+**3. Langfuse** (optional; the studio runs without it). Its files are not in the repo: copy them from the studio PC's
+`C:\Langfuse_sceneai` to `~/scene/langfuse` on Zoro: only `docker-compose.yml`, `docker-compose.override.yml`,
+`docker-compose.zoro.yml` and `.env.example`, **never that PC's `.env`** (from a Command Prompt on the studio PC):
+
+```
+ssh <you>@<zoro> mkdir -p scene/langfuse
+cd /d C:\Langfuse_sceneai
+scp docker-compose.yml docker-compose.override.yml docker-compose.zoro.yml .env.example <you>@<zoro>:scene/langfuse/
+```
+
+Then fill in Zoro's own `.env` the same way as the studio's: `.env.example` lists each
 value and how to make it. `docker-compose.zoro.yml` sets `HOSTNAME: "0.0.0.0"` on `langfuse-web`: without it Langfuse
 listens on its first Docker network only, and the studio, which comes in on `scene-langfuse`, gets "Connection
 refused".
 
 ```sh
-cd ~/scene/Scene.ai/langfuse
+cd ~/scene/langfuse
 cp .env.example .env && chmod 600 .env
 nano .env           # every <...>: passwords with openssl rand -hex 24, as .env.example says
 docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.zoro.yml up -d
@@ -83,7 +94,7 @@ ssh -L 8080:127.0.0.1:8080 -L 8090:127.0.0.1:8090 -L 3000:127.0.0.1:3000 -L 9090
 
 - Console, http://localhost:8090: sign in as the admin. **Servers & APIs → Providers**: add the Anthropic API key
   and the providers' keys. **Servers → Langfuse → Add**: address `http://langfuse-web:3000` and the
-  `LANGFUSE_INIT_PROJECT_PUBLIC_KEY` / `_SECRET_KEY` from `langfuse/.env`.
+  `LANGFUSE_INIT_PROJECT_PUBLIC_KEY` / `_SECRET_KEY` from `~/scene/langfuse/.env`.
 - Studio, http://localhost:8080. Langfuse, http://localhost:3000.
 
 **6. Later: Caddy.** In `~/caddy/Caddyfile`, proxy the studio only, never the console:
@@ -112,8 +123,6 @@ custom-format `pg_dump` files (the console's checks confirm the newest one reads
 
 ## What is not here
 
-- **No GPU.** Nothing in the image uses CUDA. Transcription (`transcribe`, `transcribe_video`) and voice separation
-  (`separate_voice`, also the lip sync's "clean voice") come from Studio_automation on LUFI, through its key in
-  **Servers & APIs → Providers**, as its other models do. "On this PC" (the Windows-only `.venv-audio` tools) is
-  switched off here (`SCENE_LOCAL_TOOLS: "off"` in `docker-compose.yml`), so it is not listed and raises no alert.
-- **No ComfyUI.** Generation goes through the providers set in the console.
+- **No GPU.** Nothing in the image uses CUDA. The models come from the providers set in the console
+  (**Servers & APIs → Providers**). None is built in: Studio_automation and the tools On this PC were removed on
+  2026-12-19, and ComfyUI before them.

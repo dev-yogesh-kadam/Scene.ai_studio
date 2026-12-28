@@ -2,14 +2,19 @@
 // one with a double-click, close it with ×, + for a new one), a history menu with every conversation, how long ago it
 // was used and what it spent, and full screen: the conversation over the whole canvas.
 
-import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ask } from '../../../common/components/Dialog';
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { othersConversations, type OtherPerson } from '@scene/shared/api/agent';
+import { ask, tell } from '../../../common/components/Dialog';
 import { Icon } from '../../../common/components/Icon/Icon';
+import { creditsText, shownCredits } from '../../../common/format';
 import { popover, s as pop } from '../../../common/components/Popover';
 import { cx } from '../../../common/cx';
 import type { Item } from '../../../common/media/item';
+import { useSession } from '../../session';
 import { AgentPanel, type PanelHandle } from './AgentPanel';
+import { ReadOnlyPanel } from './ReadOnlyPanel';
 import { SpendCard } from './Message';
+import type { FocusHow } from './chat';
 import { useAgentIndex, type TabRow } from './useAgentIndex';
 import s from './AgentTabs.module.css';
 
@@ -22,7 +27,12 @@ function age(time: number) {
   return days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
-export type AgentHandle = { attach: (item: Item) => void; focus: () => void; setFull: (on: boolean) => void };
+export type AgentHandle = {
+  attach: (item: Item) => void;
+  focus: () => void;
+  setFull: (on: boolean) => void;
+  setText: (text: string) => void; // the message box holds this text, to be sent when the user sends it
+};
 
 type Props = {
   project: number;
@@ -30,13 +40,18 @@ type Props = {
   pick: (onPick: (items: Item[]) => void) => void;
   onUploaded: () => void;
   onJobs: (ids: string[]) => void;
-  onFocus: (id: number) => void;
+  onFocus: (id: number, how?: FocusHow) => void;
   locate: (id: number) => { shot: string; take: number } | null;
   onFull: (on: boolean) => void;
   focus: number; // changes when the panel asks the conversation to take the focus
 };
 
-function Spend({ t }: { t: TabRow }) {
+/** Someone else's conversation, open to read only. */
+// who: the person's name (an admin is also given emails; everyone else reads names only)
+type Watched = { owner: number; who: string; tab: string; name: string; project: number };
+const whoOf = (p: OtherPerson) => p.name || p.email || 'A colleague';
+
+function Spend({ t }: { t: Pick<TabRow, 'spent'> }) {
   const [over, setOver] = useState<HTMLElement | null>(null);
   const spent = t.spent?.total || 0;
   const show = (e: { currentTarget: HTMLElement }) => setOver(e.currentTarget);
@@ -44,13 +59,13 @@ function Spend({ t }: { t: TabRow }) {
     <span
       className={s['agent-spend']}
       tabIndex={0}
-      aria-label={`${spent} credits spent`}
+      aria-label={`${creditsText(spent)} spent`}
       onPointerEnter={show}
       onFocus={show}
       onPointerLeave={() => setOver(null)}
       onBlur={() => setOver(null)}
     >
-      {String(spent)}
+      {shownCredits(spent)}
       <i className={s.coin} aria-hidden="true" />
       {over && <SpendCard anchor={over} spent={t.spent || { total: 0 }} />}
     </span>
@@ -61,12 +76,30 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
   const { project, selection, pick, onUploaded, onJobs, onFocus, locate, onFull, focus } = props;
   const tabs = useAgentIndex(project);
   const { index } = tabs;
+  const { user } = useSession();
+  // The other people in a shared project and their conversations in it, to read only; one of them may be open.
+  const [othersOf, setOthers] = useState<{ project: number; people: OtherPerson[] }>({ project: 0, people: [] });
+  const others = othersOf.project === project ? othersOf.people : [];
+  const [watched, setWatching] = useState<Watched | null>(null);
+  const watching = watched?.project === project ? watched : null; // another project: none open
+  const loadOthers = useCallback(() => {
+    if (!project) return;
+    othersConversations(project)
+      .then((r) => setOthers({ project, people: r.people || [] }))
+      .catch(() => setOthers({ project, people: [] }));
+  }, [project]);
+  useEffect(() => loadOthers(), [loadOthers]);
+  const showOwn = (id: string) => {
+    setWatching(null);
+    tabs.show(id);
+  };
   const [full, setFull] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
   const panels = useRef(new Map<string, PanelHandle>());
   const jobsOf = useRef(new Map<string, string[]>());
   const history = useRef<HTMLButtonElement>(null);
-  const active = () => (index.active ? panels.current.get(index.active) : undefined);
+  const pendingText = useRef(''); // words for the message box that came before any tab was there (the Guide's Try this)
+  const active = () => (index.active && !watching ? panels.current.get(index.active) : undefined);
   const full2 = (on: boolean) => {
     setFull(on);
     onFull(on);
@@ -74,6 +107,11 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
   useImperativeHandle(ref, () => ({
     attach: (item) => active()?.attach(item),
     focus: () => active()?.focus(),
+    setText: (text) => {
+      const shown = active();
+      if (shown) shown.setText(text);
+      else pendingText.current = text; // the tabs are still loading: put in the box when the shown tab is there
+    },
     setFull: (on) => {
       if (on !== full) full2(on);
     },
@@ -86,8 +124,21 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
   const openTabs = index.open.map((id) => row.get(id)).filter((t): t is TabRow => !!t);
   const tabId = useId() + 'tab-';
 
+  /** Someone else's conversation copied into a new tab of the user's own, shown: theirs stays as it is. */
+  const forkOther = (owner: number, tab: string, name: string) => {
+    void (async () => {
+      try {
+        await tabs.fork(tab, { owner, name });
+        setWatching(null);
+      } catch (e) {
+        void tell('Could not fork this conversation', (e as Error).message || 'The studio did not answer.');
+      }
+    })();
+  };
+
   const openHistory = () => {
     if (!history.current) return;
+    loadOthers(); // who else is working here, as of now (the menu shows it when it comes)
     const rows = [...index.tabs].sort((a, b) => (b.updated || 0) - (a.updated || 0));
     popover(
       history.current,
@@ -98,6 +149,7 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
             className={pop['pop-item']}
             onClick={() => {
               close();
+              setWatching(null);
               tabs.addTab();
             }}
           >
@@ -113,7 +165,7 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
                 className={s['agent-history-open']}
                 onClick={() => {
                   close();
-                  tabs.show(t.id);
+                  showOwn(t.id);
                 }}
               >
                 <b>{t.name}</b>
@@ -123,11 +175,34 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
                 <button
                   type="button"
                   className="icon-btn small"
+                  title="Fork: a copy of this conversation to go on in. The original stays as it is."
+                  aria-label={`Fork ${t.name}`}
+                  onClick={() => {
+                    close();
+                    setWatching(null);
+                    void (async () => {
+                      try {
+                        await panels.current.get(t.id)?.save(); // its newest turn kept first: the fork copies the kept one
+                        await tabs.fork(t.id);
+                      } catch (e) {
+                        void tell(
+                          'Could not fork this conversation',
+                          (e as Error).message || 'The studio did not answer.',
+                        );
+                      }
+                    })();
+                  }}
+                >
+                  <Icon name="branch" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn small"
                   title="Rename"
                   aria-label={`Rename ${t.name}`}
                   onClick={() => {
                     close();
-                    tabs.show(t.id);
+                    showOwn(t.id);
                     setNaming(t.id);
                   }}
                 >
@@ -157,7 +232,61 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
                   <Icon name="trash" />
                 </button>
               </span>
+              <span className={s['agent-owner']} title={user.email}>
+                {user.email}
+              </span>
               <Spend t={t} />
+            </div>
+          ))}
+          {others.map((person) => (
+            <div key={person.user_id}>
+              <div className={pop['menu-sep']} />
+              <div className={pop['pop-title']} title={person.email || whoOf(person)}>
+                {whoOf(person)} · read only
+              </div>
+              {person.tabs.map((t) => (
+                <div
+                  key={t.id}
+                  className={cx(
+                    s['agent-history-row'],
+                    watching?.owner === person.user_id && watching.tab === t.id && s.on,
+                  )}
+                >
+                  <button
+                    type="button"
+                    className={s['agent-history-open']}
+                    onClick={() => {
+                      close();
+                      setWatching({ owner: person.user_id, who: whoOf(person), tab: t.id, name: t.name, project });
+                    }}
+                  >
+                    <b>{t.name}</b>
+                    <span className="muted small">
+                      {t.running && !t.turns
+                        ? 'Answering its first message now'
+                        : `${age(t.updated)} · ${t.turns} message${t.turns === 1 ? '' : 's'}${t.running ? ' · answering now' : ''}`}
+                    </span>
+                  </button>
+                  <span className={s['agent-history-tools']}>
+                    <button
+                      type="button"
+                      className="icon-btn small"
+                      title="Fork: a copy of this conversation in a tab of your own, to go on in. Theirs stays as it is."
+                      aria-label={`Fork ${t.name} of ${whoOf(person)}`}
+                      onClick={() => {
+                        close();
+                        forkOther(person.user_id, t.id, t.name);
+                      }}
+                    >
+                      <Icon name="branch" />
+                    </button>
+                  </span>
+                  <span className={s['agent-owner']} title={person.email || whoOf(person)}>
+                    {whoOf(person)}
+                  </span>
+                  <Spend t={{ spent: t.spent as TabRow['spent'] }} />
+                </div>
+              ))}
             </div>
           ))}
         </>
@@ -186,7 +315,7 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
           className={s['tab-owner']}
           role="tablist"
           aria-label="Agent conversations"
-          aria-owns={openTabs.map((t) => tabId + t.id).join(' ')}
+          aria-owns={[...openTabs.map((t) => tabId + t.id), ...(watching ? [tabId + 'watch'] : [])].join(' ')}
         />
         <div className={s['agent-tab-list']}>
           {openTabs.map((t) => (
@@ -197,10 +326,10 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
                   ? (node) => node?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
                   : undefined
               }
-              className={cx(s['agent-tab'], t.id === index.active && s.on)}
+              className={cx(s['agent-tab'], t.id === index.active && !watching && s.on)}
               role="presentation"
               title={t.name + ' · double-click to rename'}
-              onClick={() => t.id !== index.active && tabs.show(t.id)}
+              onClick={() => (watching || t.id !== index.active) && showOwn(t.id)}
               onDoubleClick={() => setNaming(t.id)}
             >
               {/* the tab is its name; its close button sits beside it, not in it */}
@@ -208,11 +337,11 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
                 id={tabId + t.id}
                 className={s['agent-tab-name']}
                 role="tab"
-                aria-selected={t.id === index.active}
+                aria-selected={t.id === index.active && !watching}
                 tabIndex={t.id === index.active ? 0 : -1}
                 onKeyDown={(e) => {
                   if (e.key === 'F2') setNaming(t.id);
-                  if (e.key === 'Enter' || e.key === ' ') tabs.show(t.id);
+                  if (e.key === 'Enter' || e.key === ' ') showOwn(t.id);
                 }}
               >
                 {naming === t.id ? (
@@ -227,27 +356,57 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
                   t.name
                 )}
               </span>
+              {/* the only open tab has no close: closing it would only make a new one */}
+              {openTabs.length > 1 && (
+                <button
+                  type="button"
+                  className={s['agent-tab-close']}
+                  title="Close (it stays in the history)"
+                  aria-label={`Close ${t.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    tabs.close(t.id);
+                  }}
+                >
+                  <Icon name="close" />
+                </button>
+              )}
+            </div>
+          ))}
+          {watching && (
+            <div
+              ref={(node) => node?.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
+              className={cx(s['agent-tab'], s.watch, s.on)}
+              role="presentation"
+              title={`${watching.name} · ${watching.who} · read only`}
+            >
+              <span id={tabId + 'watch'} className={s['agent-tab-name']} role="tab" aria-selected tabIndex={0}>
+                {watching.name} · {watching.who}
+              </span>
               <button
                 type="button"
                 className={s['agent-tab-close']}
-                title="Close (it stays in the history)"
-                aria-label={`Close ${t.name}`}
+                title="Close"
+                aria-label={`Close ${watching.name} of ${watching.who}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  tabs.close(t.id);
+                  setWatching(null);
                 }}
               >
-                ×
+                <Icon name="close" />
               </button>
             </div>
-          ))}
+          )}
         </div>
         <button
           type="button"
           className={cx('icon-btn', s['agent-tab-add'])}
           title="New conversation"
           aria-label="New conversation"
-          onClick={tabs.addTab}
+          onClick={() => {
+            setWatching(null);
+            tabs.addTab();
+          }}
         >
           <Icon name="plus" />
         </button>
@@ -267,16 +426,29 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
         </button>
       </div>
       <div className={s['agent-tabs-body']}>
+        {tabs.problem && !tabs.loaded && (
+          <div className={s['agent-tabs-problem']} role="alert">
+            <p>Your conversations didn’t load: {tabs.problem}</p>
+            <button type="button" className="btn" onClick={tabs.retry}>
+              Try again
+            </button>
+          </div>
+        )}
         {tabs.seen
           .filter((id) => row.has(id))
           .map((id) => (
             <AgentPanel
               key={id}
               ref={(panel) => {
-                if (panel) panels.current.set(id, panel);
-                else panels.current.delete(id);
+                if (panel) {
+                  panels.current.set(id, panel);
+                  if (pendingText.current && id === index.active) {
+                    panel.setText(pendingText.current);
+                    pendingText.current = '';
+                  }
+                } else panels.current.delete(id);
               }}
-              hidden={id !== index.active}
+              hidden={id !== index.active || !!watching}
               session={id}
               project={project}
               tabName={() => row.get(id)?.name ?? ''}
@@ -293,6 +465,18 @@ export const AgentTabs = forwardRef<AgentHandle, Props>(function AgentTabs(props
               onSaved={(saved) => tabs.saved(id, saved)}
             />
           ))}
+        {watching && (
+          <ReadOnlyPanel
+            key={`${watching.owner}:${watching.tab}`}
+            owner={watching.owner}
+            who={watching.who}
+            tab={watching.tab}
+            project={project}
+            hidden={false}
+            onFocus={onFocus}
+            onFork={() => forkOther(watching.owner, watching.tab, watching.name)}
+          />
+        )}
       </div>
     </div>
   );

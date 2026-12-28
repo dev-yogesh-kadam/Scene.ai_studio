@@ -121,9 +121,15 @@ class PlanRunner:
 
     def get(self, user, plan_id):
         row = self._row(plan_id, user["id"])
-        if row is None:
+        if row is None or self._shut_out(user["id"], row):
             raise HTTPException(404, "No such plan.")
         return row
+
+    def _shut_out(self, user_id, row):
+        """Whether the plan is in an organization's project its owner is no longer let into (they left, or were removed)."""
+        from . import sharing
+        return (bool(row["project_id"]) and sharing.in_org_project(self.db, row["project_id"])
+                and sharing.role_in(self.db, user_id, row["project_id"])[0] is None)
 
     def listing(self, user, tab="", project=None):
         sql, values = "SELECT * FROM agent_plans WHERE user_id = ?", [user["id"]]
@@ -133,7 +139,8 @@ class PlanRunner:
             sql += " AND project_id IS NULL"
         elif project is not None:
             sql, values = sql + " AND project_id = ?", values + [project]
-        return [self.shown(r) for r in self.db.all(sql + " ORDER BY id DESC LIMIT 50", tuple(values))]
+        return [self.shown(r) for r in self.db.all(sql + " ORDER BY id DESC LIMIT 50", tuple(values))
+                if not self._shut_out(user["id"], r)]
 
     # ------------------------------------------------------------ made, approved, stopped, resumed
 
@@ -141,6 +148,20 @@ class PlanRunner:
         steps = body.get("steps")
         if not isinstance(steps, list) or not steps or len(steps) > 200 or not all(isinstance(s, dict) for s in steps):
             raise HTTPException(400, "A plan needs its steps.")
+        # where it is made, first: work that costs starts only in a project of an organization (file 8, section 1), as a
+        # creator or more there; asked before the content check, so nothing is sent to a model for a plan refused here
+        project_id = body.get("project_id") or None
+        from . import sharing
+        if not project_id:
+            raise HTTPException(409, sharing.NO_PROJECT)
+        await offload(sharing.require_making, self.db, user, project_id)   # an older project starts nothing (OLDER)
+        from . import project_assets   # a project's Assets makes assets only: no shots, clips, cuts or films there
+        if await offload(project_assets.is_assets, self.db, project_id):
+            refused = next((why for why in map(project_assets.step_problem, steps) if why), None)
+            if refused:
+                raise HTTPException(409, refused)
+        from . import payer as payer_lock
+        await payer_lock.use(self.state, user, project_id)   # the content check below is a call to Claude: for this payer
         problem = await offload(moderation.plan_problem, self.db, steps)   # words the studio refuses: said before Approve
         if problem:
             raise HTTPException(400, problem)
@@ -148,11 +169,8 @@ class PlanRunner:
         problem = content_check.problem(await content_check.check(getattr(self.state, "agent", None), self.db, user["id"], steps, body.get("name") or ""))
         if problem:
             raise HTTPException(400, problem)
-        project_id = body.get("project_id") or None
-        if project_id:
-            from . import sharing
-            await offload(sharing.require, self.db, user, project_id, "creator")
         progress = [{"skipped": bool(s.get("skipped"))} for s in steps]
+        await self._pin(steps)
         plan_id = await self.db.arun(
             "INSERT INTO agent_plans (user_id, project_id, tab, name, steps, progress, state, created) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?)",
             (user["id"], project_id, str(body.get("tab") or "")[:80], str(body.get("name") or "")[:120], json.dumps(steps),
@@ -160,6 +178,19 @@ class PlanRunner:
         total = await self.price(user, steps, progress)
         await self.db.arun("UPDATE agent_plans SET total = ? WHERE id = ?", (total, plan_id))
         return self.shown(await offload(self._row, plan_id))
+
+    async def _pin(self, steps):
+        """A new plan's generations with every option written in, at today's defaults (Task 9): approving it later, or
+        after a default changed, makes it as it was priced. A step that can't be read is left as it is (pricing says why)."""
+        from .comfy import workflows
+        for step in steps:
+            settings = step.get("settings")
+            if not isinstance(settings, dict) or step.get("motion") or step.get("assemble") or step.get("sound") or step.get("edit"):
+                continue
+            try:
+                workflows.pin_options(workflows.describe(await self.state.catalog.load(str(settings.get("workflow", "")))), settings, fresh=True)
+            except Exception:
+                continue
 
     async def price(self, user, steps, progress):
         """What the steps not queued yet cost now: a generation as Generate would price it, motion graphics by length,
@@ -181,6 +212,7 @@ class PlanRunner:
                         settings["parent"] = parent
                         settings.pop("source_seconds", None)   # not the length the plan says, which may be anything
                     wf = await self.state.catalog.load(str(settings.get("workflow", "")))
+                    workflows.pin_options(workflows.describe(wf), settings)   # saved steps keep what they were priced at
                     await offload(studio.switched_on, self.state, wf["id"], user)
                     # it reads the database; every slot the step fills, as the queue will fill them (a model given
                     # references may render only some resolutions: priced at the one it will be made at)
@@ -249,13 +281,18 @@ class PlanRunner:
             found.append(entry)
         return {"plan": plan_id, "steps": found, "total": await self.price(user, steps, progress) if found else 0}
 
-    async def approve(self, user, plan_id, again=False):
+    async def approve(self, user, plan_id, again=False, maximum=None):
         """Reserve the plan's price and run it. A plan already running or done is answered as it is: approving twice
         charges once. `again` (resume): a stopped or failed plan runs on from where it stopped."""
         row = await offload(self.get, user, plan_id)
         from_states = ("stopped", "failed") if again else ("waiting",)
         if row["state"] not in from_states:
             return self.shown(row)
+        from . import sharing
+        if not row["project_id"]:   # a plan from before, in no project: nothing more is made for it
+            raise HTTPException(409, sharing.NO_PROJECT)
+        # still a creator or more there, in an organization's project (asked again at approval)
+        await offload(sharing.require_making, self.db, user, row["project_id"])
         marks = ", ".join("?" * len(from_states))
         if not await self.db.achange("UPDATE agent_plans SET state = 'running', error = '' WHERE id = ? AND state IN ({})".format(marks),
                               (plan_id, *from_states)):
@@ -266,6 +303,8 @@ class PlanRunner:
                 for i in await self._again(progress, plan_id):
                     progress[i].update(error="", job=None)
             total = await self.price(user, steps, progress)
+            if maximum is not None and total > maximum:
+                raise HTTPException(409, "The price increased. Review the updated plan.")
             problem = await offload(guardrails.plan_problem, self.db, user, total)   # the studio's stop, the plan limit
             if problem:
                 raise HTTPException(429, problem)
@@ -273,18 +312,14 @@ class PlanRunner:
             # its reservation back (_finish), so a resume reserves what is left to make; one reservation, never two.
             held = row["reserved_left"]
             need = max(0, total - held)
-            over = await offload(self.state.credits.cap_problem, user["id"], need)   # the daily limit, checked here, at approval
-            if over:
-                raise HTTPException(429, over)
-            if need and not await offload(self.state.credits.charge, user["id"], need, "generation", note="Reserved for plan {}".format(plan_id),
-                                                      project_id=row["project_id"]):
-                raise HTTPException(402, "This plan needs {} credits and you have {}. Ask an admin for more.".format(
-                    need, await offload(self.state.credits.balance, user["id"])))
+            # Paid by the project's organization, for this person: the plan's whole price counts against their day and
+            # month now, at approval (its steps are not checked again), with the balance. Reserved and its event
+            # written in one transaction with the plan's row.
+            payer = await offload(self.state.credits.payer_for, user, row["project_id"])
+            await offload(self._reserve, plan_id, payer, need, total, progress)
         except BaseException:
             await self.db.arun("UPDATE agent_plans SET state = ? WHERE id = ?", (row["state"], plan_id))
             raise
-        await self.db.arun("UPDATE agent_plans SET total = ?, reserved_left = reserved_left + ?, approved = COALESCE(approved, ?), finished = NULL, "
-                    "progress = ? WHERE id = ?", (total, need, time.time(), json.dumps(progress), plan_id))
         self.run(plan_id)
         await offload(self.tell, plan_id)
         sender = getattr(getattr(self.state, "traces", None), "langfuse", None)
@@ -292,6 +327,17 @@ class PlanRunner:
         if sender is not None and planned and not again:   # Langfuse: the user approved what the turn planned
             await offload(sender.turn_score, planned, "approved", 1, "plan-approved-{}".format(plan_id))
         return self.shown(await offload(self._row, plan_id))
+
+    def _reserve(self, plan_id, payer, need, total, progress):
+        """Take what the plan lacks (`need`) from the payer and hold it for the plan, in one transaction."""
+        with self.db.transaction():
+            if need:
+                self.state.credits.charge(payer, need, "generation", note="Reserved for plan {}".format(plan_id), plan_id=plan_id)
+            self.db.run("UPDATE agent_plans SET total = ?, reserved_left = reserved_left + ?, approved = COALESCE(approved, ?), "
+                        "finished = NULL, progress = ?, org_id = ? WHERE id = ?",
+                        (total, need, time.time(), json.dumps(progress), payer.org_id, plan_id))
+        if need:
+            self.state.credits._changed(payer.org_id)   # once it is kept: its people's pages read the committed balance
 
     def stop(self, user, plan_id):
         """The steps not queued yet stay unqueued; what is queued runs on. The plan is stopped once that has ended."""
@@ -307,11 +353,22 @@ class PlanRunner:
         progress = json.loads(row["progress"])
         if not isinstance(step, int) or not 0 <= step < len(progress):
             raise HTTPException(400, "No such step.")
-        if item is not None and not self.db.one("SELECT 1 FROM generations WHERE id = ? AND user_id = ?", (item, user["id"])):
-            raise HTTPException(400, "That take is not one of yours.")
+        if item is not None and not self._take_of(user, row, item):
+            raise HTTPException(400, "That take is not one this plan can use.")
         self._set_step(plan_id, step, chosen=item)
         self._wake()
         return self.shown(self._row(plan_id))
+
+    def _take_of(self, user, row, item):
+        """Whether `item` may be a take of this plan: an item the person may open (sharing.item_open: in an
+        organization's project the role decides), in the plan's project or one of its modules."""
+        from . import sharing
+        found = sharing.item_open(self.db, user["id"], item)
+        if found is None or not found["project_id"] or not row["project_id"]:
+            return False
+        top_item, _ = sharing.top_of(self.db, found["project_id"])
+        top_plan, _ = sharing.top_of(self.db, row["project_id"])
+        return bool(top_item and top_plan and top_item["id"] == top_plan["id"])
 
     # ------------------------------------------------------------ the worker
 
@@ -411,6 +468,10 @@ class PlanRunner:
             row = await offload(self._row, plan_id)
             if row["state"] != "running":
                 break
+            if row["project_id"] and not await offload(self._may_go_on, row):   # left the organization, or the role went
+                await self.db.arun("UPDATE agent_plans SET state = 'stopping', error = ? WHERE id = ? AND state = 'running'",
+                                   ("You can no longer make things in this project.", plan_id))
+                break
             progress = json.loads(row["progress"])
             p = progress[i]
             if p.get("skipped") or p.get("made"):
@@ -457,14 +518,29 @@ class PlanRunner:
         state = "stopped" if row["state"] == "stopping" or (unqueued and not failed) else "failed" if failed else "done"
         await offload(self._finish, plan_id, state, row["error"])
 
+    def _may_go_on(self, row):
+        """Before each step: whether the plan's owner may still make things in its project. In an older project (one
+        approved before organizations) the steps already paid for go on."""
+        from . import sharing
+        if not sharing.in_org_project(self.db, row["project_id"]):
+            return True
+        return sharing.may_make(self.db, row["user_id"], row["project_id"])
+
     def _finish(self, plan_id, state, error=""):
         """The plan has ended: said so, and what is left of its reservation goes back to the balance, once."""
         row = self._row(plan_id)
         if row is None:
             return
         left = row["reserved_left"]
-        if left > 0 and self.db.change("UPDATE agent_plans SET reserved_left = 0 WHERE id = ? AND reserved_left = ?", (plan_id, left)):
-            self.state.credits.add(row["user_id"], left, "refund", note="Plan {}: not used".format(plan_id))
+        with self.db.transaction():   # given back once, to the payer of its reservation, on that reservation's day
+            if left > 0 and self.db.change("UPDATE agent_plans SET reserved_left = 0 WHERE id = ? AND reserved_left = ?", (plan_id, left)):
+                charged = self.state.credits.original(plan_id=plan_id)
+                org_id = charged["org_id"] if charged else row.get("org_id")
+                self.state.credits.refund(org_id, row["user_id"], left, charged["at"] if charged else row["approved"],
+                                          note="Plan {}: not used".format(plan_id), project_id=charged["project_id"] if charged else row["project_id"],
+                                          plan_id=plan_id, top_id=charged["top_id"] if charged else None)
+        if left > 0 and row.get("org_id"):
+            self.state.credits._changed(row["org_id"])   # once it is kept
         self._save(plan_id, state=state, error=error or "", finished=time.time())
         notify = getattr(self.state.jobs, "notify", None) if hasattr(self.state, "jobs") else None
         if notify:
@@ -527,15 +603,24 @@ class PlanRunner:
             raise Refused(str(problem) or type(problem).__name__)
 
     async def _frame_clashes(self, step, settings):
-        """Whether this step's model can't start on a frame (its provider's limits say which frames it takes)."""
+        """Whether this step's model can't start on a frame: its provider's limits say it takes no first frame, or it
+        takes frames or reference pictures but not both (Seedance on OpenRouter, limits.frames_or_refs) and the step
+        already has reference pictures (its prompt cites them; "Use @Image1 as the first frame." is how it opens on one)."""
         from .comfy import workflows
         try:
             wf = await self.state.catalog.load(str(settings.get("workflow", "")))
         except workflows.WorkflowError:
             return False
         frame = (step.get("start") or step.get("after") or {}).get("slot")
-        frames = (((wf.get("profile") or {}).get("provider") or {}).get("limits") or {}).get("frames")
-        return bool(frame) and isinstance(frames, list) and "first" not in frames
+        limits = ((wf.get("profile") or {}).get("provider") or {}).get("limits") or {}
+        frames = limits.get("frames")
+        if bool(frame) and isinstance(frames, list) and "first" not in frames:
+            return True
+        if frame and limits.get("frames_or_refs"):
+            slots = workflows.describe(wf)["slots"]
+            framed = {slots.get("first_frame"), slots.get("last_frame"), frame} - {None}
+            return any(given and slot not in framed for slot, given in (settings.get("refs") or {}).items())
+        return False
 
     async def _result(self, plan_id, steps, step, waiting_step):
         """The library item step `step` made, waiting for its job if it is still being made. A failed or cancelled job,

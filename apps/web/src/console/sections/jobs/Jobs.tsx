@@ -5,6 +5,7 @@ import { api } from '../../../common/api';
 import { Segmented } from '../../../common/components/Segmented';
 import { useFilters, useSection } from '../shared/context';
 import { ExportLink, Loaded, Pager, Person, Pill, SearchBox, Table, ago, number, span } from '../shared/ui';
+import { shownCredits } from '../../../common/format';
 import { JobDrawer } from './JobDrawer';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
@@ -65,7 +66,7 @@ export default function Jobs() {
               current={s.status}
               onPick={(status) => set({ status, offset: 0 })}
             />
-            <SearchBox placeholder="Search job, workflow or user" value={s.q} onChange={(q) => set({ q, offset: 0 })} />
+            <SearchBox placeholder="Search job, model or user" value={s.q} onChange={(q) => set({ q, offset: 0 })} />
             <span className="muted small" style={{ marginLeft: 'auto' }}>
               {`${number(data.total)} job${data.total === 1 ? '' : 's'}`}
             </span>
@@ -90,7 +91,7 @@ export default function Jobs() {
                 </span>,
                 j.started ? span(j.started - j.created) : '',
                 j.finished && j.started ? span(j.finished - j.started) : '',
-                String(j.cost),
+                shownCredits(j.cost),
                 ago(j.created),
               ])}
               onRow={(i) => setOpen(data.jobs[i].id)}

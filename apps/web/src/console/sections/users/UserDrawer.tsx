@@ -1,14 +1,13 @@
-// One person in the console: what they have done, their credits and items, and how to manage the account.
+// One person in the console: what they have done, their use in organizations and items, and how to manage the account.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { api } from '../../../common/api';
 import { askText } from '../../../common/components/Dialog';
-import { CreditsDialog } from '../credits/CreditsDialog';
 import { REASON } from '../credits/reasons';
 import { useConsole } from '../shared/context';
 import { Drawer } from '../shared/Drawer';
 import { Facts, Pill, Section, Table, Thumb, Tile, ago, bytes, failed, number, span, stamp, sure } from '../shared/ui';
+import { shownCredits } from '../../../common/format';
 import type { UserRow } from './Users';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared.module.css';
@@ -17,11 +16,23 @@ import css2 from '../../../common/components/Shared3.module.css';
 import css3 from '../shared/Console.module.css';
 import css4 from './UserDrawer.module.css';
 import css5 from '../../../studio/pages/projects/projects.module.css';
+import { Loading } from '../../../common/components/States';
 const css = classesOf(css0, css1, css2, css3, css4, css5);
 
 export type StaffRole = { id: string; label: string; about?: string };
 
-type Limits = { exempt?: boolean; own: number | null; studio: number; spent_today: number; in_force: number };
+type OrgStanding = {
+  ref: string;
+  name: string;
+  role: string;
+  balance: number;
+  used_today: number;
+  used_month: number;
+  left_today: number | null;
+  left_month: number | null;
+  day_limit: number | null;
+  month_limit: number | null;
+};
 type SessionRow = {
   key: string;
   console?: boolean;
@@ -37,11 +48,20 @@ type Detail = {
   storage_bytes: number;
   assets: number;
   projects: number;
-  limits: Limits;
+  orgs: OrgStanding[];
   sessions: SessionRow[];
   items: { id: number; kind: string; name: string }[];
   jobs: { id: string; name: string; status: string; cost: number; created: number; error?: string; summary?: string }[];
-  credits: { created: number; amount: number; reason: string; job_name?: string; note?: string }[];
+  credits: {
+    created: number;
+    amount: number;
+    reason: string;
+    job_name?: string;
+    note?: string;
+    org_name?: string | null;
+    model?: string | null;
+    cost_usd?: number | null;
+  }[];
 };
 
 /** "Chrome on Windows", from a browser's own description of itself. */
@@ -76,16 +96,12 @@ function browserName(agent?: string) {
 
 function Actions({ u, roles, after }: { u: Detail['user']; roles: StaffRole[]; after: () => void }) {
   const { user } = useConsole();
-  const [giving, setGiving] = useState(false);
   const put = (json: unknown) => api('/api/admin/users/' + u.id, { method: 'PUT', json }).then(after, failed);
   const self = u.id === user.id;
   const admin = user.role === 'admin';
   const choices: StaffRole[] = [{ id: 'user', label: 'User', about: 'no console' }, ...roles];
   return (
     <div className="row">
-      <button className="btn small primary" onClick={() => setGiving(true)}>
-        Give or take credits
-      </button>
       <button
         className="btn small"
         onClick={() => {
@@ -177,62 +193,30 @@ function Actions({ u, roles, after }: { u: Detail['user']; roles: StaffRole[]; a
           {u.disabled ? 'Enable account' : 'Disable account'}
         </button>
       )}
-      {giving && (
-        <CreditsDialog
-          people={[u]}
-          onClose={() => setGiving(false)}
-          after={() => {
-            setGiving(false);
-            after();
-          }}
-        />
-      )}
     </div>
   );
 }
 
-/** How many credits the user may spend in 24 hours: the studio's limit, their own, or none. */
-function Limit({ d, after }: { d: Detail; after: () => void }) {
-  const l = d.limits;
-  const [box, setBox] = useState(l.own == null ? '' : String(l.own));
-  if (l.exempt)
-    return (
-      <Section title="Daily spending limit">
-        <p className="muted">Admins have no daily limit.</p>
-      </Section>
-    );
-  const save = (value: number | null) =>
-    api('/api/admin/users/' + d.user.id, { method: 'PUT', json: { daily_cap: value } }).then(after, failed);
+/** The organizations the person is in: their role and what is left of their limits there (they have no credits of their
+ * own: an organization's balance pays). */
+function Orgs({ d }: { d: Detail }) {
+  const limit = (left: number | null, limit: number | null) =>
+    limit == null ? 'No limit' : `${shownCredits(left)} of ${shownCredits(limit)} left`;
   return (
-    <Section title="Daily spending limit">
-      <p className="muted small">
-        {`${number(l.spent_today)} credits spent in the last 24 hours. `}
-        {l.in_force
-          ? `The limit in force is ${number(l.in_force)}${l.own == null ? " (the studio's)" : ' (their own)'}.`
-          : 'No limit is in force for them.'}
-      </p>
-      <div className="row" style={{ marginTop: 8 }}>
-        <input
-          type="number"
-          min={0}
-          step={50}
-          value={box}
-          placeholder={l.studio ? `Studio limit: ${number(l.studio)}` : 'Studio: no limit'}
-          style={{ width: 180 }}
-          onChange={(e) => setBox(e.target.value)}
-        />
-        <button className="btn small" onClick={() => void save(box === '' ? null : Number(box))}>
-          Save
-        </button>
-        {l.own != null && (
-          <button className="btn small quiet" onClick={() => void save(null)}>
-            Use the studio&apos;s limit
-          </button>
-        )}
-      </div>
-      <p className="muted small" style={{ marginTop: 6 }}>
-        Leave it empty to follow the studio&apos;s limit (Settings). 0 means no limit for this user.
-      </p>
+    <Section title="Organizations">
+      <Table
+        head={['Organization', 'Role', 'Balance', 'Used today', 'Used this month', 'Today', 'This month']}
+        rows={d.orgs.map((o) => [
+          o.name,
+          o.role,
+          shownCredits(o.balance),
+          shownCredits(o.used_today),
+          shownCredits(o.used_month),
+          limit(o.left_today, o.day_limit),
+          limit(o.left_month, o.month_limit),
+        ])}
+        empty="In no organization: they can't make anything paid."
+      />
     </Section>
   );
 }
@@ -301,7 +285,11 @@ function Body({ d, roles, after }: { d: Detail; roles: StaffRole[]; after: () =>
         {u.disabled ? <span className={css('pill failed')}>Disabled</span> : null}
       </div>
       <div className={css('tiles small-tiles')}>
-        <Tile label="Credits" value={number(u.credits)} sub={`${number(u.spent)} spent`} />
+        <Tile
+          label="Used in organizations"
+          value={shownCredits(u.org_used)}
+          sub={`old credits: ${shownCredits(u.credits)}`}
+        />
         <Tile
           label="Jobs"
           value={number(u.jobs)}
@@ -315,7 +303,7 @@ function Body({ d, roles, after }: { d: Detail; roles: StaffRole[]; after: () =>
         />
       </div>
       <Actions u={u} roles={roles} after={after} />
-      <Limit key={String(d.limits.own)} d={d} after={after} />
+      <Orgs d={d} />
       <Section title="Account">
         <Facts
           pairs={[
@@ -348,7 +336,7 @@ function Body({ d, roles, after }: { d: Detail; roles: StaffRole[]; after: () =>
               <div className={j.error ? 'error small' : 'muted small'}>{j.error || j.summary}</div>
             </div>,
             <Pill key="p" status={j.status} />,
-            String(j.cost),
+            shownCredits(j.cost),
             ago(j.created),
           ])}
           empty="No jobs yet."
@@ -356,11 +344,14 @@ function Body({ d, roles, after }: { d: Detail; roles: StaffRole[]; after: () =>
       </Section>
       <Section title="Credit history">
         <Table
-          head={['When', 'Credits', 'Reason']}
+          head={['When', 'Organization', 'Credits', 'Model', 'Our cost', 'Reason']}
           rows={d.credits.map((c) => [
             ago(c.created),
-            (c.amount > 0 ? '+' : '') + c.amount,
-            REASON[c.reason] +
+            c.org_name || 'Their own (old)',
+            (c.amount > 0 ? '+' : '') + shownCredits(c.amount),
+            c.model || '',
+            c.cost_usd == null ? '' : '$' + Number(c.cost_usd).toFixed(4),
+            (REASON[c.reason] || c.reason) +
               [c.job_name, c.note]
                 .filter(Boolean)
                 .map((x) => ` · ${x}`)
@@ -389,7 +380,7 @@ export function UserDrawer({ id, roles, onClose }: { id: number; roles: StaffRol
         ) : query.data ? (
           <Body d={query.data} roles={roles} after={after} />
         ) : (
-          <p className="muted">Loading…</p>
+          <Loading />
         )
       }
     </Drawer>

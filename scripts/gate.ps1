@@ -30,7 +30,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Steps = 'typecheck', 'lint', 'tokens', 'unit', 'pytest', 'order', 'evals', 'build', 'mobile', 'playwright', 'smoke', 'models'
+$Steps = 'typecheck', 'lint', 'tokens', 'unit', 'pytest', 'order', 'evals', 'build', 'playwright', 'smoke', 'models'
 foreach ($name in @($Only + $Skip)) {
   if ($Steps -notcontains $name) { Write-Error "No step '$name'. The steps: $($Steps -join ', ')"; exit 2 }
 }
@@ -91,7 +91,6 @@ $Plan = @(
   @{ Name = 'order';      Dir = "$Root/backend";  Exe = $Python; Args = @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', 'tests/test_claude_sdk.py', 'tests/test_claude.py') }
   @{ Name = 'evals';      Dir = "$Root/backend";  Exe = $Python; Args = @('-m', 'evals.run', '--json', "$LogDir/evals.json") }
   @{ Name = 'build';      Dir = $Root;            Exe = 'npm';   Args = @('run', 'build', '-w', 'apps/web') }
-  @{ Name = 'mobile';     Dir = $Root;            Exe = 'npm';   Args = @('run', 'build', '-w', 'apps/mobile'); IfMissing = "$Root/apps/mobile/dist/index.html" }
   @{ Name = 'playwright'; Dir = "$Root/apps/web"; Exe = 'npx';   Args = @('playwright', 'test') }
   @{ Name = 'smoke';      Dir = $Root;            Exe = 'node';  Args = @('apps/web/tests/smoke/smoke.mjs', '--fake-comfy') }
   @{ Name = 'models';     Dir = $Root;            Exe = $Python; Args = @('scripts/check_models.py'); OptIn = $true }

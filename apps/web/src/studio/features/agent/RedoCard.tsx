@@ -6,6 +6,7 @@
 import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { planRedo, type PlanRedo } from '@scene/shared/api/agent';
 import { Icon } from '../../../common/components/Icon/Icon';
+import { creditsText, shownCredits } from '../../../common/format';
 import { cx } from '../../../common/cx';
 import { approve } from './actions';
 import type { AgentChat } from './chat';
@@ -115,11 +116,15 @@ export function RedoCard({ chat, run }: { chat: AgentChat; run: Run }) {
           type="button"
           className="btn small primary"
           disabled={!found || chat.working || short || !found.steps.length}
-          title={short ? `Needs ${found?.total} credits, you have ${chat.credits}` : `You have ${chat.credits} credits`}
+          title={
+            short
+              ? `Needs ${creditsText(found?.total)}, the organization has ${shownCredits(chat.credits)}`
+              : `The organization has ${creditsText(chat.credits)}`
+          }
           onClick={go}
         >
           {count === 1 ? 'Make it again' : 'Make again'}
-          {found ? ` · ${found.total} cr` : ''}
+          {found ? ` · ${shownCredits(found.total)} cr` : ''}
           <kbd>↵</kbd>
         </button>
       </div>

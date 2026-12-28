@@ -71,7 +71,7 @@ def manager(voices, before=""):
     async def run(model, attempt, job_id=None, first=None):
         return await attempt({"provider": {}, "secret": "s"})
 
-    async def files(adapter, secret, inputs):
+    async def files(adapter, secret, inputs, *_):   # (model, job, links_at, linked: provider_links)
         raise Sent(dict(inputs))
     router = router_with(voices)
     router.run = run

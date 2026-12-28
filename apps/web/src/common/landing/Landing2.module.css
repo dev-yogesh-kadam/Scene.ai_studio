@@ -126,101 +126,6 @@
   border-bottom: 1px solid var(--la-line);
   color: var(--la-dim);
 }
-.la-typed {
-  padding: 16px;
-  min-height: 84px;
-  font: 500 15px/1.5 var(--la-sans);
-}
-.la-typed::after {
-  content: '▍';
-  color: var(--la-hi);
-  animation: la-blink 1s steps(2) infinite;
-}
-.la-slate ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--la-line);
-}
-.la-slate li {
-  border-bottom: 1px solid var(--la-line);
-}
-.la-shot {
-  display: grid;
-  grid-template-columns: 26px 1fr auto;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 16px;
-  border: 0;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-  font: 400 13px/1.5 var(--la-sans);
-  color: rgba(242, 239, 234, 0.85);
-  transition:
-    background 0.25s ease,
-    box-shadow 0.25s ease;
-}
-.la-shot span:first-child,
-.la-shot span:last-child {
-  font: 400 11px/1.6 var(--la-mono-font);
-  color: var(--la-dim);
-}
-.la-shot:hover {
-  background: rgba(242, 239, 234, 0.06);
-}
-.la-shot:focus-visible {
-  outline: 2px solid var(--la-hi);
-  outline-offset: -2px;
-}
-.la-slate li.on .la-shot {
-  background: rgba(242, 239, 234, 0.1);
-  color: #fff;
-  box-shadow: inset 2px 0 0 var(--la-hi);
-}
-.la-slate li.on .la-shot span:first-child {
-  color: var(--la-hi);
-}
-.la-slate footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  color: var(--la-dim);
-}
-.la-scenes {
-  position: absolute;
-  left: 92px;
-  bottom: 40px;
-  z-index: 3;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.la-scenes > span {
-  color: var(--la-dim);
-  margin-right: 8px;
-}
-.la-scenes button {
-  font: 400 11px/1 var(--la-mono-font);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgba(242, 239, 234, 0.72);
-  background: transparent;
-  border: 1px solid transparent;
-  padding: 7px 10px;
-  cursor: pointer;
-}
-.la-scenes button[aria-pressed='true'] {
-  color: var(--la-ink);
-  background: var(--la-paper);
-}
-.la-scenes button:hover:not([aria-pressed='true']) {
-  border-color: var(--la-line);
-  color: var(--la-paper);
-}
 .la-meters {
   position: absolute;
   right: 52px;
@@ -252,4 +157,9 @@
   to {
     transform: scaleY(0.85);
   }
+}
+.la-top .la-btn:global(.quiet) {
+  background: rgba(8, 8, 8, 0.38);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }

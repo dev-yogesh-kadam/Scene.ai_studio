@@ -1,61 +1,65 @@
-.canvas-credits {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 10px 0 8px;
-  margin-right: 2px;
-  border-right: 1px solid var(--line);
-  font: 400 12px/28px var(--sans);
-  color: var(--muted);
-  white-space: nowrap;
-}
-.canvas-credits b {
-  color: var(--text);
-  font-weight: 600;
-}
-/* The mark takes the colour of the text around it. */
-.canvas-credits svg {
-  width: 16px;
-  height: 16px;
-  color: var(--text);
-}
-/* Text on glass reads a little heavier, so it holds up over whatever passes beneath. */
-.canvas-credits {
-  font-weight: 500;
-}
-@media (max-width: 860px) {
-  .canvas-bar {
-    left: 66px;
-    top: 10px;
-  }
-}
-
-.canvas-bar {
-  position: absolute;
-  left: 72px;
-  top: 14px;
-  min-height: 44px;
-  gap: 12px;
-  padding: 4px 12px 4px 4px;
-}
-.canvas-bar select {
-  width: auto;
-  max-width: 220px;
-  height: 28px;
-  padding: 0 8px;
-  font-size: 12px;
-}
+/* The selection's bar, part of the canvas: in the world layer, under the selected frame, its size in canvas units
+(Selection.tsx sets its place, FRAME wide and BAR_H high), so it grows and shrinks with the frame. Its buttons share
+the width; with more of them each is narrower, the bar is not wider. Above every frame and its corner brackets
+(below a frame being dragged, LIFTED, but the bar is hidden then). It takes presses in every tool, even where the
+world doesn't (Pan, Brush, Text). */
 .canvas-context {
   position: absolute;
-  z-index: 2;
+  z-index: 999999;
+  box-sizing: border-box;
+  pointer-events: auto;
+  cursor: default;
 }
-.canvas-view {
-  position: absolute;
-  right: 12px;
-  top: 12px;
+/* Its own padding and gap, whatever order the style sheets load in: more specific than the glass card's (.float). */
+div.canvas-context {
+  gap: 2px;
+  padding: 4px;
+}
+/* Its icon buttons: Info, Re-run, Share, Download and More, each named for a screen reader and with a tooltip. */
+.context-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.context-btn:hover {
+  background: var(--hover);
+}
+.context-btn:focus-visible {
+  outline: var(--ring);
+  outline-offset: -3px;
+}
+.context-btn :global(.icon) {
+  width: 20px;
+  height: 20px;
+}
+/* Several frames: their count, and Download with their number, sharing the width with the other buttons. */
+.context-count {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-size: 13px;
+}
+.canvas-context .context-wide {
+  flex: 1.4 1 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* A bar of tools at the left of the canvas: bring files in, take work from the library. */
+/* A bar of tools at the left of the canvas: Move and Pan, bring files in, take work from the library, report a bug. */
 .canvas-tools {
   position: absolute;
   left: 14px;
@@ -75,16 +79,25 @@
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--muted);
   cursor: pointer;
   transition:
-    background 0.15s var(--ease),
-    color 0.15s;
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+.tool-btn:active {
+  scale: var(--press);
+}
+.tool-sep {
+  display: block;
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--line-strong);
 }
 .tool-btn:hover,
-.tool-btn.on,
 .tool-btn:focus-visible {
   background: var(--hover);
   color: var(--text);
@@ -107,7 +120,7 @@
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s;
+  transition: opacity var(--quick-ms) var(--quick);
 }
 .tool-btn:hover::after,
 .tool-btn:focus-visible::after {
@@ -116,9 +129,18 @@
 .tool-btn.on::after {
   opacity: 0;
 }
+/* The tool in use (Move or Pan) and a tool whose options are open: the one selected look (soft accent fill, accent
+   text), stronger than the hover; it keeps its tooltip. */
+.tool-btn.on,
+.tool-btn.on:hover,
+.tool-btn.active,
+.tool-btn.active:hover {
+  background: var(--accent-soft);
+  color: var(--selected);
+}
 .canvas-tool-note {
   position: absolute;
-  left: 76px;
+  left: 290px;
   bottom: 18px;
   z-index: 6;
   padding: 8px 14px;
@@ -128,29 +150,328 @@
 .canvas-tool-note.error {
   color: var(--bad);
 }
+/* With the agent over the whole canvas, the map and the zoom have nothing to act on. */
+[data-full] .canvas-zoombar {
+  display: none;
+}
 
-/* The name of the open project in the bar of the canvas. */
-.canvas-project {
-  max-width: 240px;
-  padding: 0 8px;
+/* At the bottom left of the canvas: the map's switch, the zoom and Fit, in one small pill. */
+.canvas-zoombar {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 42px;
+  padding: 4px;
+  border-radius: var(--r-m);
+}
+.zoom-btn {
+  min-width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--muted);
+  font: 500 15px/1 var(--sans);
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+.zoom-btn:active {
+  scale: var(--press);
+}
+.zoom-btn:hover,
+.zoom-btn:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.zoom-btn.on {
+  background: var(--accent-soft);
+  color: var(--selected);
+}
+.zoom-btn svg {
+  width: 18px;
+  height: 18px;
+}
+.zoom-level {
+  min-width: 52px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-fit {
+  font-size: 12px;
+  padding: 0 10px;
+}
+.zoom-sep,
+.top-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line-strong);
+}
+.top-sep {
+  margin: 0 4px;
+}
+
+/* In the bar across the top: round buttons with an icon only (the panel, Add people). */
+.top-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+.top-icon:active {
+  scale: var(--press);
+}
+.top-icon:hover,
+.top-icon:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.top-icon.on {
+  background: var(--accent-soft);
+  color: var(--selected);
+}
+.top-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* A viewer's canvas says so beside Share. */
+.view-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.view-only svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Share: the link to this canvas and adding people. Tinted, not filled: the accent's soft wash and the accent as its
+   words (one filled button per view, and the canvas's is the panel's). On a narrow screen only its icon. */
+.share-btn {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    box-shadow var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+/* hovered: a hairline of the accent round it; the wash stays, so its words keep their contrast */
+.share-btn:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.share-btn:active {
+  scale: var(--press);
+}
+.share-btn svg {
+  width: 16px;
+  height: 16px;
+}
+@media (max-width: 560px) {
+  .share-btn {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .share-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Who is in the project: the faces overlap a little; yours has the dot of being here. */
+.people {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.faces {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 4px 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  cursor: pointer;
+}
+.faces:hover,
+.faces[aria-expanded='true'] {
+  background: var(--hover);
+}
+.face {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--brand-active);
+  color: var(--on-brand);
+  font: 600 11px/1 var(--sans);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.faces .face + .face {
+  margin-left: -8px;
+}
+.face.self::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.face.extra {
+  background: var(--control);
+  color: var(--text);
+}
+/* Who is here: where it sits; its look and animation are the one menu style (Popover.module.css .menu). */
+.people-pop {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 60;
+  width: 320px;
+}
+.people-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.people-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+.people-row .face {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+  box-shadow: none;
+}
+.people-row .face.self::after {
+  box-shadow: 0 0 0 2px var(--raised);
+}
+.people-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+.people-who > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
 }
-
-.canvas-project.linked {
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: var(--line-strong);
-  text-underline-offset: 3px;
+.people-role {
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: capitalize;
 }
-.canvas-bar button svg {
-  width: 15px;
-  height: 15px;
+.people-foot {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
 }
-/* With the agent over the whole canvas, Fit and the zoom have nothing to act on. */
-[data-full] .canvas-zoom {
+.people-foot :global(.btn) {
+  flex: 1;
+  justify-content: center;
+  gap: 6px;
+}
+.people-foot svg {
+  width: 16px;
+  height: 16px;
+}
+@media (max-width: 860px) {
+  .faces .face:not(:first-child) {
+    display: none;
+  }
+}
+/* A phone: the bar across the top keeps Share, the panel and the account, and leaves the left for the logo and the
+   module's name. Who is in the project is in Share's window. */
+.faces .phone-count {
   display: none;
+}
+@media (max-width: 560px) {
+  .top-sep,
+  .view-word {
+    display: none;
+  }
+  .view-only {
+    padding: 0 7px;
+  }
+  .faces .face:not(:first-child) {
+    display: none;
+  }
+  .faces .face.phone-count {
+    display: grid;
+  }
+  .people-pop {
+    position: fixed;
+    top: 54px;
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
+}
+/* A role changed from who's here. */
+.people-select {
+  flex: none;
+  width: auto;
+  min-width: 0;
+  font-size: 12px;
+  padding: 2px 6px;
 }

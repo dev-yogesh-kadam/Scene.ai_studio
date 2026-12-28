@@ -1,12 +1,21 @@
 // The quick composer on Home and in the Canvas panel: a prompt, the few settings that matter most, and Generate.
 // Everything else uses the workflow's own defaults; the Create page has the full form.
 
+import { shownCredits } from '../../../common/format';
+import {
+  AskForMore,
+  limitStopOf,
+  priceProblem,
+  priceWords,
+  quoteStop,
+  useLimitsRev,
+  type LimitStop,
+} from '../credits/credits';
 import { useQueryClient } from '@tanstack/react-query';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../../common/api';
 import { ask } from '../../../common/components/Dialog';
-import { creditsText } from '../../../common/format';
 import type { Item } from '../../../common/media/item';
 import { JOBS } from '../../live';
 import { useUser } from '../../session';
@@ -57,10 +66,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [useStart, setUseStart] = useState(true);
   const [seenStart, setSeenStart] = useState(startFrom);
   const [note, setNote] = useState('');
+  const [stopped, setStopped] = useState<LimitStop | null>(null); // the limit a refused Generate named (Ask for more)
   const [quote, setQuote] = useState<Quote | null>(null);
   const [sending, setSending] = useState(false);
   const [off, setOff] = useState(false);
   const promptBox = useRef<HTMLTextAreaElement>(null);
+  const modelBox = useRef<HTMLSelectElement>(null);
   // What is typed is the box's own: it stays when the workflow changes, and can be typed before one is loaded.
   const [text, setText] = useState(initialPrompt);
   const prompt = form && byRole(form.wf, 'prompt');
@@ -110,16 +121,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   );
 
   // The price, after every change and when the balance changes.
-  const key = form && JSON.stringify({ ...form, wf: form.wf.id, projectId, credits, text });
+  const limitsRev = useLimitsRev(); // a module's credit limit changed: priced again (Task 14)
+  const key = form && JSON.stringify({ ...form, wf: form.wf.id, projectId, credits, text, limitsRev });
   useEffect(() => {
     if (!form) return;
     const timer = setTimeout(() => {
       estimate(settingsOf(form)).then(
         (q) => {
           setQuote(q);
-          setNote(
-            q.credits > q.balance ? `You have ${creditsText(q.balance)}. This needs ${creditsText(q.credits)}.` : '',
-          );
+          setNote(priceProblem(q));
         },
         (e: Error) => setNote(e.message),
       );
@@ -129,14 +139,23 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const short = quote ? quote.credits > quote.balance : false;
+  const short = quote ? !!priceProblem(quote) : false;
   const generate = async () => {
+    // no models (none set up, or the list failed): the note already says why
+    if (off || !catalog.length) return;
     setNote('');
-    if (!form || short || sending) return;
+    setStopped(null);
+    if (!form) {
+      // never picked for them: point at the Model cell
+      setNote('Choose a model first.');
+      modelBox.current?.focus();
+      return;
+    }
+    if (short || sending) return;
     if (prompt && !text.trim()) return setNote('Write a prompt first.');
     const item = useStart && firstFrame ? startFrom : null;
     if (form.wf.refs.some((r) => !r.optional && !(item && r.id === firstFrame?.id))) {
-      return setNote('This workflow needs reference files. Add them on the Create page.');
+      return setNote('This model needs reference files. Add them on the Create page.');
     }
     const hits = warningsOf({ ...form, clips: 1 });
     if (
@@ -162,6 +181,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       onQueued();
     } catch (e) {
       setNote((e as Error).message);
+      setStopped(limitStopOf(e));
     }
     setSending(false);
   };
@@ -181,7 +201,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         <select value={String(current)} onChange={(e) => onPick(e.target.value)}>
           {choices.map((c) => (
             <option key={String(c.id)} value={String(c.id)}>
-              {c.label + (prices[String(c.id)] != null ? ` · ${prices[String(c.id)]} cr` : '')}
+              {c.label + (prices[String(c.id)] != null ? ` · ${shownCredits(prices[String(c.id)])} cr` : '')}
             </option>
           ))}
         </select>
@@ -192,9 +212,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   // The Workflow cell: every model, each a workflow of its own.
   const cells = [
     catalog.length > 0 && (
-      <label key="Workflow" className={css('cell')}>
-        <span>Workflow</span>
+      <label key="Workflow" className={css('cell model')}>
+        <span>Model</span>
         <select
+          ref={modelBox}
           value={form ? form.wf.id : ''}
           onChange={(e) => e.target.value && void select(e.target.value).catch((err: Error) => setNote(err.message))}
         >
@@ -215,7 +236,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   if (form) {
     const wf = form.wf;
     const set = (patch: Partial<JobForm>) => setForm({ ...form, ...patch });
-    const sizes = wf.resolutions.map((r) => ({ id: r, label: String(r) }));
+    const sizes = wf.resolutions.map((r) => ({ id: r, label: r + 'p' }));
     if (wf.size) {
       cells.push(cell('Resolution', sizes, form.resolution, (r) => set({ resolution: Number(r) }), 'resolution'));
       cells.push(
@@ -240,7 +261,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       );
     const dur = byRole(wf, 'duration');
     if (dur) {
-      const lengths = lengthChoices(Number(form.values[dur.id]));
+      const lengths = lengthChoices(Number(form.values[dur.id]), wf.seconds);
       cells.push(
         cell(
           'Length',
@@ -301,10 +322,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           onClick={() => void generate()}
         >
           <span>{sending ? 'Sending…' : 'Generate'}</span>
-          <span className="cost">{quote ? creditsText(quote.credits) : ''}</span>
+          <span className="cost">{quote ? priceWords(quote) : ''}</span>
         </button>
       </div>
-      <p className="error notice">{note}</p>
+      <p className="error notice">
+        {note}{' '}
+        <AskForMore
+          stop={!note ? null : (stopped ?? (quote && note === priceProblem(quote) ? quoteStop(quote) : null))}
+        />
+      </p>
     </div>
   );
 });

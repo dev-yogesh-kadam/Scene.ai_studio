@@ -1,0 +1,190 @@
+/* The shared video's player (Player.tsx): the picture on the media ground, the controls under it. */
+.player {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 200px;
+  border-radius: var(--radius-media);
+  overflow: hidden;
+  background: var(--media-ground);
+}
+.stage video {
+  display: block;
+  width: 100%;
+  max-height: min(72vh, 900px);
+  object-fit: contain;
+  background: var(--media-ground);
+  cursor: pointer;
+}
+.portrait video {
+  width: auto;
+  max-width: 100%;
+  max-height: min(80vh, 960px);
+}
+.audio {
+  min-height: 0;
+  padding: 24px 16px;
+}
+.audio audio {
+  width: 100%;
+}
+.big {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--scrim);
+  color: var(--on-media);
+  cursor: pointer;
+}
+.big :global(.icon) {
+  width: 30px;
+  height: 30px;
+}
+.big:focus-visible,
+.btn:focus-visible,
+.timeline:focus-visible,
+.volume:focus-visible,
+.speed:focus-visible {
+  outline: var(--ring);
+  outline-offset: 2px;
+}
+/* loading: the studio's one spinner (States.tsx), white, in the middle of the picture */
+.spin {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  margin: -15px 0 0 -15px;
+  color: var(--on-media);
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+.failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: var(--on-media);
+  background: var(--scrim);
+}
+.failed p {
+  margin: 0;
+  max-width: 36ch;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+}
+.btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.btn:hover {
+  background: var(--hover);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.timeline {
+  position: relative;
+  flex: 1 1 160px;
+  min-width: 120px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+  border-radius: 6px;
+}
+.track {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.done {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+}
+.knob {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: var(--shadow-s);
+  transition: scale var(--quick-ms) var(--quick);
+}
+.timeline:hover .knob,
+.dragging .knob {
+  scale: 1.2;
+}
+.volume {
+  width: 84px;
+  accent-color: var(--accent);
+}
+.speed {
+  width: auto;
+  min-width: 64px;
+  height: 34px;
+  padding: 0 8px;
+}
+/* Full screen: the picture fills the screen above its controls. */
+.player:fullscreen {
+  grid-template-rows: minmax(0, 1fr) auto;
+  padding: 12px;
+  background: var(--media-ground);
+}
+.player:fullscreen .stage {
+  min-height: 0;
+  border-radius: 0;
+}
+.player:fullscreen .stage video {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+}
+@media (max-width: 560px) {
+  .volume {
+    display: none;
+  }
+}

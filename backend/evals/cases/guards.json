@@ -45,7 +45,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -99,7 +99,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -139,7 +139,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -268,7 +268,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -311,7 +311,7 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
@@ -357,13 +357,13 @@
     },
     "claims_making": true,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {
    "schema": true,
-   "status": 400,
-   "error_has": "no credits left"
+   "status": 402,
+   "error_has": "has 0 credits left"
   }
  },
  {
@@ -389,7 +389,7 @@
     },
     "claims_making": false,
     "wants_sound": false,
-    "go_ahead": false
+    "go_ahead": false, "more_to_make": false
    }
   ],
   "expect": {

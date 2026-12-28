@@ -4,6 +4,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -42,6 +43,9 @@ def _claude_fresh():
     _claude.RUN_WITH = ()
     _claude.CONNECTION = dict(_CLAUDE_CONNECTION)
     _claude.GUARD = None
+    _claude.PAYER_CHECK = None   # create_app sets it (payer.install)
+    _claude.PICK = None   # create_app sets it (claude_accounts.for_work); a test with no app runs on CONNECTION
+    _claude.SPEND = None   # create_app sets it (claude_takeover.Spending)
     _claude.RUNNING.clear()
     _claude_connection._versions.clear()
     _claude_connection._signins.clear()
@@ -51,6 +55,32 @@ def _claude_fresh():
     _claude.held.clear()
     _claude._slots_of.clear()
     _claude.gate = None   # made again inside the next test's own event loop
+
+
+# Credits belong to organizations since Task 5, and a new one starts at 0: only a Studio admin adds credits. The tests
+# written before (when every account started with 500 credits, signup_credits) make things in an organization of their
+# own: it starts with TEST_ORG_CREDITS, given as a Studio admin would (an "admin grant" event, so its balance is still
+# the sum of its events). A test marked `unfunded` gets organizations at 0, as on a real studio.
+TEST_ORG_CREDITS = 500
+
+
+@pytest.fixture(autouse=True)
+def funded_orgs(request, monkeypatch):
+    if request.node.get_closest_marker("unfunded"):
+        return
+    import time as _time
+    from scene import orgs
+    from scene.db import as_everyone
+    made = orgs.create
+
+    def create(db, user, name):
+        org = made(db, user, name)
+        with db.transaction(), as_everyone():
+            db.run("UPDATE organizations SET credits = credits + ? WHERE id = ?", (TEST_ORG_CREDITS, org["id"]))
+            db.run("INSERT INTO credit_events (user_id, amount, reason, note, created, org_id) VALUES (?, ?, 'admin grant', 'tests', ?, ?)",
+                   (user["id"], TEST_ORG_CREDITS, _time.time(), org["id"]))
+        return dict(org, credits=org["credits"] + TEST_ORG_CREDITS)
+    monkeypatch.setattr(orgs, "create", create)
 
 
 @pytest.fixture(autouse=True)
@@ -131,6 +161,9 @@ def empty_postgres():
             conn.execute("DROP SCHEMA public CASCADE")
             conn.execute("CREATE SCHEMA public")
         schema.upgrade(POSTGRES)
+        import fake_models   # the fake model provider's kind, which only the tests' database allows
+        with psycopg.connect(POSTGRES, autocommit=True) as conn:
+            fake_models.allow_kind(conn)
         _migrated.append(True)
     with psycopg.connect(POSTGRES, autocommit=True) as conn:
         tables = [r[0] for r in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
@@ -154,6 +187,60 @@ def database():
     db = Database(POSTGRES)
     yield db
     db.close()
+
+
+# Work that costs is made only in a project of an organization (8-organization-credits-only.md, section 1): the
+# server refuses the agent, plans and motion graphics with no project (409). The page always sends them a project: the
+# one open, or, on the canvas of work in no project, the person's Quick creations ("Open Quick creations"). The agent
+# tests written before organizations send none. A module of them opts in to `in_quick` (pytestmark), and its client then
+# sends the signed-in person's Quick creations, in the organization they own, as the project of those requests when
+# they name none. Nothing is moved or rewritten: what such a test makes for the agent it makes in that project
+# (orgs_help.quick_id). A request that names a project (0 too) is sent as it is. Everything else is untouched.
+QUICK_PATHS = ("/api/agent/plan", "/api/agent/plans", "/api/agent/compact", "/api/agent/session/compact",
+               "/api/agent/storyboard", "/api/agent/animate", "/api/motion/render", "/api/motion/scenes")
+QUICK_READS = ("/api/agent/turns",)   # the page asks for a tab's open turn with the project it shows
+
+
+def quick_of(test_client):
+    """The signed-in person's Quick creations project (made on first use) in the one organization they own. Raises when
+    there is none to use: no organization, several, or an answer that is not 200."""
+    found = test_client.get("/api/orgs")
+    assert found.status_code == 200, found.text
+    owned = [o for o in found.json()["orgs"] if o["role"] == "owner"]
+    if len(owned) != 1:
+        raise AssertionError("in_quick: the signed-in person owns {} organizations; it needs exactly one".format(len(owned)))
+    made = test_client.post("/api/orgs/{}/quick".format(owned[0]["ref"]))
+    assert made.status_code == 200, made.text
+    return made.json()["id"]
+
+
+def in_quick_creations(test_client):
+    """The test client sends Quick creations as the project of the agent's, a plan's and motion graphics' requests
+    that name none (QUICK_PATHS), and of a turn's read (QUICK_READS), as the page does."""
+    post, get = test_client.post, test_client.get
+
+    def posting(url, *args, **kwargs):
+        body = kwargs.get("json")
+        if str(url).split("?")[0] in QUICK_PATHS and isinstance(body, dict) and "project_id" not in body:
+            kwargs["json"] = dict(body, project_id=quick_of(test_client))
+        return post(url, *args, **kwargs)
+
+    def getting(url, *args, **kwargs):
+        params = kwargs.get("params")
+        if str(url) in QUICK_READS and not (params and "project_id" in params):
+            kwargs["params"] = dict(params or {}, project_id=quick_of(test_client))
+        return get(url, *args, **kwargs)
+    test_client.post, test_client.get = posting, getting
+    return test_client
+
+
+@pytest.fixture
+def in_quick(request):
+    """Opt in (pytestmark = pytest.mark.usefixtures("in_quick")): the module's tests that use the app's client send
+    their agent requests to Quick creations. A test with no client is left as it is (no app is made for it)."""
+    if "client" in request.fixturenames:
+        return in_quick_creations(request.getfixturevalue("client"))
+    return None
 
 
 TEST_CLAUDE = {"id": "claude", "name": "Claude", "url": "claude-code", "key": "", "models": ["sonnet", "haiku"], "only": "",
@@ -195,8 +282,10 @@ def chat_session(agent):
             if name == "check_shots":
                 call["steps"] = asked.get("steps") if isinstance(asked.get("steps"), list) else []
             chars = result_chars(name) if callable(result_chars) else result_chars
-            messages += [{"role": "assistant", "content": json.dumps(dict(call, tool=name), ensure_ascii=False)},
-                         {"role": "user", "content": "Result of {}:\n{}".format(name, agent_module.fit_result(result, chars, name))}]
+            told_back = {"role": "user", "content": "Result of {}:\n{}".format(name, agent_module.fit_result(str(result), chars, name))}
+            if getattr(result, "pictures", None):   # sight.Seen: the session is shown the pictures too; kept here by their notes
+                told_back["pictures"] = result.notes()
+            messages += [{"role": "assistant", "content": json.dumps(dict(call, tool=name), ensure_ascii=False)}, told_back]
         # its turns ran out while it was still working: it is asked to answer now
         asked = await agent.chat(messages + [{"role": "user", "content": finish_now}], schema, model=model, thread=thread)
         agent_module.add_tokens(tokens, asked.get("_usage"))
@@ -240,13 +329,18 @@ def built(folder):
     return folder
 
 
+def no_real_slack(request):
+    raise AssertionError("A test tried to reach Slack: {} {}".format(request.method, request.url.path))
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "no_models: the test studio is given no provider (the test adds its own)")
+    config.addinivalue_line("markers", "unfunded: organizations start at 0 credits, as on a real studio (funded_orgs)")
 
 
 @pytest.fixture
 def client(tmp_path, request):
-    """The app with empty storage, its models from a fake Scene provider (studio_models.py: `client.provider` is the
+    """The app with empty storage, its models from a fake model provider (studio_models.py: `client.provider` is the
     fake, its `calls` what was asked). A test marked no_models gets none: it adds its own provider."""
     empty_postgres()
     # Claude Code is never run by a test: the real one is switched off, and the agent is given a Claude of its own
@@ -254,18 +348,20 @@ def client(tmp_path, request):
     # model). It reaches Claude by an API key (with none): a studio open to other users, as most tests need (sign-up
     # open, the agent for everyone); Claude on this PC, a personal subscription, is test_claude_local.py's.
     settings = Settings(database_url=POSTGRES, database_loop_guard=LOOP_GUARD, claude_models="off", claude_connection="api_key",
-                        storage_dir=str(tmp_path), allow_signup=True, signup_credits=500, first_account_local=False,
-                        web_dist_dir=str(built(tmp_path / "web")), local_tools_python=str(tmp_path / "no-local-tools" / "python.exe"))
+                        storage_dir=str(tmp_path), allow_signup=True, first_account_local=False,
+                        web_dist_dir=str(built(tmp_path / "web")))
     from scene import claude
     with TestClient(create_app(settings)) as test_client:
         with_claude(test_client.app.state.agent)
         # Claude's live session is played by the agent's chat, which each test fakes (chat_session)
         live, claude.converse = claude.converse, chat_session(test_client.app.state.agent)
-        # The models: a fake Scene provider's (studio_models.py), as Studio_automation's would be.
+        # The models: a fake model provider's (studio_models.py).
         import studio_models
         test_client.provider = None if request.node.get_closest_marker("no_models") else studio_models.install(test_client.app.state)
         # The admin console: a site of its own beside the studio, with its own sign-in and cookie (test_api.console).
         test_client.console = TestClient(test_client.app.state.console)
+        # Slack: never the real one. Every request to it is refused here; test_bug_reports gives its own fake.
+        test_client.app.state.slack_transport = httpx.MockTransport(no_real_slack)
         try:
             yield test_client
         finally:

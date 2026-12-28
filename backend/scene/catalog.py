@@ -1,6 +1,6 @@
 """The workflow catalog: every model the studio offers, as a workflow (providers/workflows.py). A model is offered by a
-provider whose key has it: a Scene provider over the v1 contract (Studio_automation), or On this PC (the studio's own
-tools). Its id is "<folder>/@<model id>" ("video/@seedance_2_5", "audio/@transcribe").
+provider whose key has it (a kind in providers/base.MODEL_KINDS). Its id is "<folder>/@<model id>"
+("video/@seedance_2_5", "audio/@transcribe").
 
 The studio once ran ComfyUI workflow files from workflows/<kind>/; they are kept in workflows/archive/ and never read."""
 
@@ -37,10 +37,13 @@ class Catalog:
         if self.providers is not None and self.is_provider(workflow_id):
             await self.providers.refresh()
             wf = self.providers.get(workflow_id)
+            if wf is None:   # the list in hand may be older than the keys' (read while one was re-checked): read again once
+                await self.providers.refresh(force=True)
+                wf = self.providers.get(workflow_id)
             if wf is not None:
                 return wf
             raise workflows.WorkflowError("{} is not offered now: no provider key in use has it.".format(workflow_id))
-        raise workflows.WorkflowError("There is no workflow named '{}': the studio's models come from its providers "
+        raise workflows.WorkflowError("There is no model named '{}': the studio's models come from its providers "
                                       "(Servers & APIs → Providers).".format(workflow_id))
 
     async def listing(self):
@@ -56,8 +59,10 @@ class Catalog:
             listed = profile.get("refs") if isinstance(profile.get("refs"), dict) else {}
             mark = marked.get(workflow_id) or {}
             items.append({"id": workflow_id, "kind": workflow_id.split("/", 1)[0], "title": profile["title"],
-                          "description": profile.get("description", ""), "source": "generation", "provider": True,
+                          "description": profile.get("description", ""),
+                          "source": "comfyui" if profile["provider"].get("comfy") else "generation", "provider": True,
                           "model": profile["provider"]["model"],
+                          "license": str(profile.get("license") or ""), "license_note": str(profile.get("license_note") or ""),
                           "picture_refs": int(listed.get("max", 0)) + len([r for r in profile.get("optional_refs", [])
                                                                            + profile.get("required_refs", []) if r.endswith(":image")]),
                           **facts(profile), "featured": bool(mark.get("featured")), "new": bool(mark.get("new"))})

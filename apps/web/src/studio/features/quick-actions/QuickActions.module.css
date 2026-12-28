@@ -64,9 +64,9 @@
   color: var(--text);
   text-align: left;
   transition:
-    background 0.2s var(--ease),
-    box-shadow 0.2s var(--ease),
-    transform 0.2s var(--ease);
+    background var(--quick-ms) var(--quick),
+    box-shadow var(--quick-ms) var(--quick),
+    transform var(--quick-ms) var(--quick);
 }
 .quick-action > svg {
   width: 30px;
@@ -93,7 +93,7 @@
     0 0 0 1px var(--line-strong);
 }
 .quick-action:active {
-  transform: scale(0.98);
+  transform: scale(var(--press));
 }
 .quick-action:disabled {
   cursor: default;
@@ -133,8 +133,8 @@
   background: none;
   color: var(--muted);
   transition:
-    border-color 0.2s var(--ease),
-    background 0.2s var(--ease);
+    border-color var(--quick-ms) var(--quick),
+    background var(--quick-ms) var(--quick);
 }
 .slot-box:hover,
 .slot-box.over {
@@ -210,27 +210,27 @@
   position: absolute;
   top: 5px;
   right: 5px;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid var(--media-line);
   border-radius: 50%;
-  background: rgba(10, 10, 12, 0.78);
-  color: #fff;
+  background: var(--media-chip-strong);
+  color: var(--on-media);
   font: 500 17px/1 var(--sans);
   cursor: pointer;
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--depth-raised);
   transition:
-    background 0.15s var(--ease),
-    transform 0.15s var(--ease);
+    background var(--quick-ms) var(--quick),
+    transform var(--quick-ms) var(--quick);
 }
 .slot-clear:hover,
 .slot-clear:focus-visible {
-  background: var(--bad);
+  background: var(--bad-fill);
   border-color: transparent;
   transform: scale(1.08);
 }
@@ -300,16 +300,17 @@ a.opt {
 
 .quick-action {
   transition:
-    background 0.2s var(--ease),
-    translate 0.25s var(--ease-out),
-    box-shadow 0.25s var(--ease-out);
+    background var(--quick-ms) var(--quick),
+    translate var(--quick-ms) var(--quick),
+    box-shadow var(--quick-ms) var(--quick),
+    transform var(--quick-ms) var(--quick);
 }
 .quick-action:hover {
   translate: 0 -2px;
   box-shadow:
     var(--sheen),
     0 0 0 1px var(--line-strong),
-    0 14px 28px -16px rgba(0, 0, 0, 0.7);
+    var(--depth-raised);
 }
 .quick-foot .generate {
   height: 44px;

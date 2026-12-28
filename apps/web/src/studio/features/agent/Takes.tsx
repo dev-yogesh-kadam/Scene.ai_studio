@@ -3,6 +3,7 @@
 // is chosen.
 
 import { Icon } from '../../../common/components/Icon/Icon';
+import { shownCredits } from '../../../common/format';
 import { Still } from '../../../common/components/Still';
 import { cx } from '../../../common/cx';
 import { approve } from './actions';
@@ -11,7 +12,7 @@ import { Fold } from './Fold';
 import { Tags } from './PlanStep';
 import { Grid } from './ResultGrid';
 import { CheckLine, ReviewNote } from './Review';
-import { takesOf } from './shots';
+import { modelName, takesOf } from './shots';
 import { Foot, Head, Keyframes, ResultMedia, RollBar, TakePick, progressOf } from './TakeParts';
 import type { Run, Step } from './types';
 import s from './Results.module.css';
@@ -87,7 +88,7 @@ function ResultBlock({ chat, run, step }: { chat: AgentChat; run: Run; step: Ste
         name={KIND_NAMES[kind]}
         done={p.state === 'done' ? 1 : 0}
         of={1}
-        model={step.workflow_title || step.name}
+        model={modelName(step) || step.name}
       />
       <Information chat={chat} step={step} />
       <div className={s['result-name']}>{step.name}</div>
@@ -104,7 +105,7 @@ function ResultBlock({ chat, run, step }: { chat: AgentChat; run: Run; step: Ste
           >
             Try again
           </button>
-          <span className={css('slate-text')}>{`${step.credits || 0} cr`}</span>
+          <span className={css('slate-text')}>{`${shownCredits(step.credits)} cr`}</span>
         </div>
       )}
       <Keyframes chat={chat} take={step} step={step} />

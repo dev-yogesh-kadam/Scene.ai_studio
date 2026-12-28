@@ -2,6 +2,57 @@
 .wide {
   grid-column: 1 / -1;
 }
+/* Nothing here: an icon in a soft circle, one line, one action (the dashed frame it had looked like a broken picture). */
+.mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--muted);
+}
+.mark :global(.icon) {
+  width: 20px;
+  height: 20px;
+}
+.line {
+  max-width: 60ch;
+  color: var(--muted);
+}
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+/* The one spinner: a ring, a quarter of it in the colour of the words around it. */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: var(--spin-size, 16px);
+  height: var(--spin-size, 16px);
+  border-radius: 50%;
+  border: max(1.5px, calc(var(--spin-size, 16px) / 9)) solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: spin 0.9s linear infinite;
+}
+:root[data-motion='calm'] .spinner {
+  animation: none;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* "Loading…" with the spinner before it, quiet. */
+.loading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  color: var(--muted);
+  font: var(--t-body);
+}
 .again {
   margin-left: 10px;
 }
@@ -16,7 +67,9 @@
 .tile {
   aspect-ratio: 4 / 3;
 }
-.line {
+/* a skeleton's grey line; its own name: the empty state's words are .line, and a second .line made them 44px high,
+   so a longer text ran out under the button (Task 29, Fix 12) */
+.bone-line {
   height: 44px;
   grid-column: 1 / -1;
 }

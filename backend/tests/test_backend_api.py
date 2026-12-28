@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from test_mobile_api import ADA, item, signed_in
+from test_retries_sharing import ADA, item, signed_in
 from test_plans import step
 
 BOB = {"email": "bob@example.com", "password": "correct horse"}
@@ -24,7 +24,7 @@ def test_the_share_page_takes_its_look_from_a_file_the_policy_allows(client):
     assert "style-src 'self'" in page.headers["content-security-policy"]   # the policy that dropped the inline <style>
     css = client.get("/s/share.css")
     assert css.status_code == 200 and css.headers["content-type"].startswith("text/css")
-    assert "video,img{" in css.text and "{{" not in css.text
+    assert ".player video {" in css.text and "{{" not in css.text   # the player's look (a file of its own since Task 3)
 
 
 # ---------------------------------------------------------------- one user never reaches another's things
@@ -37,7 +37,7 @@ def _adas_things(client):
     made = item(client, ada["id"], "Fox")
     client.app.state.db.run("UPDATE generations SET project_id = ? WHERE id = ?", (project, made))
     entry = client.post("/api/kit", json={"project_id": project, "text": "Fade in.", "name": "Script"}).json()["id"]
-    plan = client.post("/api/agent/plans", json={"steps": [step("one")]}).json()["id"]
+    plan = client.post("/api/agent/plans", json={"steps": [step("one")], "project_id": project}).json()["id"]   # in her project
     assert client.put("/api/boards/canvas", json={"project": project, "data": {"ada": 1}}).json() == {"ok": True}
     assert client.put("/api/boards/agent-t1", json={"project": project, "data": {"runs": [{"instruction": "ada's"}]}}).json() == {"ok": True}
     assert client.put("/api/runs/run1/state", json={"path": "/secret", "value": "ada's"}).status_code == 200
@@ -60,9 +60,9 @@ def test_a_stranger_can_neither_read_nor_change_anything_of_anothers(client):
         ("get", "/api/library/{}".format(i)), ("get", "/api/library/{}/file".format(i)), ("get", "/api/library/{}/poster".format(i)),
         ("put", "/api/library/{}".format(i), {"name": "Bob's now"}), ("delete", "/api/library/{}".format(i)),
         ("post", "/api/library/{}/reference".format(i)), ("post", "/api/library/{}/share".format(i)),
-        ("delete", "/api/library/{}/share".format(i)), ("get", "/api/mobile/library/{}".format(i)),
-        ("get", "/api/library?project={}".format(p)), ("get", "/api/mobile/library?project={}".format(p)),
-        ("get", "/api/mobile/modules/{}".format(p)), ("get", "/api/library/placement?project={}".format(p)),
+        ("delete", "/api/library/{}/share".format(i)),
+        ("get", "/api/library?project={}".format(p)),
+        ("get", "/api/library/placement?project={}".format(p)),
         ("get", "/api/kit?project={}".format(p)), ("get", "/api/kit/{}/file".format(e)),
         ("put", "/api/kit/{}".format(e), {"name": "Bob's now"}), ("delete", "/api/kit/{}".format(e)),
         ("post", "/api/kit/order", {"project_id": p, "ids": [e]}),

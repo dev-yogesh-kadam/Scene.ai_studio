@@ -1,13 +1,11 @@
-.asset-preview {
-  width: min(760px, calc(100vw - 32px));
-  padding: 0;
-  overflow: hidden;
-}
+/* A NeuralCore picture named in a reply, opened (size l, the one window layout). */
 .asset-preview-media {
   background: var(--media-ground);
   display: grid;
   place-items: center;
   max-height: 60vh;
+  border-radius: var(--radius-media);
+  overflow: hidden;
 }
 .asset-preview-media img,
 .asset-preview-media video {
@@ -18,12 +16,4 @@
 .asset-preview-media audio {
   width: calc(100% - 32px);
   margin: 24px 16px;
-}
-.asset-preview-words {
-  display: grid;
-  gap: 8px;
-  padding: 16px 20px 18px;
-}
-.asset-preview-words h2 {
-  margin: 0;
 }

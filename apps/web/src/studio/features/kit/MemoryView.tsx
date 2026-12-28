@@ -20,6 +20,7 @@ import {
   treeOf,
   type TreeState,
 } from './MemoryTree';
+import { Loading } from '../../../common/components/States';
 import s1 from './Kit.module.css';
 import s2 from './Kit2.module.css';
 
@@ -34,6 +35,7 @@ type CastProps = {
   onRemove: (entry: CastEntry) => void;
   onCard: (entry: CastEntry) => void;
   onMove: (entry: CastEntry, before: CastEntry | null) => void;
+  onNewer?: (entry: CastEntry, take: boolean) => Promise<unknown> | void;
 };
 
 export function ModuleMemory({
@@ -63,7 +65,7 @@ export function ModuleMemory({
       </div>
     );
   if (error) return <p className="error small">{error}</p>;
-  if (!memory) return <p className="small muted">Loading…</p>;
+  if (!memory) return <Loading />;
   const tree: TreeState = {
     open,
     toggle: (path) =>
@@ -102,7 +104,7 @@ export function ModuleMemory({
               shot that has a place for it.
             </p>
             {cast.tools}
-            {!entries && <p className="small muted">Loading…</p>}
+            {!entries && <Loading />}
             {entries && !all.length && (
               <p className="small muted">
                 Nothing yet. Add a character, a place or a prop with Add, or name one in a message to the agent:
@@ -116,6 +118,7 @@ export function ModuleMemory({
               onRemove={cast.onRemove}
               onCard={cast.onCard}
               onMove={cast.onMove}
+              onNewer={cast.onNewer}
             />
             {all.length > 0 && !cast.shown.length && <p className="small muted">Nothing matches.</p>}
           </div>
@@ -195,12 +198,12 @@ export function YouView({
   onForget: (key: string) => void;
 }) {
   if (error) return <p className="error small">{error}</p>;
-  if (!found) return <p className="small muted">Loading…</p>;
+  if (!found) return <Loading />;
   return (
     <>
       <p className={cx('small muted', s['memory-lead'])}>
-        What the agent remembers of you in this module: how you like to work here and what you keep using. Other
-        modules keep their own. It never overrides what you ask.
+        What the agent remembers of you in this module: how you like to work here and what you keep using. Other modules
+        keep their own. It never overrides what you ask.
       </p>
       {found.entries.length ? (
         <div className={s['mem-inner']}>

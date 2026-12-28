@@ -1,0 +1,119 @@
+/* One shared video's page (VideoPage.tsx): details on the left, the video and its controls on the right; on a phone
+   the video, its controls, then the details. */
+.page {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  grid-template-areas: 'details media';
+  align-items: start;
+  gap: 24px;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 24px;
+  box-sizing: border-box;
+}
+.media {
+  grid-area: media;
+  min-width: 0;
+}
+.details {
+  grid-area: details;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.placeholder {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-media);
+  background: var(--thumb);
+}
+.title {
+  margin: 0;
+  font: var(--t-title1);
+  line-height: 1.25;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+.fact {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 10px;
+}
+.fact dt {
+  color: var(--muted);
+}
+.fact dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.prompt {
+  display: grid;
+  gap: 6px;
+}
+.promptHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.promptHead h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.prompt p {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.back {
+  font-size: 13px;
+  color: var(--muted);
+  justify-self: start;
+}
+.picture {
+  display: block;
+  max-width: 100%;
+  max-height: 78vh;
+  margin: 0 auto;
+  border-radius: var(--radius-media);
+}
+.file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 24px;
+  border-radius: var(--radius-media);
+  background: var(--surface);
+  color: var(--text);
+}
+@media (max-width: 860px) {
+  .page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'media' 'details';
+    gap: 16px;
+    padding: 16px;
+  }
+}

@@ -1,0 +1,74 @@
+/* One media tile (Task 26, F3), for Projects, the Library and the agent's results: the picture has a radius of 12, a
+   hairline round it, and lifts 2 px on hover over --quick; the image itself never zooms; the title goes under it.
+   .host: the card around a tile, when hovering anywhere on the card lifts the picture (a project's name under it). */
+.tile {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-media);
+  box-shadow: 0 0 0 1px var(--line);
+  transition:
+    transform var(--quick-ms) var(--quick),
+    box-shadow var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick),
+    filter var(--quick-ms) var(--quick);
+}
+.tile:hover,
+.host:hover .tile,
+.tile:focus-visible {
+  transform: translateY(-2px);
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    var(--depth-raised);
+}
+:root[data-motion='calm'] .tile {
+  transform: none;
+}
+.title {
+  margin: 0;
+  font: var(--t-title3);
+  letter-spacing: -0.01em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A button over a picture, everywhere: a dark glass circle, white glyph. .flat: in the canvas world, the same circle
+   without the blur (C1: it would blur at every frame while the canvas pans). */
+.over {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--media-line);
+  border-radius: 50%;
+  background: var(--media-chip);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+  color: var(--on-media);
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    transform var(--quick-ms) var(--quick);
+}
+.over:hover {
+  background: var(--media-chip-strong);
+  color: var(--on-media);
+}
+.over:active {
+  transform: scale(var(--press));
+}
+.over :global(.icon),
+.over > svg {
+  width: 16px;
+  height: 16px;
+}
+.over.flat {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--media-chip);
+}
+.over.flat:hover {
+  background: var(--media-chip-strong);
+}

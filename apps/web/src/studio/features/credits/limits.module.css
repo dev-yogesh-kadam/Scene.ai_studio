@@ -1,0 +1,67 @@
+/* A module's or a project's credit limit (limits.tsx): a thin bar with its words. */
+.bar {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.state {
+  font-weight: 600;
+}
+.track {
+  display: block;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.bar[data-state='almost'] .fill {
+  background: var(--warn);
+}
+.bar[data-state='almost'] .state {
+  color: var(--warn);
+}
+.bar[data-state='reached'] .fill {
+  background: var(--bad);
+}
+.bar[data-state='reached'] .state {
+  color: var(--bad);
+}
+
+/* Task 29: my own daily and monthly limits (myLimits.tsx), in the balance panel and on Plan and credits */
+.periods {
+  display: grid;
+  gap: var(--sp-3);
+}
+.period {
+  gap: var(--sp-1);
+}
+.periodHead,
+.periodFoot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--sp-3);
+}
+.periodHead {
+  font: var(--t-body);
+  color: var(--text);
+}
+.periodHead > span {
+  font-variant-numeric: tabular-nums;
+}
+.periodFoot {
+  color: var(--muted);
+  font: var(--t-callout);
+  font-weight: 400;
+}

@@ -24,9 +24,13 @@ def test_every_video_model_in_the_table_has_its_prompter_and_chain_only_where_v2
         assert found and found["craft"] and found["id"] == skills.canonical(prompter), prompter
         ids = re.findall(r"`([\w.]+)`", models)
         assert all(i in found["text"] for i in ids[:1]), (prompter, ids)
-        assert ("Chain" in methods) == (ids[0] in ("seedance_2_5", "wan_3_0")), (ids, methods)
+        # Seedance takes no reference video on the studio's route (OpenRouter): Chain only on Wan 3 (24 December)
+        assert ("Chain" in methods) == (ids[0] == "wan_3_0"), (ids, methods)
     for sid in ("seedance-2-5-shots", "seedance-2-shots", "wan-3-shots"):
-        assert "## Studio: " in skills.find(sid)["text"] and "reference audio slot" in skills.find(sid)["text"]
+        assert "## Studio: " in skills.find(sid)["text"]
+    assert "reference audio slot" in skills.find("wan-3-shots")["text"]
+    for sid in ("seedance-2-5-shots", "seedance-2-shots"):   # no reference sound or video on Seedance here
+        assert "No reference sound here" in skills.find(sid)["text"] and "No reference video here" in skills.find(sid)["text"]
 
 
 SEEDANCE = {"model_id": "seedance_x", "name": "Seedance X", "capability": "text_to_video", "best_for": "",

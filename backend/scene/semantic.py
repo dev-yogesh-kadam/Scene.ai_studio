@@ -18,6 +18,7 @@ import re
 import httpx
 
 DIMENSIONS = 1024
+UNATTENDED = "unattended_paid_calls"   # "on": the background fill may call a paid embedding API (closed by default)
 BATCH = 32   # items embedded in one call
 
 
@@ -105,7 +106,11 @@ def _vector(values):
 
 
 def fill(db, embedder, most=BATCH):
-    """Embed up to `most` items and entries that have no vector of this model, or whose words changed. Returns how many."""
+    """Embed up to `most` items and entries that have no vector of this model, or whose words changed. Returns how many.
+    A paid embedding API called with no person behind it is closed (payer.py, Task 5): it runs only once a Studio admin
+    opened it (the setting UNATTENDED, "on"). The tests' "fake" embeddings cost nothing."""
+    if embedder.provider != "fake" and db.setting(UNATTENDED, "") != "on":
+        return 0
     todo = []
     for row in db.all(
             "SELECT g.id, g.user_id, g.name, g.summary, g.settings, g.about, g.facts, e.digest FROM generations g "

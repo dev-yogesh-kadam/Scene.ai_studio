@@ -1,13 +1,13 @@
 """Public ids: what a link shows for a project, a module, an agent tab or a Claude session, in place of the database's
 own numbers. A prefix says what the id is ("PRJ" a project, "MOD" a module, "AGT" an agent tab, "SES" a Claude
-session), and random letters after it make it its own: PRJ7fK2mQ9xLt4wA."""
+session, "ORG" an organization), and random letters after it make it its own: PRJ7fK2mQ9xLt4wA."""
 
 import secrets
 import string
 
 ALPHABET = string.ascii_letters + string.digits
 SIZE = 13
-PROJECT, MODULE, AGENT, SESSION = "PRJ", "MOD", "AGT", "SES"
+PROJECT, MODULE, AGENT, SESSION, ORG = "PRJ", "MOD", "AGT", "SES", "ORG"
 
 
 def new(prefix):

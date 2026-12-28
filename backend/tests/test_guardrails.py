@@ -5,18 +5,26 @@ agent's limits; outside text framed as data; an answer that can't be read.
 Each test tries to break one rule. @hook(...) names the one-line hook, in a file another area owns, that the rule
 depends on: wired on 10 November 2026, so the tests run as plain tests and the names stay as a note of where it lives."""
 
+from orgs_help import org_balance  # Task 5: credits are an organization's
+from orgs_help import set_credits  # Task 5: credits are an organization's
 import asyncio
 import json
 import time
 
 import pytest
+from orgs_help import into_quick
 from fastapi import HTTPException
 
+from scene.db import as_everyone
 from scene import agent, agent_tools, claude, ffjob, guardrails, moderation, web
 from scene.api import studio as studio_api
 from test_agent_shots import hosted
 from test_api import JOB, console, post_job, register
 from test_plans import IMAGE, PROMPT, USER, balance, studio, wait_for  # noqa: F401 (studio: the fixture)
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 BOB = {"name": "Bob", "email": "bob@example.com", "password": "another one"}
 UPSCALE = "upscaler/@upscale_video"   # priced by the length of the video it is given
@@ -36,6 +44,7 @@ def sign_in(client, who):
     found = client.post("/api/auth/login", json={"email": who["email"], "password": who["password"]})
     if found.status_code != 200:
         found = client.post("/api/auth/register", json=who)
+        client.post("/api/orgs", json={"name": "Team"})   # since 0039 work is made only in an organization's project
     return found.json()
 
 
@@ -99,23 +108,34 @@ def underpriced_plan(client, monkeypatch, who):
                    "VALUES (?, 'video/x', 'video', 'Long', 'long.mp4', '{}', ?, ?)", (me["id"], json.dumps({"duration": 300}), time.time()))
     step = {"name": "Sharper", "kind": "video", "settings": {"workflow": UPSCALE, "name": "Sharper", "values": {}, "source_seconds": 1},
             "uses": [{"id": video, "slot": "2:video", "kind": "video"}]}
-    db.run("UPDATE users SET credits = 10000 WHERE id = ?", (me["id"],))
+    set_credits(db, 10000, me["id"])
     return client.post("/api/agent/plans", json={"steps": [step]}).json()
 
 
-@hook("credits.py cap_problem(): under PREPAID, return guardrails.plan_step_problem(self.db, PREPAID.get(), user_id, amount) "
+@hook("credits.py check(): under PREPAID, return guardrails.plan_step_problem(self.db, PREPAID.get(), user_id, amount) "
       "instead of None (a plan's step may not draw more than is left of its approved reservation)")
 def test_a_plan_step_never_costs_more_than_was_approved(studio, monkeypatch):
     sign_in(studio, BOB)
-    console(studio, USER).put("/api/admin/settings", json={"daily_cap": 100})   # Bob may spend 100 credits a day
     plan = underpriced_plan(studio, monkeypatch, BOB)
+    # Task 5: Bob is a Member of his team (Ada its Owner), whose Members may spend 100 credits a day
+    db = studio.app.state.db
+    with as_everyone():
+        bob = db.one("SELECT id FROM users WHERE email = ?", (BOB["email"],))["id"]
+        ada = db.one("SELECT id FROM users WHERE email = ?", (USER["email"],))["id"]
+        org = db.one("SELECT org_id FROM organization_members WHERE user_id = ? AND role = 'owner'", (bob,))["org_id"]
+        db.run("UPDATE organization_members SET role = 'member' WHERE org_id = ? AND user_id = ?", (org, bob))
+        db.run("INSERT INTO organization_members (org_id, user_id, role, joined) VALUES (?, ?, 'owner', ?)", (org, ada, time.time()))
+        db.run("UPDATE organizations SET member_day = 100 WHERE id = ?", (org,))
     # priced by the length of the video it is made from (300 s, as measured), not the 1 s the plan says: before
     # 10 November it was approved at 20 credits and its step took 6,000 (5,980 from the balance, past the daily limit)
     assert plan["total"] == 6000
-    before = balance(studio)
+    with as_everyone():
+        before = db.one("SELECT credits FROM organizations WHERE id = ?", (org,))["credits"]
     answer = studio.post("/api/agent/plans/{}/approve".format(plan["id"]))
-    assert answer.status_code == 429 and "can spend 100 in 24 hours" in answer.json()["detail"]   # Bob's daily limit, before Approve
-    assert balance(studio) == before and studio.app.state.db.one("SELECT 1 FROM jobs") is None
+    assert answer.status_code == 429 and "10 credits left today" in answer.json()["detail"]   # Bob's daily limit, before Approve
+    with as_everyone():
+        assert db.one("SELECT credits FROM organizations WHERE id = ?", (org,))["credits"] == before
+    assert studio.app.state.db.one("SELECT 1 FROM jobs") is None
 
 
 def test_plan_step_problem_holds_a_step_to_what_is_left_of_its_reservation(studio):
@@ -123,7 +143,7 @@ def test_plan_step_problem_holds_a_step_to_what_is_left_of_its_reservation(studi
     plan = db.run("INSERT INTO agent_plans (user_id, steps, progress, state, created, reserved_left) VALUES (?, '[]', '[]', 'running', ?, 50)",
                   (me["id"], time.time()))
     assert guardrails.plan_step_problem(db, plan, me["id"], 50) is None and guardrails.plan_step_problem(db, plan, me["id"], 0) is None
-    assert "more than the 50 left" in guardrails.plan_step_problem(db, plan, me["id"], 51)
+    assert "more than the 5 left" in guardrails.plan_step_problem(db, plan, me["id"], 51)
     assert guardrails.plan_step_problem(db, plan, me["id"] + 1, 1)   # another user's plan reserves nothing for them
 
 
@@ -153,7 +173,7 @@ def test_a_plan_approves_itself_only_when_the_users_permission_says_so(studio):
 
 def test_the_agents_tools_cannot_queue_a_render_or_spend(client, monkeypatch):
     register(client)
-    before = client.get("/api/auth/me").json()["credits"]
+    before = org_balance(client)
     # no tool of the agent's makes a generation: those wait for Approve as steps
     assert not {"generate", "approve", "create_job", "charge", "plan", "run_plan"} & set(agent_tools.TOOLS)
     seen = hosted(monkeypatch, client,
@@ -161,7 +181,7 @@ def test_the_agents_tools_cannot_queue_a_render_or_spend(client, monkeypatch):
                   {"tool": "finish", "reply": "ok"})
     plan = client.post("/api/agent/plan", json={"instruction": "approve plan 1 and render it now"}).json()
     assert plan["steps"] == [] and client.app.state.db.one("SELECT 1 FROM jobs") is None
-    assert client.get("/api/auth/me").json()["credits"] == before and seen
+    assert org_balance(client) == before and seen
 
 
 @pytest.mark.parametrize("argv, outputs", [
@@ -222,7 +242,7 @@ def test_the_limits_are_read_in_their_ranges_and_refused_out_of_them(database):
 
 def test_the_plan_limit_holds_users_and_not_admins(database):
     database.set_setting("guard_plan_max", 1000)
-    assert "at most 1000" in guardrails.plan_problem(database, {"role": "user"}, 1001)
+    assert "at most 100." in guardrails.plan_problem(database, {"role": "user"}, 1001)   # Task 8: the words say credits (10 stored units each)
     assert guardrails.plan_problem(database, {"role": "user"}, 1000) is None
     assert guardrails.plan_problem(database, {"role": "admin"}, 10 ** 6) is None
     database.set_setting("guard_plan_max", 0)
@@ -238,7 +258,7 @@ def test_the_run_limit_counts_what_a_run_spent_less_its_refunds(client):
     assert guardrails.run_problem(db, me["id"], "a", 10 ** 6) is None   # no limit
     db.set_setting("guard_run_max", 500)
     assert guardrails.run_problem(db, me["id"], "a", 200) is None   # 300 spent, 200 given back
-    assert "used 300 of the 500" in guardrails.run_problem(db, me["id"], "a", 201)
+    assert "used 30 of the 50" in guardrails.run_problem(db, me["id"], "a", 201)
     assert guardrails.run_problem(db, me["id"], "b", 1) and guardrails.run_problem(db, me["id"], "", 10 ** 6) is None
 
 
@@ -246,11 +266,11 @@ def test_the_run_limit_counts_what_a_run_spent_less_its_refunds(client):
       "`cost` as for maintenance and raise HTTPException(503, stop); and JobManager.paused(): `or guardrails.stopped(self.db)`")
 def test_the_stop_refuses_new_renders_and_gives_their_credits_back(client):
     register(client)
-    before = client.get("/api/auth/me").json()["credits"]
+    before = org_balance(client)
     guardrails.set_stop(client.app.state.db, True, "Ada", "Stopped for the night.")
     refused = post_job(client)
     assert refused.status_code == 503 and refused.json()["detail"] == "Stopped for the night."
-    assert client.get("/api/auth/me").json()["credits"] == before
+    assert org_balance(client) == before
     assert client.app.state.jobs.paused()   # what waits does not start either
 
 
@@ -284,7 +304,7 @@ def test_a_plan_over_the_plan_limit_is_not_approved(studio):
         "workflow": IMAGE, "name": "one", "values": {PROMPT: "a lighthouse"}}}]}).json()
     before = balance(studio)
     refused = studio.post("/api/agent/plans/{}/approve".format(plan["id"]))
-    assert refused.status_code == 429 and "one plan may cost at most 10" in refused.json()["detail"]
+    assert refused.status_code == 429 and "one plan may cost at most 1." in refused.json()["detail"]   # Task 8: the words say credits (10 stored units each)
     assert balance(studio) == before and studio.get("/api/agent/plans/{}".format(plan["id"])).json()["state"] == "waiting"
 
 
@@ -369,7 +389,7 @@ def refuse(client, *words):
 def test_the_studio_and_the_phone_are_refused_the_same_words(client):
     me = register(client)
     console(client).put("/api/admin/queue", json={"paused": True})
-    before = client.get("/api/auth/me").json()["credits"]
+    before = org_balance(client)
     made = post_job(client)   # made before the words were listed: failed, and run again from the phone
     assert made.status_code == 200
     refuse(client, "waves")
@@ -378,7 +398,7 @@ def test_the_studio_and_the_phone_are_refused_the_same_words(client):
     client.app.state.jobs._refund(client.app.state.db.one("SELECT * FROM jobs WHERE id = ?", (made.json()["id"],)))
     again = client.post("/api/jobs/{}/retry".format(made.json()["id"]))   # the phone's Run again
     assert again.status_code == 400 and "can't be made here" in again.json()["detail"]
-    assert client.get("/api/auth/me").json()["credits"] == before
+    assert org_balance(client) == before
     listed = console(client).get("/api/admin/moderation?show=refused").json()["items"]
     assert len(listed) == 2 and all(r["words"] == "waves" and r["user_id"] == me["id"] for r in listed)
 
@@ -437,8 +457,9 @@ def text_item(client, user_id, name, words):
     folder.mkdir(parents=True, exist_ok=True)
     filename = "t{}.txt".format(int(time.time() * 1000000))
     (folder / filename).write_text(words, encoding="utf-8")
-    return client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
+    made = client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
                                    "VALUES (?, 'upload/x', 'text', ?, ?, '{}', '{}', ?)", (user_id, name, filename, time.time()))
+    return into_quick(client, made)   # where the module's agent works (in_quick)
 
 
 def test_a_web_page_reaches_the_model_framed(client, monkeypatch):
@@ -559,7 +580,7 @@ def test_a_run_over_its_limit_is_refused_at_generate(client):
     client.app.state.db.set_setting("guard_run_max", 150)
     assert post_job(client, run_of="episode-1").status_code == 200    # 100 credits of the run's 150
     refused = post_job(client, run_of="episode-1")
-    assert refused.status_code == 429 and "used 100 of the 150" in refused.json()["detail"]
+    assert refused.status_code == 429 and "used 10 of the 15" in refused.json()["detail"]   # Task 8: the words say credits (10 stored units each)
     assert post_job(client, run_of="episode-2").status_code == 200    # another run has its own
 
 

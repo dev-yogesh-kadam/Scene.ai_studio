@@ -1,34 +1,37 @@
-"""The models that work on a file the user gives (a lip sync, an upscale, and On this PC's transcription and voice
-separation): they load, the agent is offered them and builds their steps. On this PC's tools need .venv-audio, so a
-test that wants them says they are ready (on_this_pc)."""
+"""The models that work on a file the user gives (a lip sync, an upscale, transcription and voice separation): they
+load, the agent is offered them and builds their steps. The sound tools are not among the test studio's models, so a
+test that wants them adds them to its provider (sound_tools)."""
 
+from orgs_help import into_quick, quick_id  # since 0039 the agent works in Quick creations, not in no project
 import asyncio
 import json
-import sys
-import time
 
+from fake_models import SEPARATE_VOICE, TRANSCRIBE, TRANSCRIBE_VIDEO
+from scene import core
 from scene import agent, runs
 from scene.api import studio
 from scene.comfy import workflows
-from scene.providers import local, registry
-from scene.providers.local import LocalTools
+from scene.providers import registry
 from test_agent_shots import hosted
 from test_api import register
 
-ON_THIS_PC = ["audio/@transcribe", "audio/@transcribe_video", "audio/@separate_voice"]
-NEW = ["video/@lip_sync", "upscaler/@upscale_video"] + ON_THIS_PC
+
+import pytest
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
+
+SOUND_TOOLS = ["audio/@transcribe", "audio/@transcribe_video", "audio/@separate_voice"]
+NEW = ["video/@lip_sync", "upscaler/@upscale_video"] + SOUND_TOOLS
 
 
-def on_this_pc(client):
-    """On this PC's models, as if .venv-audio had transcription and voice separation ready: its Python there (this
-    one, so it is offered: local.offered) and its tools found installed."""
-    db = client.app.state.db
-    client.app.state.settings.local_tools_python = sys.executable
-    row = next(p for p in registry.providers(db) if p["kind"] == local.KIND)
-    key = registry.keys(db, row["id"])[0]
-    ready = {"ready": True, "why": ""}
-    local._checked[sys.executable] = (time.time(), {"device": "cpu", "transcribe": ready, "separate_voice": ready})
-    registry.save_models(db, row["id"], key["id"], asyncio.run(LocalTools(python=sys.executable).models("")))
+def sound_tools(client):
+    """Transcription and voice separation offered by the test studio's provider (studio_models.py), beside its other
+    models."""
+    db, fake = client.app.state.db, client.provider
+    fake.offered.extend([TRANSCRIBE, TRANSCRIBE_VIDEO, SEPARATE_VOICE])
+    key = next(k for k in registry.keys(db) if any(m["key_id"] == k["id"] for m in registry.models(db)))
+    registry.save_models(db, key["provider_id"], key["id"], fake.offered)
     client.app.state.router.forget()
     client.app.state.catalog.providers.read_at = 0.0   # read again on the next look
 
@@ -38,7 +41,7 @@ def schema_of(client, workflow_id):
 
 
 def test_the_new_workflows_load_and_build(client):
-    on_this_pc(client)
+    sound_tools(client)
     listed = {w["id"]: w for w in asyncio.run(client.app.state.catalog.listing())}
     for wid in NEW:
         assert wid in listed and not listed[wid].get("error"), wid
@@ -53,7 +56,7 @@ def test_the_new_workflows_load_and_build(client):
 
 
 def test_the_agent_is_offered_the_tools_without_a_prompt_when_given_a_file(client):
-    on_this_pc(client)
+    sound_tools(client)
     transcribe, lipsync = schema_of(client, "audio/@transcribe"), schema_of(client, "video/@lip_sync")
     assert agent.offer(transcribe, attached=False) is None          # nothing to work on
     offered = agent.offer(transcribe, attached=True)
@@ -65,7 +68,7 @@ def test_the_agent_is_offered_the_tools_without_a_prompt_when_given_a_file(clien
 
 
 def test_a_step_on_them_takes_switches_and_words(client):
-    on_this_pc(client)
+    sound_tools(client)
     transcribe = schema_of(client, "audio/@transcribe")
     made = agent.settings_for(transcribe, {"name": "Listen", "prompt": "", "choices": [
         {"setting": "language", "value": "hi"}, {"setting": "speakers", "value": "on"}, {"setting": "language", "value": "klingon"}]},
@@ -80,7 +83,7 @@ def test_a_step_on_them_takes_switches_and_words(client):
 
 
 def test_an_upscale_is_billed_by_the_video_it_is_given(client):
-    on_this_pc(client)
+    sound_tools(client)
     me = register(client)
     clip = client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
                                    "VALUES (?, 'video/@seedance_2_5', 'video', 'c3', 'c3.mp4', '{}', ?, 1)", (me["id"], json.dumps({"duration": 6.3})))
@@ -93,22 +96,23 @@ def test_an_upscale_is_billed_by_the_video_it_is_given(client):
 def test_the_agent_names_the_speakers_without_touching_a_time(client, monkeypatch):
     me = register(client)
     db = client.app.state.db
-    runs.write_many(db, me["id"], "pm-1", "/motion/transcript/lines", {
+    module = core.EPISODE.format(quick_id(client))   # since 0039 the agent works in a project: its module's memory
+    runs.write_many(db, me["id"], module, "/motion/transcript/lines", {
         "1": {"start": 0.5, "end": 2.0, "speaker": "SPEAKER_00", "text": "The storm came."},
         "2": {"start": 2.4, "end": 3.1, "speaker": "SPEAKER_00", "text": "Run!"}})
     seen = hosted(monkeypatch, client, {"tool": "transcript", "item": 0, "path": "/motion/transcript/lines", "value": '{"1": "narrator", "2": "Maya", "9": "Nobody"}'},
                   {"tool": "finish", "reply": "ok", "steps": []})
     client.post("/api/agent/plan", json={"instruction": "go", "run": "pm-1"})
     assert any('"named": 2' in m["content"] for m in seen[-1] if m["role"] == "user")
-    lines = dict(runs.leaves(db, me["id"], "pm-1", "/motion/transcript/lines"))
+    lines = dict(runs.leaves(db, me["id"], module, "/motion/transcript/lines"))
     assert lines["2"] == {"start": 2.4, "end": 3.1, "speaker": "Maya", "text": "Run!"} and lines["1"]["speaker"] == "narrator"
 
 
 def test_a_step_on_a_workflow_without_a_prompt_is_planned_and_shown(client, monkeypatch):
-    on_this_pc(client)
+    sound_tools(client)
     me = register(client)
-    sound = client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
-                                    "VALUES (?, 'upload/file', 'audio', 'Episode', 'episode.mp3', '{}', '{}', 1)", (me["id"],))
+    sound = into_quick(client, client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
+                                    "VALUES (?, 'upload/file', 'audio', 'Episode', 'episode.mp3', '{}', '{}', 1)", (me["id"],)))
     step = {"tool": "generate", "workflow": "audio/@transcribe", "name": "Listen", "prompt": "",
             "uses": [{"item": sound, "asset": 0, "slot": "2:audio"}], "choices": [{"setting": "language", "value": "en"}]}
     hosted(monkeypatch, client, {"tool": "finish", "reply": "Transcribing.", "steps": [step]})
@@ -119,10 +123,10 @@ def test_a_step_on_a_workflow_without_a_prompt_is_planned_and_shown(client, monk
 
 def test_a_sound_step_on_a_workflow_that_takes_a_sound_is_that_workflow(client, monkeypatch):
     # a model often calls separating a voice "sound": it is the workflow's step, not a sound put on a video
-    on_this_pc(client)
+    sound_tools(client)
     me = register(client)
-    sound = client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
-                                    "VALUES (?, 'upload/file', 'audio', 'Episode', 'episode.mp3', '{}', '{}', 1)", (me["id"],))
+    sound = into_quick(client, client.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
+                                    "VALUES (?, 'upload/file', 'audio', 'Episode', 'episode.mp3', '{}', '{}', 1)", (me["id"],)))
     step = {"tool": "sound", "workflow": "audio/@separate_voice", "name": "Voice stem", "prompt": "", "audio": sound,
             "uses": [{"item": sound, "asset": 0, "slot": "2:audio"}]}
     seen = hosted(monkeypatch, client, {"tool": "finish", "reply": "Separating.", "steps": [step]})
@@ -147,7 +151,7 @@ def test_a_long_skill_run_is_reminded_once_to_save_its_work(client, monkeypatch)
     me = register(client)
     db = client.app.state.db
     assert not runs.saved_any(db, me["id"], "pm-2")
-    runs.keep_skill(db, me["id"], "pm-2", 0, "script-to-video")
+    runs.keep_skill(db, me["id"], "pm-2", quick_id(client), "script-to-video")
     assert not runs.saved_any(db, me["id"], "pm-2")   # what the studio keeps for it is not the agent's work
     seen = hosted(monkeypatch, client, {"tool": "finish", "reply": "Pick the models.", "steps": []})
     ready = {"ready": True, "missing": [], "unsupported": [], "adaptation": "", "message": ""}
@@ -160,7 +164,7 @@ def test_a_long_skill_run_is_reminded_once_to_save_its_work(client, monkeypatch)
 
 
 def test_the_one_sound_attached_fills_a_slot_the_step_left_out(client):
-    on_this_pc(client)
+    sound_tools(client)
     schema = schema_of(client, "audio/@transcribe")
     one = {7: {"name": "Episode", "kind": "audio"}, 8: {"name": "Maya", "kind": "image"}}
     assert [(u["id"], u["slot"]) for u in agent.uses_for(schema, {"uses": []}, one)] == [(7, "2:audio")]

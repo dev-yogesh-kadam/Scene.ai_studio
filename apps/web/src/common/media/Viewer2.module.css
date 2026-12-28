@@ -22,9 +22,49 @@
   gap: 2px;
 }
 .viewer-rate {
-  margin-left: auto;
+  margin-right: 4px;
+  padding-right: 8px;
+  border-right: 1px solid var(--line);
 }
-.viewer-rate :global(.icon-btn) {
-  width: 36px;
-  height: 36px;
+/* Made from: small pictures of the references and clips an item was made with; one opens it. They sit in the panel, so
+   their ring is the theme's line and text colour (a white ring was lost on the light panel). */
+.viewer-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
+}
+.viewer-source {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.viewer-source img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--media-ground);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.viewer-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+.viewer-source:hover img,
+.viewer-source:focus-visible img {
+  box-shadow: 0 0 0 2px var(--text);
+}
+.viewer-source:focus-visible {
+  outline: none;
 }

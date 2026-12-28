@@ -14,6 +14,7 @@ import css1 from '../../../common/components/Shared3.module.css';
 import css2 from './Projects.module.css';
 import css3 from '../shared/Console.module.css';
 import css4 from '../../../studio/pages/create/CreatePage.module.css';
+import { Loading } from '../../../common/components/States';
 const css = classesOf(css0, css1, css2, css3, css4);
 
 const TYPE: Record<string, string> = {
@@ -147,7 +148,7 @@ function ProjectDrawer({ id, onClose }: { id: number; onClose: () => void }) {
         ) : query.data ? (
           <Body d={query.data} />
         ) : (
-          <p className="muted">Loading…</p>
+          <Loading />
         )
       }
     </Drawer>
@@ -188,8 +189,64 @@ export default function Projects() {
             and latest items.
           </p>
           {open !== null && <ProjectDrawer id={open} onClose={() => setOpen(null)} />}
+          <DeletedOrganizations />
         </div>
       )}
     </Loaded>
+  );
+}
+
+type DeletedOrg = {
+  ref: string;
+  name: string;
+  deleted: number;
+  deleted_by: string | null;
+  owner_name: string | null;
+  owner_email: string | null;
+  projects: number;
+};
+
+/** Organizations their Owner deleted: a Studio admin restores one here (audited). Shown only when there are some. */
+function DeletedOrganizations() {
+  const query = useQuery({
+    queryKey: ['admin', 'organizations', 'deleted'],
+    queryFn: () =>
+      api<{ organizations: DeletedOrg[] }>('/api/admin/organizations/deleted').then((a) => a.organizations),
+    retry: false,
+  });
+  const [said, setSaid] = useState('');
+  if (!query.data?.length) return null;
+  return (
+    <>
+      <h3 style={{ marginTop: 18 }}>Deleted organizations</h3>
+      <Table
+        head={['Organization', 'Owner', 'Projects', 'Deleted', '']}
+        rows={query.data.map((o) => [
+          <Person key="n" name={o.name} email={o.ref} />,
+          <Person key="o" name={o.owner_name || ''} email={o.owner_email || ''} />,
+          number(o.projects),
+          `${ago(o.deleted)}${o.deleted_by ? ' by ' + o.deleted_by : ''}`,
+          <button
+            key="r"
+            type="button"
+            className="btn small"
+            onClick={() =>
+              void api(`/api/admin/organizations/${o.ref}/restore`, { method: 'POST' }).then(
+                () => {
+                  setSaid(`${o.name} is restored.`);
+                  void query.refetch();
+                },
+                (e: Error) => setSaid(e.message),
+              )
+            }
+          >
+            Restore
+          </button>,
+        ])}
+      />
+      <p className="muted small" aria-live="polite">
+        {said}
+      </p>
+    </>
   );
 }

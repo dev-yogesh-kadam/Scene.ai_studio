@@ -22,8 +22,8 @@ Best for: food and drink, gadgets, cosmetics, anything with a satisfying physica
 
 **3. Testimonial / face (15–30 s).** A real-feeling person, eye-line just off camera, saying one true sentence; cut
 to what they talk about. Beats: face + first line (the hook) → B-roll of the thing → face again with the emotional line
-→ brand. Best for: trust: clinics, schools, local shops, services. **Studio note:** talking faces need the Talking Head
-workflow and the user's own voice track; or keep the person silent and put the words on screen as designed type.
+→ brand. Best for: trust: clinics, schools, local shops, services. **Studio note:** talking faces need MiniMax H3 with
+the user's own voice track (its lips follow it); or keep the person silent and put the words on screen as designed type.
 
 **4. Before / after (6–15 s).** One frame of before, a transition (a wipe, a match cut, a snap), one frame of after,
 the same framing so the change is obvious. Best for: cleaning, beauty, renovation, fitness, editing apps. Keep the

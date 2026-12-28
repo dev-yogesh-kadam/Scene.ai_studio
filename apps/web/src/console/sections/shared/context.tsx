@@ -21,6 +21,7 @@ const FIRST_FILTERS: Filters = {
   users: { q: '', show: '' },
   jobs: { status: 'active', q: '', offset: 0 },
   library: { kind: '', q: '', owner: '', project: '', offset: 0 },
+  organizations: { sort: 'balance', q: '' },
   credits: { reason: '', q: '' },
   audit: { q: '' },
   workflows: { show: '' },

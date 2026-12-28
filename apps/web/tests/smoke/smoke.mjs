@@ -1,13 +1,12 @@
 // The smoke test run at every stop of the React migration, over HTTP only, against a studio of its own
-// (support/studio.mjs) whose models are the fake v1 provider's (support/fake-v1.mjs): sign in, Home, Canvas, one image
-// job made, the phone site, and the admin console on its own port with none of its files on the studio's.
+// (support/studio.mjs): sign in, Home, Canvas, the model list, and the admin console on its own port with none of its
+// files on the studio's. (No model provider: no job is made.)
 //
 //   node apps/web/tests/smoke/smoke.mjs                 the web app's build (build apps/web first)
 //
-// The accounts are made in the throwaway database: smoke-admin@local.test (the first account is the admin, who gives
-// the studio the fake provider's key) and smoke-test@local.test (a user, which the test signs in as).
+// The accounts are made in the throwaway database: smoke-admin@local.test (the first account is the admin) and
+// smoke-test@local.test (a user, which the test signs in as).
 
-import { addToStudio, startFakeV1 } from '../support/fake-v1.mjs';
 import { client, startStudio } from '../support/studio.mjs';
 
 const PASSWORD = 'Smoke-test-2026-pass';
@@ -18,25 +17,22 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
 }
 
-let fake = null;
 let studio = null;
 try {
-  fake = await startFakeV1();
   studio = await startStudio();
   console.log(`studio ${studio.base}, console ${studio.console}, data in ${studio.home}`);
-  await run(studio, fake);
+  await run(studio);
 } catch (error) {
   check('the smoke test ran to the end', false, error.stack || String(error));
   if (studio) console.log(studio.log().slice(-4000));
 } finally {
   studio?.stop();
-  await fake?.stop();
 }
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length} passed, ${failed.length} failed`);
 process.exit(failed.length ? 1 : 0);
 
-async function run(studio, fake) {
+async function run(studio) {
   const admin = client(studio.base);
   const made = await admin.call('/api/auth/register', {
     method: 'POST',
@@ -48,8 +44,6 @@ async function run(studio, fake) {
     `status ${made.status}`,
   );
   await admin.call('/api/auth/logout', { method: 'POST' });
-  await addToStudio(studio, fake, { email: 'smoke-admin@local.test', password: PASSWORD }, client);
-  check('the admin gives the studio the fake provider', true);
 
   const anyone = client(studio.base);
   const user = await anyone.call('/api/auth/register', {
@@ -74,7 +68,6 @@ async function run(studio, fake) {
   check('signs in', login.status === 200 && login.data.email === 'smoke-test@local.test', `status ${login.status}`);
   const who = await me.call('/api/auth/me');
   check('the session is kept', who.status === 200 && who.data.email === 'smoke-test@local.test');
-  const credits = who.data.credits;
 
   // The page's own scripts load (the build's, named by their content)
   const script = scriptOf(signinPage.data);
@@ -91,8 +84,13 @@ async function run(studio, fake) {
     check(`Home's data: ${path}`, answer.status === 200, `status ${answer.status}`);
   }
 
-  // Canvas, of a new project
-  const project = await me.call('/api/projects', { method: 'POST', json: { name: 'Smoke test project' } });
+  // An organization (since 0039 projects are made only in one), then the canvas of a new project in it
+  const org = await me.call('/api/orgs', { method: 'POST', json: { name: 'Smoke test team' } });
+  check('an organization is made', org.status === 200 && org.data.ref, `status ${org.status}`);
+  const project = await me.call('/api/projects', {
+    method: 'POST',
+    json: { name: 'Smoke test project', org: org.data.ref },
+  });
   check('a project is made', project.status === 200 && project.data.id, `status ${project.status}`);
   const id = project.data.id;
   const ref = project.data.ref;
@@ -108,62 +106,10 @@ async function run(studio, fake) {
     check(`Canvas's data: ${path.split('?')[0]}`, answer.status === 200, `status ${answer.status}`);
   }
 
-  // One image job: queued, then made by the fake provider
+  // The model list answers. No model provider is set up in this studio (Studio_automation was removed on 2026-12-19),
+  // so no job is made here: the image job comes back with a fake of the next model provider.
   const listed = await me.call('/api/workflows');
-  const images = (listed.data.workflows || []).filter((w) => (w.kind || String(w.id).split('/')[0]) === 'image');
-  check('there are image workflows', images.length > 0, `${images.length} image workflows`);
-  let job = null;
-  let tried = [];
-  for (const workflow of images) {
-    const form = new FormData();
-    form.append(
-      'settings',
-      JSON.stringify({ workflow: workflow.id, values: {}, name: 'Smoke test image', project_id: id }),
-    );
-    const answer = await me.call('/api/jobs', { method: 'POST', body: form });
-    tried.push(`${workflow.id}: ${answer.status}`);
-    if (answer.status === 200) {
-      job = { ...answer.data, workflow: workflow.id };
-      break;
-    }
-  }
-  check('an image job is accepted', job, job ? `${job.workflow}, ${job.credits} credits` : tried.join('; '));
-  if (!job) return;
-  const after = (await me.call('/api/auth/me')).data.credits;
-  check('its price is taken from the balance', after === credits - job.credits, `${credits} -> ${after}`);
-  const queue = await me.call('/api/jobs');
-  const queued = (queue.data.jobs || []).find((j) => j.id === job.id);
-  check(
-    'the job is in the queue',
-    queued && ['queued', 'running', 'done'].includes(queued.status),
-    queued && queued.status,
-  );
-
-  const done = await waitFor(async () => {
-    const jobs = (await me.call('/api/jobs')).data.jobs || [];
-    const found = jobs.find((j) => j.id === job.id);
-    return found && ['done', 'failed', 'cancelled'].includes(found.status) ? found : null;
-  }, 120_000);
-  check(
-    'the job runs to "done" on the fake provider',
-    done && done.status === 'done',
-    done ? done.status : 'timed out',
-  );
-  const library = await me.call(`/api/library?project=${id}`);
-  const items = Array.isArray(library.data) ? library.data : library.data.items || [];
-  check('the image is in the library', items.length > 0, `${items.length} items`);
-  if (items.length) {
-    const file = await me.call(`/api/library/${items[0].id}/file`);
-    check("the image's file is served", file.status === 200, `status ${file.status}`);
-  }
-
-  // The phone site
-  const phone = await me.call('/m/');
-  check(
-    'the phone site loads at /m/',
-    phone.status === 200 && /<div id="root"|expo/i.test(phone.data),
-    `status ${phone.status}`,
-  );
+  check('the model list answers', listed.status === 200, `status ${listed.status}`);
 
   // The admin console: its sign-in page on its own port, none of its files on the studio's
   const outside = client(studio.console);
@@ -209,14 +155,4 @@ function consoleFiles(html) {
   return [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)]
     .map((m) => m[1])
     .filter((path) => path.startsWith('/_app/') || path.includes('/console'));
-}
-
-async function waitFor(test, ms) {
-  const until = Date.now() + ms;
-  for (;;) {
-    const found = await test();
-    if (found != null) return found;
-    if (Date.now() > until) return null;
-    await new Promise((r) => setTimeout(r, 500));
-  }
 }

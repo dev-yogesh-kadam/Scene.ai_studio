@@ -14,6 +14,7 @@ import {
 import type { AuthInfo, Me } from '@scene/shared/types/api';
 import { ApiError, api } from '../api';
 import { classesOf } from '../cx';
+import { Icon } from './Icon/Icon';
 import css0 from './AuthForm.module.css';
 const css = classesOf(css0);
 
@@ -39,6 +40,40 @@ export function Field({ label, children }: { label: ReactNode; children: ReactNo
         <div className="label">{label}</div>
       )}
       {one && !children.props.id ? cloneElement(children, { id }) : children}
+    </div>
+  );
+}
+
+/** The password box with an eye button that shows what was typed, so a typo can be seen before sending. */
+function PasswordInput({ register }: { register: boolean }) {
+  const [shown, setShown] = useState(false);
+  const id = useId();
+  return (
+    <div className={css('password-box')}>
+      <input
+        id={id}
+        name="password"
+        type={shown ? 'text' : 'password'}
+        required
+        minLength={register ? 8 : undefined}
+        autoComplete={register ? 'new-password' : 'current-password'}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        aria-label="Password"
+        placeholder={register ? 'At least 8 characters' : 'Your password'}
+      />
+      <button
+        type="button"
+        className={css('password-eye')}
+        onClick={() => setShown((s) => !s)}
+        aria-label={shown ? 'Hide password' : 'Show password'}
+        aria-pressed={shown}
+        aria-controls={id}
+        title={shown ? 'Hide password' : 'Show password'}
+      >
+        <Icon name={shown ? 'eye-off' : 'eye'} />
+      </button>
     </div>
   );
 }
@@ -187,14 +222,7 @@ export function AuthForm({
           />
         </Field>
         <Field label="Password">
-          <input
-            name="password"
-            type="password"
-            required
-            minLength={register ? 8 : undefined}
-            autoComplete={register ? 'new-password' : 'current-password'}
-            placeholder={register ? 'At least 8 characters' : 'Your password'}
-          />
+          <PasswordInput register={register} />
         </Field>
         {askInvite && (
           <Field label="Invite code">

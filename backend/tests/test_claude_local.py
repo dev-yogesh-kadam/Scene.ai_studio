@@ -280,7 +280,7 @@ def test_claude_code_missing(here, monkeypatch):
 def test_the_limits_once_a_call_reports_them_and_a_passed_reset_is_zero(here, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_LIMITS", json.dumps(LIMITS))
     kept = []
-    claude.ON_LIMITS = kept.append
+    claude.ON_LIMITS = lambda account, windows: kept.append(windows)   # each account's own windows
     asyncio.run(claude.ask(service(tmp_path), "sonnet", MESSAGES, SCHEMA))
     found = asyncio.run(claude_connection.status())
     assert found["session"] == {"utilization": 0.27, "resets_at": 4102444800}
@@ -328,6 +328,9 @@ def migration(name):
 
 
 def run_migration(database, monkeypatch, name, step="upgrade"):
+    # An older migration's kind check doesn't allow OpenRouter (0029) or ElevenLabs (0031), whose cards registry.seed
+    # keeps: out first.
+    database.run("DELETE FROM providers WHERE kind IN ('openrouter', 'elevenlabs')")
     module = migration(name)
     monkeypatch.setattr(module, "sql", lambda text: database.run(text))
     getattr(module, step)()
@@ -335,9 +338,15 @@ def run_migration(database, monkeypatch, name, step="upgrade"):
 
 def to_newest(db, monkeypatch):
     """The test database back at the newest migration after a test replayed older ones: 0017 takes the bridge's kind
-    away again, 0018 lets the tools on this PC be a provider (and adds On this PC)."""
+    away again, 0018 adds On this PC and 0022 takes it out with the other model kinds, 0023 allows ComfyUI's again; then
+    the tests' fake model provider's kind is allowed again (fake_models.allow_kind)."""
+    import fake_models
     run_migration(db, monkeypatch, "0017_drop_claude_bridge.py")
     run_migration(db, monkeypatch, "0018_local_tools.py")
+    run_migration(db, monkeypatch, "0022_drop_studio_automation.py")
+    run_migration(db, monkeypatch, "0023_comfyui_provider.py")
+    db.run("DELETE FROM providers WHERE kind = 'comfyui'")   # its provider is not part of these tests
+    fake_models.allow_kind(db)   # every kind the code knows, OpenRouter's (0029) among them
 
 
 def replay_0016(db, monkeypatch):
@@ -505,7 +514,7 @@ def test_a_code_with_nothing_waiting_or_that_cant_be_one(signed_out):
 def test_cancel_stops_the_waiting_sign_in(signed_out):
     async def go():
         await claude_connection.login_start()
-        process = claude_connection._login["process"]
+        process = claude_connection._login[""]["process"]   # the sign-in of Claude Code's own folder
         await claude_connection.login_cancel()
         return process.returncode
     assert asyncio.run(go()) is not None and claude_connection.login_waiting() is None

@@ -13,6 +13,7 @@ import type { Pick } from './RefSlots';
 import { NEW_SEQUENCE, SequenceForm, type Sequence } from './SequenceForm';
 import { useActionForm, type Kind } from './useActionForm';
 import s from './QuickActions.module.css';
+import { Loading } from '../../../common/components/States';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared3.module.css';
 const css = classesOf(css0);
@@ -32,9 +33,13 @@ type Props = {
   startFrom: Item | null; // the one item selected on the canvas (not a sound)
   pick: Pick | null; // "From canvas" in a slot's + menu
   focus: number;
+  onAgent: (text: string) => void; // open the Agent tab with these words in its box, sending nothing
 };
 
-export function QuickActions({ project, startFrom, pick, focus }: Props) {
+// What "Designed motion graphics" puts in the agent's box: the brand-motion skill, for the user to say what to make.
+export const DESIGNED_MOTION = '/brand-motion ';
+
+export function QuickActions({ project, startFrom, pick, focus, onAgent }: Props) {
   const [page, setPage] = useState<Page>({ at: 'home' });
   const action = useActionForm({ project: project || null, startFrom });
   // the form of a whole motion video is kept, so its scenes are still there after a look at the other actions
@@ -88,9 +93,11 @@ export function QuickActions({ project, startFrom, pick, focus }: Props) {
         </div>
         <h3 style={{ marginTop: 24 }}>Motion graphics</h3>
         <p className="muted small">
-          Whole videos of animated words, titles and overlays, drawn and rendered here. Priced by the second.
+          Designed motion graphics are made by the agent: a look of their own, checked frame by frame. The quick text
+          video and the cards below are one plain style, rendered here and priced by the second.
         </p>
         <MotionCards
+          onDesigned={() => onAgent(DESIGNED_MOTION)}
           onSequence={() => setPage({ at: 'sequence' })}
           onTemplate={(template) => setPage({ at: 'motion', template })}
         />
@@ -99,10 +106,18 @@ export function QuickActions({ project, startFrom, pick, focus }: Props) {
   );
 }
 
-function MotionCards({ onSequence, onTemplate }: { onSequence: () => void; onTemplate: (t: MotionTemplate) => void }) {
+function MotionCards({
+  onDesigned,
+  onSequence,
+  onTemplate,
+}: {
+  onDesigned: () => void;
+  onSequence: () => void;
+  onTemplate: (t: MotionTemplate) => void;
+}) {
   const motion = useQuery({ queryKey: ['motion', 'templates'], queryFn: motionTemplates, staleTime: Infinity });
   if (motion.error) return <p className="error small">{motion.error.message}</p>;
-  if (!motion.data) return <p className="muted small">Loading…</p>;
+  if (!motion.data) return <Loading />;
   const { ready, detail, templates } = motion.data;
   return (
     <div>
@@ -111,12 +126,22 @@ function MotionCards({ onSequence, onTemplate }: { onSequence: () => void; onTem
         <button
           className={s['quick-action']}
           disabled={!ready}
-          title="A whole video of animated words, written from what it is about"
+          title="Opens the agent with /brand-motion in its box: say what to make, and it designs the film"
+          onClick={onDesigned}
+        >
+          <Icon name="gem" />
+          <b>Designed motion graphics</b>
+          <span className={css('slate-text')}>With the agent</span>
+        </button>
+        <button
+          className={s['quick-action']}
+          disabled={!ready}
+          title="A whole video of animated words in one plain style, written from what it is about"
           onClick={onSequence}
         >
           <Icon name="play" />
-          <b>Motion video</b>
-          <span className={css('slate-text')}>A whole video</span>
+          <b>Quick text video</b>
+          <span className={css('slate-text')}>A plain style</span>
         </button>
         {templates.map((t) => (
           <button

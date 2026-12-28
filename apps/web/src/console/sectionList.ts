@@ -10,6 +10,7 @@ import Economics from './sections/economics/Economics';
 import Jobs from './sections/jobs/Jobs';
 import Library from './sections/library/Library';
 import Moderation from './sections/moderation/Moderation';
+import Organizations from './sections/organizations/Organizations';
 import Overview from './sections/overview/Overview';
 import Pricing from './sections/pricing/Pricing';
 import Projects from './sections/projects/Projects';
@@ -18,6 +19,7 @@ import Servers from './sections/servers/Servers';
 import Sessions from './sections/sessions/Sessions';
 import Settings from './sections/settings/Settings';
 import Showcase from './sections/showcase/Showcase';
+import SiteMedia from './sections/sitemedia/SiteMedia';
 import Skills from './sections/skills/Skills';
 import System from './sections/system/System';
 import Users from './sections/users/Users';
@@ -38,16 +40,18 @@ export const SECTIONS: Section[] = [
   { id: 'system', label: 'System', icon: 'bolt', Component: System, live: 10000, group: 'Live' },
   { id: 'sessions', label: 'Sessions', icon: 'chat', Component: Sessions, group: 'Live' },
   { id: 'users', label: 'Users', icon: 'eye', Component: Users, group: 'People' },
+  { id: 'organizations', label: 'Organizations', icon: 'people', Component: Organizations, group: 'People' },
   { id: 'credits', label: 'Credits', icon: 'gem', Component: Credits, group: 'People' },
   { id: 'library', label: 'Library', icon: 'grid', Component: Library, group: 'People' },
   { id: 'projects', label: 'Projects', icon: 'folder', Component: Projects, group: 'People' },
   { id: 'moderation', label: 'Moderation', icon: 'shield', Component: Moderation, group: 'People' },
   { id: 'pricing', label: 'Pricing', icon: 'sliders', Component: Pricing, group: 'Money' },
   { id: 'economics', label: 'Economics', icon: 'bars', Component: Economics, group: 'Money' },
-  { id: 'workflows', label: 'Workflows', icon: 'frame', Component: Workflows, group: 'Studio' },
+  { id: 'workflows', label: 'Models', icon: 'frame', Component: Workflows, group: 'Studio' },
   { id: 'agent', label: 'Agent', icon: 'chat', Component: Agent, group: 'Studio' },
   { id: 'skills', label: 'Skills', icon: 'skill', Component: Skills, group: 'Studio' },
   { id: 'showcase', label: 'Home page', icon: 'home', Component: Showcase, group: 'Studio' },
+  { id: 'sitemedia', label: 'Site media', icon: 'film', Component: SiteMedia, group: 'Studio' },
   { id: 'endpoints', label: 'Servers', icon: 'server', Component: Servers, group: 'Studio' },
   { id: 'roles', label: 'Roles', icon: 'people', Component: Roles, group: 'Records' },
   { id: 'audit', label: 'Audit log', icon: 'book', Component: Audit, group: 'Records' },

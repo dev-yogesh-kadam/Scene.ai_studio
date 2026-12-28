@@ -6,21 +6,41 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { skillsList } from '@scene/shared/api/agent';
 import { Icon } from '../../../common/components/Icon/Icon';
+import { s as pop } from '../../../common/components/Popover';
 import { cx } from '../../../common/cx';
 import { userPrefs } from '../../userPrefs';
 import s from './Skill.module.css';
 
-type Skill = { id: string; title: string; desc?: string };
+// aka: the other names a studio skill is found by (its title before 27 December, its old ids: skills.aka)
+export type Skill = {
+  id: string;
+  title: string;
+  desc?: string;
+  mine?: boolean;
+  blocked?: boolean;
+  in_picker?: boolean;
+  aka?: string[];
+};
 // The skills used lately: the user's, kept on the server (userPrefs).
 const recentIds = (): string[] => userPrefs.studio().skills;
 export const pushRecent = (id: string) =>
   userPrefs.setStudio({ skills: [id, ...recentIds().filter((x) => x !== id)].slice(0, 5) });
 
+// Kept until a change on the Skills page, or the live connection, refreshes it (['skills']). A skill an admin turned
+// off is shown on the Skills page, never offered here; one of mine that is published is offered once, as the studio's.
 export const useSkills = () =>
-  useQuery({ queryKey: ['skills', 'list'], queryFn: () => skillsList<Skill>().catch(() => []), staleTime: Infinity });
+  useQuery({
+    queryKey: ['skills', 'list'],
+    queryFn: () =>
+      skillsList<Skill>().then(
+        (all) => all.filter((x) => !x.blocked && x.in_picker !== false),
+        () => [],
+      ),
+    staleTime: Infinity,
+  });
 
-/** The skills to show for a query, in groups. No query: recently used, then the rest. */
-function groupsOf(all: Skill[], query: string) {
+/** The skills to show for a query, in groups. No query: recently used, then my own, then the studio's. */
+export function groupsOf(all: Skill[], query: string) {
   const q = query.trim().toLowerCase();
   if (q) {
     // The closest first: a name that starts with what was typed, then one that has it, then a title, then a description.
@@ -29,7 +49,7 @@ function groupsOf(all: Skill[], query: string) {
         ? 0
         : x.id.includes(q)
           ? 1
-          : x.title.toLowerCase().includes(q)
+          : x.title.toLowerCase().includes(q) || (x.aka || []).some((name) => name.toLowerCase().includes(q))
             ? 2
             : (x.desc || '').toLowerCase().includes(q)
               ? 3
@@ -39,9 +59,11 @@ function groupsOf(all: Skill[], query: string) {
   const recent = recentIds()
     .map((id) => all.find((x) => x.id === id))
     .filter((x): x is Skill => !!x);
+  const mine = all.filter((x) => x.mine && !recent.includes(x));
   return [
     ...(recent.length ? [{ label: 'Recently used', skills: recent }] : []),
-    { label: 'All skills', skills: all.filter((x) => !recent.includes(x)) },
+    ...(mine.length ? [{ label: 'My skills', skills: mine }] : []),
+    { label: 'All skills', skills: all.filter((x) => !x.mine && !recent.includes(x)) },
   ];
 }
 
@@ -111,7 +133,7 @@ export function SkillMenu({ mode, search, onSearch, onPick, onClose, onKeys, out
   });
   let i = 0;
   return (
-    <div ref={menu} className={s['agent-skillmenu']} role="listbox">
+    <div ref={menu} className={cx(pop.menu, s['agent-skillmenu'])} role="listbox">
       <div className={s['skillmenu-head']}>
         <Icon name="search" />
         <input
@@ -155,6 +177,7 @@ export function SkillMenu({ mode, search, onSearch, onPick, onClose, onKeys, out
                     <b>{x.title}</b>
                     <span className={s['skillmenu-desc']}>{x.desc || '/' + x.id}</span>
                   </span>
+                  {x.mine && <span className={s['skillmenu-mine']}>Mine</span>}
                   <code className={s['skillmenu-id']}>{'/' + x.id}</code>
                 </button>
               );

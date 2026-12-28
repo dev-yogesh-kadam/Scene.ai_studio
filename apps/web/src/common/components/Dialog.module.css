@@ -2,35 +2,105 @@ dialog ul {
   margin: 10px 0 0;
   padding-left: 18px;
 }
+/* One window layout for every dialog (Task 26, F1): glass over the dimmed page, --r-xl, 24 px in, a title row with
+   the title and a 28 px close icon on the right (DialogHead in Dialog.tsx), the actions at the bottom right with the
+   main one last (.dialog-buttons). Three widths: s 420 (a question, a name), m 560 (a form), l 760 (a list, a sheet). */
 dialog {
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-l);
+  border-radius: var(--r-xl);
   background: var(--material);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
   color: var(--text);
-  width: min(92vw, 460px);
-  padding: 24px;
-  box-shadow: var(--shadow);
+  width: min(calc(100vw - 32px), 560px);
+  max-height: calc(100dvh - 48px);
+  padding: var(--sp-5);
+  box-shadow: var(--glass-edge), var(--depth-overlay);
+}
+dialog.size-s {
+  width: min(calc(100vw - 32px), 420px);
+}
+dialog.size-m {
+  width: min(calc(100vw - 32px), 560px);
+}
+dialog.size-l {
+  width: min(calc(100vw - 32px), 760px);
 }
 dialog::backdrop {
   background: var(--scrim);
 }
+/* It opens with a short fade and a scale on --smooth; it closes faster, on --quick-out (closeSoftly in Dialog.tsx). With
+   calm motion it only fades in. */
+dialog[open] {
+  animation:
+    dialog-fade var(--quick-ms) var(--quick),
+    dialog-grow var(--smooth-ms) var(--smooth);
+}
+dialog[open]::backdrop {
+  animation: dialog-fade var(--quick-ms) var(--quick);
+}
+:root[data-motion='calm'] dialog[open] {
+  animation: dialog-fade var(--quick-ms) var(--quick);
+}
+@keyframes dialog-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dialog-grow {
+  from {
+    transform: scale(0.96);
+  }
+}
 dialog h2 {
-  font: 650 18px/1.3 var(--display);
+  font: var(--t-title2);
   font-stretch: var(--wide);
   letter-spacing: -0.015em;
-  margin-bottom: 6px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
 }
-dialog.ask-dialog {
-  width: min(92vw, 440px);
+/* The title row: the title, then the close icon at the right. */
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin: -2px -6px var(--sp-3) 0;
 }
-.ask-dialog:global(.danger) h2 {
-  color: var(--bad);
+.dialog-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 3px 0 0;
+}
+.dialog-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick);
+}
+.dialog-close:hover {
+  background: var(--active);
+  color: var(--text);
+}
+.dialog-close :global(.icon) {
+  width: 16px;
+  height: 16px;
 }
 .ask-message {
-  margin: 6px 0 0;
+  margin: 0;
   color: var(--muted);
   line-height: 1.5;
   white-space: pre-line;
+}
+.ask-dialog:global(.danger) h2 {
+  color: var(--bad);
 }

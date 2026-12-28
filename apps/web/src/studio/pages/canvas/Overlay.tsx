@@ -15,7 +15,7 @@ type Mark = { key: Key; x: number; y: number; h: number };
 
 /** The minimap: the marks, in canvas units inside one layer scaled to fit; a moving camera only changes the layer's
  *  scale and the box of what is in view. */
-export function Minimap({ camera, marks, selected }: { camera: Camera; marks: Mark[]; selected: Set<number> }) {
+export function Minimap({ camera, marks, selected }: { camera: Camera; marks: Mark[]; selected: Set<Key> }) {
   const layer = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLElement>(null);
   const many = marks.length >= 2;
@@ -44,7 +44,7 @@ export function Minimap({ camera, marks, selected }: { camera: Camera; marks: Ma
         {marks.map((b) => (
           <i
             key={String(b.key)}
-            className={selected.has(b.key as number) ? s.on : ''}
+            className={selected.has(b.key) ? s.on : ''}
             style={{ left: b.x, top: b.y, width: FRAME, height: b.h }}
           />
         ))}

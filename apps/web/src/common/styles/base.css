@@ -1,5 +1,31 @@
 /* The base of every page, and the few classes every screen shares (buttons, fields, small words). */
 
+/* Motion (Task 27, G1). Four tokens and nothing else for a duration or an easing (motion-tokens.test.ts checks every
+   stylesheet): --quick (150 ms) for hover, press and colour; --snappy (a spring) for switches, segmented thumbs and
+   menus opening; --smooth (a softer spring) for panels, sheets and page content entering; gestures (drags, flings, the
+   canvas pan) move by common/motion/spring.ts. Whatever opened leaves on --quick-out, faster than it came. One press
+   for everything: --press over --quick. Calm motion (the Motion setting's Less, or Auto on a computer that asks for
+   less, public/theme.js): every spring becomes a short fade on --quick, and nothing grows. */
+:root {
+  --press: 0.97;
+  --pop-scale: 0.96; /* where a menu grows from */
+  --pop-scale-out: 0.98; /* and shrinks to as it leaves */
+}
+:root[data-motion='calm'] {
+  --snappy: var(--quick);
+  --snappy-ms: var(--quick-ms);
+  --smooth: var(--quick);
+  --smooth-ms: var(--quick-ms);
+  --pop-scale: none; /* none, not 1: the same as a menu's own scale, so no transition at all */
+  --pop-scale-out: none;
+}
+/* the short fade that takes a moving entrance's place with calm motion */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -11,13 +37,19 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.55 var(--sans);
+  /* Interface text (--t-body), with its line height as a ratio so a child that sets only a size keeps its spacing. The
+     ramp (Task 26): large 30, title1 22, title2 17, title3 15, headline 13, body 13, reading 14, callout 12, caption
+     11, nothing else (type-ramp.test.ts checks every stylesheet). */
+  font: var(--t-body);
+  line-height: 1.4615;
+  font-optical-sizing: auto; /* Inter's opsz axis follows the size, as SF Pro Text and Display do */
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+/* A page's title */
 h1 {
-  font: 650 30px/1.15 var(--display);
+  font: var(--t-large);
   font-stretch: var(--wide);
   margin: 0;
   letter-spacing: -0.025em;
@@ -26,16 +58,17 @@ h1 {
   scrollbar-width: thin;
   scrollbar-color: var(--active) transparent;
 }
+/* A card's or a group's title */
 h2 {
-  font-size: 14px;
-  font-weight: 600;
+  font: var(--t-title3);
   margin: 0;
   letter-spacing: 0;
 }
+/* A label: sentence case, callout, muted (capitals only for the small section titles inside menus) */
 h3,
 .field > .label,
 th {
-  font: 500 12px/16px var(--sans);
+  font: var(--t-callout);
   color: var(--muted);
 }
 h3 {
@@ -75,37 +108,56 @@ svg.icon {
 .hidden {
   display: none !important;
 }
+/* Words for screen readers only: there for them, not drawn (a fieldset's legend, a button's longer name). */
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .btn {
   cursor: pointer;
   height: 34px;
   padding: 0 14px;
   border: 0;
   background: var(--hover);
-  box-shadow: var(--sheen);
-  border-radius: var(--radius-s);
+  border-radius: var(--r-s);
   text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
+  font: var(--t-headline);
   white-space: nowrap;
   transition:
-    background 0.2s var(--ease),
-    transform 0.2s var(--ease),
-    opacity 0.2s var(--ease),
-    box-shadow 0.2s var(--ease);
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    transform var(--quick-ms) var(--quick),
+    opacity var(--quick-ms) var(--quick),
+    box-shadow var(--quick-ms) var(--quick);
 }
 .btn:active {
-  transform: scale(0.97);
+  transform: scale(var(--press));
 }
 .btn:hover {
   background: var(--active);
 }
+/* The one focus ring, on every control (custom ones too): --ring, 1px out; drawn inside (outline-offset: -3px) only
+   where a box around it would cut it. */
+:root {
+  --ring: 3px solid color-mix(in srgb, var(--focus) 45%, transparent);
+  /* the words of the one selected look: the accent, a shade toward the text so they keep 4.5:1 on the soft accent
+     fill over any ground (the page's light grey included) */
+  --selected: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
 :focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--focus) 45%, transparent);
+  outline: var(--ring);
   outline-offset: 1px;
 }
 .btn:disabled {
@@ -113,33 +165,31 @@ svg.icon {
   cursor: not-allowed;
   transform: none;
 }
+/* A filled button: flat, no glow and no sheen. Every one has the same hover, a little darker (brand-hover), and the
+   same press (0.97, above). One of them per view: the main action. */
 .btn.primary {
   background: var(--primary);
   color: var(--on-primary);
   font-weight: 600;
 }
-.btn.primary:hover {
-  opacity: 0.88;
-}
 .btn.generate {
   background: var(--brand);
   color: var(--on-brand);
   font-weight: 600;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    var(--brand-glow);
 }
+.btn.primary:hover,
 .btn.generate:hover {
   background: var(--brand-hover);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    var(--brand-glow-hover);
 }
-.btn.generate:disabled {
-  box-shadow: none;
-}
+.btn.primary:active,
 .btn.generate:active {
   background: var(--brand-active);
+}
+.btn.primary:disabled {
+  background: var(--primary);
+}
+.btn.generate:disabled {
+  background: var(--brand);
 }
 .btn.generate .cost {
   align-self: stretch;
@@ -154,11 +204,18 @@ svg.icon {
 .btn.generate .cost:empty {
   display: none;
 }
+/* Text buttons come in three sizes: small 28, normal 34 (.btn) and large 44. */
 .btn.small {
   height: 28px;
   padding: 0 10px;
   font-size: 12px;
-  border-radius: 8px;
+  border-radius: var(--r-xs);
+}
+.btn.large {
+  height: 44px;
+  padding: 0 18px;
+  font-size: 15px;
+  border-radius: var(--r-m);
 }
 .btn.quiet {
   background: transparent;
@@ -169,6 +226,12 @@ svg.icon {
   background: var(--hover);
   color: var(--text);
 }
+/* The one selected look of nav rows, tabs and chips: a soft accent fill with accent text. */
+.btn.on,
+.btn.on:hover {
+  background: var(--accent-soft);
+  color: var(--selected);
+}
 .btn.danger {
   color: color-mix(in srgb, var(--bad) 88%, var(--text)); /* a shade toward the text: 4.5:1 on a grey button too */
 }
@@ -177,14 +240,15 @@ svg.icon {
 }
 .btn.block {
   width: 100%;
-  height: 46px;
+  height: 44px;
   font-size: 15px;
-  border-radius: 13px;
+  border-radius: var(--r-m);
 }
 select,
 input[type='number'],
 input[type='text'],
 input[type='email'],
+input[type='url'],
 input[type='password'],
 textarea {
   background: var(--field);
@@ -193,8 +257,8 @@ textarea {
   padding: 8px 12px;
   width: 100%;
   transition:
-    border-color 0.2s var(--ease),
-    background 0.2s var(--ease);
+    border-color var(--quick-ms) var(--quick),
+    background var(--quick-ms) var(--quick);
 }
 select {
   cursor: pointer;
@@ -208,10 +272,12 @@ input:hover,
 textarea:hover {
   border-color: var(--line-strong);
 }
+/* a field shows the ring whenever it has the focus; a radio or a checkbox only for the keyboard (:focus-visible), so a
+   window that opens on its checked choice shows no ring to the mouse (Task 29, Fix 3 review) */
 select:focus,
-input:focus,
+input:not([type='radio']):not([type='checkbox']):focus,
 textarea:focus {
-  outline: 3px solid color-mix(in srgb, var(--focus) 45%, transparent);
+  outline: var(--ring);
   outline-offset: 1px;
 }
 textarea {
@@ -267,17 +333,28 @@ select.small {
   margin-top: 18px;
   cursor: pointer;
 }
+/* A segmented control (common/components/Segmented.tsx): a well, and a neutral raised thumb under the choice that is
+   on. The thumb slides to a new choice on --snappy; never an accent fill. */
 .seg {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   flex: none;
   max-width: 100%;
   overflow-x: auto;
-  background: var(--hover);
-  border-radius: 10px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: var(--r-s);
   padding: 2px;
   gap: 2px;
 }
 .seg button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
   border: 0;
   background: transparent;
@@ -285,40 +362,161 @@ select.small {
   height: 28px;
   padding: 0 12px;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
+  font: var(--t-callout);
   white-space: nowrap;
   flex: none;
   transition:
-    color 0.2s var(--ease),
-    background 0.2s var(--ease);
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
 }
 .seg button:hover {
   color: var(--text);
 }
+.seg button.on {
+  background: var(--thumb);
+  color: var(--text);
+  box-shadow:
+    var(--depth-thumb),
+    0 0 0 0.5px var(--line-strong);
+}
+/* With its thumb placed (Segmented measures the choice that is on), the thumb is drawn and the button stays clear. */
+.seg-thumb {
+  position: absolute;
+  z-index: 0;
+  top: var(--seg-y, 2px);
+  left: 0;
+  width: var(--seg-w, 0);
+  height: var(--seg-h, calc(100% - 4px));
+  transform: translateX(var(--seg-x, 0));
+  border-radius: 8px;
+  background: var(--thumb);
+  box-shadow:
+    var(--depth-thumb),
+    0 0 0 0.5px var(--line-strong);
+  pointer-events: none;
+}
+.seg[data-placed] > .seg-thumb {
+  transition:
+    transform var(--snappy-ms) var(--snappy),
+    width var(--snappy-ms) var(--snappy);
+}
+.seg:not([data-placed]) > .seg-thumb {
+  visibility: hidden;
+}
+.seg[data-placed] > button.on {
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-motion='calm'] .seg[data-placed] > .seg-thumb {
+  transition: none;
+}
+/* A switch: a setting that acts at once (a checkbox with role="switch"). Accent when on, a white knob that slides on
+   --snappy. Checkboxes stay for choices inside a form. */
+input[type='checkbox'].switch {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 21px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--active);
+  cursor: pointer;
+  transition: background var(--quick-ms) var(--quick);
+}
+input[type='checkbox'].switch::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--switch-knob);
+  box-shadow: var(--depth-thumb);
+  transition: transform var(--snappy-ms) var(--snappy);
+}
+input[type='checkbox'].switch:checked {
+  background: var(--brand);
+}
+input[type='checkbox'].switch:checked::before {
+  transform: translateX(15px);
+}
+input[type='checkbox'].switch:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+:root[data-motion='calm'] input[type='checkbox'].switch::before {
+  transition: none;
+}
+/* The send button of both agents (the canvas agent and Scene Director): one round filled button, 34px. */
+.send-btn {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--brand);
+  color: var(--on-brand);
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    transform var(--quick-ms) var(--quick),
+    opacity var(--quick-ms) var(--quick);
+}
+.send-btn:hover {
+  background: var(--brand-hover);
+}
+.send-btn:active {
+  background: var(--brand-active);
+  transform: scale(var(--press));
+}
+.send-btn:disabled {
+  background: var(--brand);
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
+}
+.send-btn .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
+}
+/* Icon buttons come in three sizes: 28 (.icon-btn), 34 (.medium) and 40 (.large), all with --r-s. */
 .icon-btn {
   cursor: pointer;
   width: 28px;
   height: 28px;
+  padding: 0;
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: var(--radius-s);
+  border-radius: var(--r-s);
   background: transparent;
   color: var(--muted);
   flex: none;
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
 }
 .icon-btn:hover {
   background: var(--hover);
   color: var(--text);
 }
+/* --bad is the red for words; a filled button takes the deeper --bad-fill, so its white label is 4.5:1 or more (white
+   on the dark theme's --bad was 2.8:1). */
 .btn.danger-solid {
-  background: var(--bad);
+  background: var(--bad-fill);
   border-color: transparent;
-  color: #fff;
+  color: var(--on-bad);
 }
 .btn.danger-solid:hover {
-  filter: brightness(1.08);
+  filter: brightness(0.9); /* like every filled button: a little darker */
 }
 .notice {
   font-size: 13px;
@@ -355,17 +553,21 @@ th:last-child,
 td:last-child {
   padding-right: 4px;
 }
-.icon-btn.small {
-  width: 26px;
-  height: 26px;
+.icon-btn.medium {
+  width: 34px;
+  height: 34px;
 }
-.icon-btn.small .icon {
-  width: 15px;
-  height: 15px;
+.icon-btn.large {
+  width: 40px;
+  height: 40px;
+}
+.icon-btn.large .icon {
+  width: 20px;
+  height: 20px;
 }
 .seg button:active,
 .icon-btn:active {
-  scale: 0.97;
+  scale: var(--press);
 }
 @media (prefers-contrast: more) {
   dialog {
@@ -379,7 +581,19 @@ select:not([multiple]):not([size]) {
   background-repeat: no-repeat;
   background-position: right 12px center;
   background-size: 12px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%238a8a8a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--select-chevron);
+}
+/* The select's chevron, in the faint colour of the theme (a data: picture can't read a variable, so one per theme). */
+:root {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%2398989d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%236e6e73' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+:root[data-theme='light'] {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%236e6e73' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 select.small:not([multiple]) {
   padding-right: 26px;

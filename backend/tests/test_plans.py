@@ -1,15 +1,20 @@
 """The agent's plans run by the server (plans.py, docs/r1-plan-runner-design.md): the price reserved once at approval,
 steps drawing from it, failed steps refunded, the rest given back once, stop, resume, a restart, the cut's takes."""
 
+from orgs_help import org_balance  # Task 5: credits are an organization's
 import asyncio
 import json
 import time
 
 import pytest
 
-from scene.db import offload
+from scene.db import as_everyone, offload
 from scene.jobs import JobError
 from scene.plans import PlanRunner
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 USER = {"name": "Ada", "email": "ada@example.com", "password": "correct horse"}
 IMAGE = "image/@nano_banana_pro"   # a picture model of the test provider (studio_models.py)
@@ -46,6 +51,7 @@ def studio(client, monkeypatch):
         return "ref_" + filename
     monkeypatch.setattr(library, "keep_reference", reference)
     client.post("/api/auth/register", json=USER)
+    client.post("/api/orgs", json={"name": "Plans team"})   # since 0039 work outside a project goes into its Quick creations
     return client
 
 
@@ -53,8 +59,8 @@ def step(name, **extra):
     return {"name": name, "kind": "image", "settings": {"workflow": IMAGE, "name": name, "values": {PROMPT: "A lighthouse at dusk"}}, **extra}
 
 
-def balance(client):
-    return client.get("/api/auth/me").json()["credits"]
+def balance(client, ref=None):
+    return org_balance(client, ref)
 
 
 def wait_for(client, plan_id, states=("done", "failed", "stopped"), seconds=20):
@@ -109,7 +115,10 @@ def test_two_plans_on_a_balance_for_one(studio):
     db = studio.app.state.db
     first = studio.post("/api/agent/plans", json={"steps": [step("a")]}).json()
     second = studio.post("/api/agent/plans", json={"steps": [step("b")]}).json()
-    db.run("UPDATE users SET credits = ?", (first["total"],))   # enough for one of them
+    with as_everyone():   # Task 5: the organization's balance, enough for one of them
+        db.run("UPDATE organizations SET credits = ?", (first["total"],))
+        db.run("INSERT INTO credit_events (user_id, amount, reason, created, org_id) SELECT m.user_id, ? - 500, 'admin grant', to_timestamp(?), o.id "
+               "FROM organizations o JOIN organization_members m ON m.org_id = o.id", (first["total"], time.time()))
     assert studio.post("/api/agent/plans/{}/approve".format(first["id"])).status_code == 200
     refused = studio.post("/api/agent/plans/{}/approve".format(second["id"]))
     assert refused.status_code == 402 and "needs" in refused.json()["detail"]
@@ -232,8 +241,10 @@ def test_the_cut_uses_the_take_that_was_chosen(studio, monkeypatch):
     cut = {"name": "Cut", "assemble": {"name": "Cut", "steps": [0]}}
     plan = studio.post("/api/agent/plans", json={"steps": [step("one"), cut]}).json()
     studio.post("/api/agent/plans/{}/approve".format(plan["id"]))
-    other = studio.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
-                                    "VALUES (1, ?, 'image', 'take 2', 't.png', '{}', '{}', ?)", (IMAGE, time.time()))
+    # a take of the plan's own project (since the review: a take from elsewhere is refused)
+    other = studio.app.state.db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created, "
+                                    "project_id) VALUES (1, ?, 'image', 'take 2', 't.png', '{}', '{}', ?, ?)",
+                                    (IMAGE, time.time(), plan["project_id"]))
     studio.post("/api/agent/plans/{}/choose".format(plan["id"]), json={"step": 0, "item": other})
     release()
     wait_for(studio, plan["id"])
@@ -285,17 +296,26 @@ def test_a_step_retried_on_resume_is_paid_once_and_what_is_still_reserved_is_use
 
 
 def test_the_daily_limit_is_checked_at_approval(studio):
+    # Changed on purpose in Task 5: the limit is the person's daily limit in the organization (a Member's), not the old
+    # personal 24-hour one; the Owner has none, so Bob is made a Member of his team (Ada its Owner).
     db = studio.app.state.db
     studio.post("/api/auth/logout")
     bob = studio.post("/api/auth/register", json={"name": "Bob", "email": "bob@example.com", "password": "another one"}).json()
+    team = studio.post("/api/orgs", json={"name": "Bob's team"}).json()   # since 0039 work outside a project goes into its Quick creations
     plan = studio.post("/api/agent/plans", json={"steps": [step("one"), step("two")]}).json()
-    db.run("UPDATE users SET daily_cap = ? WHERE id = ?", (plan["total"] - 1, bob["id"]))
-    before = balance(studio)
+    with as_everyone():
+        org = db.one("SELECT id FROM organizations WHERE ref = ?", (team["ref"],))["id"]
+        ada = db.one("SELECT id FROM users WHERE email = ?", (USER["email"],))["id"]
+        db.run("UPDATE organization_members SET role = 'member' WHERE org_id = ? AND user_id = ?", (org, bob["id"]))
+        db.run("INSERT INTO organization_members (org_id, user_id, role, joined) VALUES (?, ?, 'owner', ?)", (org, ada, time.time()))
+        db.run("UPDATE organizations SET member_day = ? WHERE id = ?", (plan["total"] - 1, org))
+    before = balance(studio, team["ref"])
     refused = studio.post("/api/agent/plans/{}/approve".format(plan["id"]))
-    assert refused.status_code == 429 and "24 hours" in refused.json()["detail"]
-    assert balance(studio) == before   # nothing reserved
+    assert refused.status_code == 429 and "left today in Bob's team" in refused.json()["detail"]
+    assert balance(studio, team["ref"]) == before   # nothing reserved
     assert studio.get("/api/agent/plans/{}".format(plan["id"])).json()["state"] == "waiting"
-    db.run("UPDATE users SET daily_cap = ? WHERE id = ?", (plan["total"], bob["id"]))   # enough for the plan
+    with as_everyone():
+        db.run("UPDATE organizations SET member_day = ? WHERE id = ?", (plan["total"], org))   # enough for the plan
     assert studio.post("/api/agent/plans/{}/approve".format(plan["id"])).status_code == 200
     assert wait_for(studio, plan["id"])["state"] == "done"   # its steps were not refused by the limit again
 

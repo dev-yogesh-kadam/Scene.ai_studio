@@ -4,6 +4,7 @@ switch (providers/workflows.ProviderWorkflows._hold_new), and test runs.
 (The versions of the ComfyUI workflow files the render PC handed over, what changed between them and what they needed
 that the render server lacked went with those files on 18 November.)"""
 
+from orgs_help import org_balance  # Task 5: credits are an organization's
 import json
 
 import studio_models
@@ -47,10 +48,10 @@ def offer_a_new_model(client, model_id):
     """The provider's key now offers one more model (its models read again, as every 10 minutes)."""
     db = client.app.state.db
     key = db.one("SELECT k.id, k.provider_id FROM provider_keys k JOIN providers p ON p.id = k.provider_id "
-                 "WHERE p.kind = 'scene_provider_v1' ORDER BY k.id LIMIT 1")   # the test provider's (not On this PC's)
+                 "WHERE p.kind = 'test_models' ORDER BY k.id LIMIT 1")   # the test provider's
     model = dict(next(m for m in studio_models.MODELS if m["id"] == "seedream_5"), id=model_id, name="Seedream 6")
-    client.provider.models.append(model)
-    registry.save_models(db, key["provider_id"], key["id"], client.provider.models)
+    client.provider.offered.append(model)
+    registry.save_models(db, key["provider_id"], key["id"], client.provider.offered)
     client.app.state.catalog.providers.read_at = 0.0
 
 
@@ -84,14 +85,14 @@ def test_a_test_run_is_free_first_in_the_queue_and_runs_under_maintenance(client
     desk = console(client)
     desk.put("/api/admin/queue", json={"paused": True})
     post_job(client)
-    credits = client.get("/api/auth/me").json()["credits"]
+    credits = org_balance(client)
     desk.put("/api/admin/maintenance", json={"on": True})
     test = desk.post("/api/admin/workflows/test", json={"workflow": SEEDANCE})
     assert test.status_code == 200 and test.json()["name"].startswith("Test · ")
     job = client.app.state.db.one("SELECT * FROM jobs WHERE id = ?", (test.json()["id"],))
     assert job["user_id"] == me["id"] and job["cost"] == 0 and job["priority"] == 100 and job["status"] == "queued"
     assert json.loads(job["settings"])["test"] is True and json.loads(job["settings"])["prompt"]
-    assert client.get("/api/auth/me").json()["credits"] == credits
+    assert org_balance(client) == credits
     waiting = desk.get("/api/admin/overview").json()["queue"]["waiting"]
     assert waiting[0]["id"] == test.json()["id"]                     # ahead of the job that was there first
     assert desk.post("/api/admin/workflows/test", json={"workflow": "video/nothing"}).status_code == 400

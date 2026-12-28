@@ -1,0 +1,102 @@
+{
+ "title": "FastH3",
+ "description": "A quick draft of a MiniMax H3 shot: animates a first frame in 8 steps, with sound, much faster than MiniMax H3. The video takes the shape of the first frame.",
+ "pick_when": "A quick draft from a first frame: try a motion, a camera move or a timing before making the final take with MiniMax H3. Not for finals, and not without a picture to start on.",
+ "capability": "text_to_video",
+ "license": "MiniMax H3 Community License",
+ "license_note": "FastVideo's 8-step MiniMax H3 (a Model Derivative). Commercial hosting allowed outside the EU, UK, South Korea and USA; show \"MiniMax H3\" in the product; written OK from MiniMax above US$20M revenue a year; users bound to its use policy.",
+ "output_name": "92.filename_prefix",
+ "outputs": [
+  "92"
+ ],
+ "labels": {
+  "105:104:prompt": "Describe the motion, camera and sound. The first frame is kept as it is.",
+  "136:image": "First frame",
+  "105:111:value": "Duration (seconds)",
+  "105:15:noise_seed": "Seed"
+ },
+ "defaults": {
+  "105:104:prompt": ""
+ },
+ "hide": [
+  "105:9:steps"
+ ],
+ "required_refs": [
+  "136:image"
+ ],
+ "seconds": {
+  "min": 3,
+  "max": 10
+ },
+ "seed": {
+  "mode": "random",
+  "min": 0,
+  "max": 4294967295
+ },
+ "options": [
+  {
+   "id": "resolution",
+   "label": "Resolution",
+   "default": "480p",
+   "choices": [
+    {
+     "id": "480p",
+     "label": "480p",
+     "hint": "864x480 for a 16:9 first frame: about 15 s for 3 s"
+    },
+    {
+     "id": "720p",
+     "label": "720p",
+     "hint": "1312x736 for a 16:9 first frame: about 50 s for 5 s"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "when": {
+    "resolution": "480p"
+   },
+   "set": {
+    "142.megapixels": 0.4
+   }
+  },
+  {
+   "when": {
+    "resolution": "720p"
+   },
+   "set": {
+    "142.megapixels": 0.92
+   }
+  }
+ ],
+ "hints": [
+  "FastH3 always starts on the FIRST FRAME and keeps its shape: a portrait picture makes a portrait video. Describe only motion, camera and sound.",
+  "A draft model: 8 steps, always with sound. Make the final take with MiniMax H3.",
+  "Lengths from 3 to 10 s; 5 s is the length it was made for."
+ ],
+ "typical_seconds": 50,
+ "estimate": {
+  "key": [
+   "resolution"
+  ],
+  "table": {
+   "480p": {
+    "3": [
+     0.22,
+     true
+    ]
+   },
+   "720p": {
+    "5": [
+     0.83,
+     true
+    ],
+    "10": [
+     1.8,
+     true
+    ]
+   }
+  }
+ }
+}

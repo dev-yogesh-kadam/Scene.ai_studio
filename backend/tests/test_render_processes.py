@@ -121,7 +121,7 @@ def test_a_failed_project_render_takes_back_the_files_it_had_written(tmp_path, m
     (source / "index.html").write_text('<div data-composition-id="main" data-width="320" data-height="180" data-duration="1">'
                                        "</div>", encoding="utf-8")
 
-    async def checked(project, node):
+    async def checked(project, node, approved=(), span=None):   # HyperFrames' check, as motion._check is called (with the approved files)
         return []
 
     async def failing(command, folder, check=True, timeout=0, scratch=None):

@@ -60,9 +60,9 @@ def test_outside_a_project_the_memory_tool_refuses_and_no_digest_is_sent(client,
     recall.remember(db_of(client), ada["id"], a, "pref.shape", "portrait, for Reels")
     seen = hosted(monkeypatch, client, {"tool": "memory", "op": "remember", "path": "pref.light", "value": "soft"},
                   {"tool": "finish", "reply": "ok", "steps": []})
-    client.post("/api/agent/plan", json={"instruction": "remember I like soft light"})
-    assert any(t.startswith("Result of memory:") and recall.NO_MODULE in t for t in told(seen))
-    assert not any("portrait, for Reels" in m["content"] or "Memory, what you know" in m["content"] for m in seen[-1])
+    # since 0039 the agent doesn't work outside a project at all: refused before the model is asked (no digest sent)
+    refused = client.post("/api/agent/plan", json={"instruction": "remember I like soft light", "project_id": 0})
+    assert refused.status_code == 409 and not seen
     assert db_of(client).one("SELECT COUNT(*) AS n FROM user_memory")["n"] == 1   # only A's
     with pytest.raises(recall.RecallError, match="belongs to a module"):
         recall.remember(db_of(client), ada["id"], 0, "pref.light", "soft")
@@ -161,5 +161,5 @@ def test_a_long_run_carries_its_skill_on_only_in_its_own_module(client, monkeypa
     assert runs.kept_skill(db, ada["id"], "tab9", a) == "story-to-screen"   # the old name finds the skill by its new one
     hosted(monkeypatch, client, {"tool": "finish", "reply": "ok", "steps": []})
     plan = client.post("/api/agent/plan", json={"instruction": "go", "project_id": b, "run": "tab9"}).json()
-    assert not any(e["text"].startswith("Carried on with") for e in plan["activity"])
+    assert not any(e["text"].startswith("Carried on with") or "carried on from before" in e["text"] for e in plan["activity"])
     assert runs.kept_skill(db, ada["id"], "tab9", b) is None

@@ -183,8 +183,8 @@ test('the model picker: workflows ticked on a kind tab are kept and go with the 
   });
   await openWith(page, 'Agent knobs', []);
 
-  // the model picker: the Chat tab first, then a tab for each kind with the workflows this chat uses
-  await page.getByRole('button', { name: /^Models: .*the agent chooses the rest$/ }).click();
+  // the mode button: no preset fits these models, so Custom is open: the Chat tab first, then a tab for each kind
+  await page.getByRole('button', { name: /^Custom mode: .*the agent chooses the rest$/ }).click();
   const menu = page.getByRole('menu').first();
   await expect(menu.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   await menu.getByRole('tab', { name: /Video/ }).click();
@@ -196,7 +196,7 @@ test('the model picker: workflows ticked on a kind tab are kept and go with the 
     'true',
   );
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: /^Models: .*1 chosen for this chat$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Custom mode: .*1 chosen for this chat$/ })).toBeVisible();
 
   await box(page).click();
   await page.keyboard.type('Make it');
@@ -251,7 +251,7 @@ test('a plan waits above the box: a step opens, a step is left out, Stop turns i
   await expect(page.getByRole('button', { name: /Generate all/ })).toContainText('80');
 
   await page.getByRole('button', { name: 'Show the whole step' }).first().click();
-  await expect(page.getByTitle('Aspect ratio')).toBeVisible();
+  await expect(page.getByTitle('Aspect ratio').first()).toBeVisible(); // each step's pills are shown now, opened or not
   await page.getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Approve 1 image generation' })).toBeVisible();
   await expect(page.getByText('Left out', { exact: true })).toBeVisible();
@@ -329,7 +329,7 @@ test('a failed check asks about a retake on a card; Keep it ends it', async ({ p
   ]);
   const card = page.getByRole('group', { name: 'Shots the check found a problem with' });
   await expect(card).toContainText('The kite is green.');
-  await expect(card.getByRole('button', { name: /Retake/ })).toContainText('40 cr');
+  await expect(card.getByRole('button', { name: /Retake/ })).toContainText('4 cr'); // Task 8: 40 units are 4 credits
   await card.getByRole('button', { name: /Keep it/ }).click();
   await expect(card).toBeHidden();
   await expect(page.getByText('Kept as it is.')).toBeVisible();
@@ -390,6 +390,7 @@ test('the permission and the model are chosen under the box, kept for the user, 
   await expect.poll(async () => (await kept()).permission).toBe('all'); // the user's, on the server
 
   await page.getByRole('button', { name: /claude-a/ }).click();
+  await page.getByRole('menuitemradio', { name: /claude-a/ }).hover(); // its card, with the effort buttons
   await page.getByRole('radio', { name: 'High' }).click();
   await expect.poll(async () => (await kept()).effort['claude-a']).toBe('high');
   await page.getByRole('button', { name: /claude-a/ }).click();
@@ -422,12 +423,20 @@ test('the permission and the model are chosen under the box, kept for the user, 
   await expect(box(page)).toContainText(/^\/[a-z0-9-]+/);
 });
 
-test('"ok" typed under a plan is the Approve button, and the plan goes to the studio', async ({ page }) => {
+// Changed for Task 12 (the lead's decision): Enter in the note box never generates; "ok" there is a change for the
+// agent. ("ok" typed in the message box under a plan is still the Approve button: useAgentStream.)
+test('"ok" typed in the note box under a plan is sent as a change, and nothing is approved', async ({ page }) => {
+  const approved: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/api\/agent\/plans(\/|$)/.test(new URL(r.url()).pathname)) approved.push(r.url());
+  });
+  await answerWith(page, { reply: 'Changed.' });
   await openWith(page, 'Agent ok', [
     run({ state: 'proposed', total: 0, reply: 'One shot.', steps: [step({ credits: 0 })] }),
   ]);
   const note = page.getByLabel('What to change in this plan');
   await note.fill('ok');
   await note.press('Enter');
-  await expect(page.getByText('Waiting for your approval')).toBeHidden({ timeout: 15_000 });
+  await expect(page.getByText('Changed.')).toBeVisible({ timeout: 15_000 });
+  expect(approved).toEqual([]);
 });

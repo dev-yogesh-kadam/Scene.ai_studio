@@ -59,6 +59,8 @@ class Core:
 
     def __init__(self, db, user_id, run, project=0):
         self.db, self.user_id, self.run, self.project = db, user_id, run or "", int(project or 0)
+        if self.run.startswith("ep-") and self.run[3:].isdigit():
+            raise runs.RunError("Module memory cannot be used as a conversation ID.")
         self.role, self.here, self.top = sharing.role_in(db, user_id, self.project) if self.project else (None, None, None)
         if self.project and self.role is None:
             raise runs.RunError("No such project.")
@@ -359,7 +361,7 @@ class Core:
             raise runs.RunError("There is nothing at /assets/{}.".format(parts[0]))
         if self.project and self.role not in WRITE_ROLES:
             raise runs.RunError("The catalogue is read only for you in this project.")
-        facts = dict(_facts(row), **clean_facts(value))
+        facts = dict(_facts(row, private=True), **clean_facts(value))
         text = json.dumps(facts, ensure_ascii=False, separators=(",", ":"))
         if len(text) > MAX_FACTS:
             raise runs.RunError("These facts are too long ({:,} characters; at most {:,}).".format(len(text), MAX_FACTS))
@@ -435,12 +437,16 @@ def _new_public_id(db):
             return found
 
 
-def _facts(row):
+def _facts(row, private=False):
+    """A record's facts. Keys starting with "_" are the studio's own (a project asset copy's "_taken" stamp,
+    project_assets.py): kept when the facts are merged (private), never shown."""
     try:
         found = json.loads(row["facts"] or "{}")
     except (ValueError, KeyError, IndexError):
         return {}
-    return found if isinstance(found, dict) else {}
+    if not isinstance(found, dict):
+        return {}
+    return found if private else {k: v for k, v in found.items() if not str(k).startswith("_")}
 
 
 def clean_facts(value):
@@ -481,6 +487,12 @@ def origin_of(workflow):
     return "generated"
 
 
+def _model_name(settings, row):
+    """The model's plain name (comfy/workflows.model_name), or "" when it is not known: never one made from an id."""
+    from .comfy.workflows import model_name
+    return model_name(settings, dict(row).get("summary") or "")
+
+
 def record_of(row, key, sources=None):
     """A catalogue record, as Frameo's memory keeps one: its id, what it is, how it was made and from what, its file and
     what is known about it. `sources`: {library id: public id} to name what it was made from."""
@@ -501,7 +513,7 @@ def record_of(row, key, sources=None):
     origin = origin_of(workflow)
     record = {"id": row["public_id"], "item": row["id"], "name": row["name"], "kind": row["kind"],
               "origin": origin, "tool": workflow,
-              "model": str(settings.get("workflow_title") or workflow.rsplit("/", 1)[-1]) if origin == "generated" else "",
+              "model": _model_name(settings, row) if origin == "generated" else "",
               "source_asset_id": sources.get(source, "") if source else "",
               "prompt": str(settings.get("prompt") or _first_prompt(settings))[:1500], "shows": row["about"],
               "filename": name, "mime_type": mime, "url": "/api/library/{}/file".format(row["id"]),

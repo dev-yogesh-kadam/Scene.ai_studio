@@ -59,7 +59,7 @@ test('a measured page sends its Web Vitals when it is left', async ({ page }) =>
   const measured = async () => (await seen()).vitals.reduce((n, v) => n + v.count, 0);
   const before = await measured();
   await page.goto('/home');
-  await expect(page.getByRole('heading', { name: 'What are you making today?' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); // Home's face (Task 25): First Steps or the Desk
   await page.mouse.click(5, 300); // an interaction: INP has one, and LCP is final from here
   await page.waitForTimeout(500);
   // the tab is put away (another tab chosen): the page is hidden and says its numbers

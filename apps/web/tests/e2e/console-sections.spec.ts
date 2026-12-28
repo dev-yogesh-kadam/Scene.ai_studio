@@ -2,13 +2,11 @@
 // the rewrite): tables, filters, the drawer of a person or a job, dialogs, forms that save, and the search.
 
 import { expect, test, type Cookie, type Locator, type Page } from '@playwright/test';
-import { CONSOLE, PORT_BASE } from '../../playwright.config';
-import { LIVE_KEY } from '../support/fake-v1.mjs';
+import { CONSOLE } from '../../playwright.config';
 import { ACCOUNTS } from './accounts';
 import { axe } from './axe';
 import { done, makeImage, signIn } from './signin';
 
-const FAKE_V1 = `http://127.0.0.1:${PORT_BASE + 198}`; // global-setup.ts starts it there
 let kept: Cookie[] | null = null; // one sign-in for the file: the console allows only so many
 
 async function open(page: Page, section: string) {
@@ -41,32 +39,46 @@ test.beforeAll(async ({ browser }) => {
   await page.close();
 });
 
-test("Users: search, the filter, a person's drawer, and credits given from it", async ({ page }) => {
+// Changed on purpose in Task 5: credits are no longer given to a person (8-organization-credits-only.md, section 2).
+// The drawer shows the person's organizations and their use there; credits are added to an organization instead.
+test("Users: search, the filter, a person's drawer with their organizations, no credits of their own", async ({
+  page,
+}) => {
   await open(page, 'users');
   await expect(main(page).getByText('e2e-user@local.test')).toBeVisible();
   await main(page).getByPlaceholder('Search name or email').fill('e2e-user');
   await expect(main(page).getByText('e2e-admin@local.test')).toBeHidden();
   await expect(main(page).getByText('1 user', { exact: true })).toBeVisible();
-  await main(page).getByRole('button', { name: 'Out of credits' }).click();
+  await expect(main(page).getByRole('button', { name: 'Out of credits' })).toHaveCount(0);
+  await main(page).getByRole('button', { name: 'Staff' }).click();
   await expect(main(page).getByText('No users match.')).toBeVisible();
   await main(page).getByRole('button', { name: 'All', exact: true }).click();
 
   await main(page).getByText('e2e-user@local.test').click();
   const drawer = page.getByRole('dialog', { name: 'User' });
   await expect(drawer.getByText('Latest jobs')).toBeVisible();
-  await expect(drawer.getByText('Daily spending limit')).toBeVisible();
-  await drawer.getByRole('button', { name: 'Give or take credits' }).click();
-  const dialog = page.locator('dialog[open]');
-  await expect(dialog.getByRole('heading', { name: 'Give or take credits' })).toBeVisible();
-  const go = dialog.getByRole('button', { name: 'Give 500 credits' });
-  await expect(go).toBeDisabled(); // a reason is asked for
-  await dialog.getByPlaceholder(/Shown in the credit log/).fill('A test');
-  await expect(dialog.getByText('New balance')).toBeVisible();
-  await go.click();
-  await expect(dialog).toBeHidden();
-  await expect(drawer.getByText('A test')).toBeVisible();
+  await expect(drawer.getByRole('heading', { name: 'Organizations' })).toBeVisible();
+  await expect(drawer.getByRole('cell', { name: "E2E user's team" })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Give or take credits' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
+});
+
+test('Organizations: sorted by balance, credits added with a note, its log and who used what', async ({ page }) => {
+  await open(page, 'organizations');
+  await expect(main(page).getByRole('button', { name: 'Lowest balance' })).toBeVisible();
+  await main(page).getByText("E2E user's team").click();
+  const drawer = page.getByRole('dialog', { name: "E2E user's team" });
+  await expect(drawer.getByText('Who used what')).toBeVisible();
+  await drawer.getByRole('button', { name: 'Add or take credits' }).click();
+  const dialog = page.locator('dialog[open]');
+  await dialog.getByLabel('Amount').fill('250');
+  const go = dialog.getByRole('button', { name: 'Add 250 credits' });
+  await expect(go).toBeDisabled(); // a note is asked for
+  await dialog.getByPlaceholder(/Shown in the credit log/).fill('A test');
+  await go.click();
+  await expect(dialog).toBeHidden();
+  await expect(drawer.getByRole('cell', { name: 'A test' })).toBeVisible();
 });
 
 test("Jobs: by status, and a job's drawer with what it was", async ({ page }) => {
@@ -81,16 +93,15 @@ test("Jobs: by status, and a job's drawer with what it was", async ({ page }) =>
   await expect(drawer).toBeHidden();
 });
 
-test('Credits: what happened, by reason, and the window for everyone', async ({ page }) => {
+// Changed on purpose in Task 5: "Give everyone credits" and "Held by users" are gone; organizations hold credits.
+test('Credits: what happened, by reason, and the old reasons still named', async ({ page }) => {
   await open(page, 'credits');
-  await expect(main(page).getByText('Held by users now')).toBeVisible();
-  await main(page).getByRole('button', { name: 'Charges' }).click();
-  await expect(main(page).getByRole('cell', { name: 'Generation' }).first()).toBeVisible();
-  await main(page).getByRole('button', { name: 'Give everyone credits' }).click();
-  const dialog = page.locator('dialog[open]');
-  await expect(dialog.getByRole('button', { name: 'Give everyone 200 credits' })).toBeDisabled();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toBeHidden();
+  await expect(main(page).getByText('Held by organizations')).toBeVisible();
+  await expect(main(page).getByText('Given at sign-up')).toHaveCount(0);
+  await main(page).getByRole('button', { name: 'By admins' }).click();
+  await expect(main(page).getByRole('cell', { name: 'Changed by an admin' }).first()).toBeVisible();
+  await expect(main(page).getByRole('button', { name: 'Sign-up (old)' })).toBeVisible();
+  await expect(main(page).getByRole('button', { name: 'Give everyone credits' })).toHaveCount(0);
 });
 
 test('Audit log: search, and the seals hold', async ({ page }) => {
@@ -145,10 +156,19 @@ test('Servers: Add key opens its form, and Langfuse its own; Cancel leaves each'
   await expect(main(page).getByPlaceholder('Langfuse')).toBeVisible();
   await main(page).getByRole('button', { name: 'Cancel' }).click();
   await expect(main(page).getByPlaceholder('Langfuse')).toBeHidden();
-  await expect(main(page)).not.toContainText(/ComfyUI|Provider router/);
+  await expect(main(page)).not.toContainText('Provider router');
+  const address = main(page).getByLabel('ComfyUI server URL');
+  await address.fill('http://192.168.1.50:8188/');
+  await main(page).getByRole('button', { name: 'Save address' }).click();
+  await expect(address).toHaveValue('http://192.168.1.50:8188');
+  await page.reload();
+  await expect(address).toHaveValue('http://192.168.1.50:8188');
+  await address.fill('');
+  await main(page).getByRole('button', { name: 'Clear address' }).click();
+  await expect(main(page).getByText('Address cleared.')).toBeVisible();
 });
 
-test('Servers, Providers: a key that fails is not saved; one that works shows its models and credits, never itself', async ({
+test('Servers, Providers: the agent uses Claude, and a key is added only to the Anthropic provider', async ({
   page,
 }) => {
   await open(page, 'endpoints');
@@ -157,33 +177,10 @@ test('Servers, Providers: a key that fails is not saved; one that works shows it
   await expect(main(page).getByTestId('claude-status')).toContainText('Not working');
   const form = main(page).getByTestId('add-key');
   await main(page).getByRole('button', { name: 'Add key' }).click();
-  await form.getByLabel('Provider').selectOption('new:scene_provider_v1');
-  await form.getByLabel('Name').fill('Fake generation server');
-  await form.getByLabel('Address').fill(FAKE_V1);
-  await form.getByLabel('Key', { exact: true }).fill('sa_live_notakey0000');
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(form.getByText('It does not work: This key is not known.')).toBeVisible();
-  await expect(form.getByRole('button', { name: 'Save anyway' })).toBeVisible();
-  await form.getByLabel('Key', { exact: true }).fill(LIVE_KEY);
-  await form.getByLabel('Label').fill('e2e A');
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(form).toBeHidden(); // it worked: the form closes
-  const provider = main(page).locator('[data-testid^="provider-"]', { hasText: 'Fake generation server' });
-  await expect(provider.getByText('3 models · 1 key')).toBeVisible();
-  await expect(provider.getByText('Works · 91,296 credits')).toBeVisible();
-  await expect(provider.getByText('…1234')).toBeVisible();
-  await expect(main(page)).not.toContainText(LIVE_KEY);
-  // What makes what: read only, each kind of work with the models that make it (the setup's key makes pictures)
-  const makes = main(page).getByTestId('what-makes-what');
-  await expect(makes.getByTestId('capability-image')).toContainText('Picture');
-  await expect(makes.getByRole('button')).toHaveCount(0);
-  await provider.getByRole('button', { name: 'Remove' }).last().click(); // the provider's own, after its key's
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: /^(OK|Remove|Yes)/ })
-    .last()
-    .click();
-  await expect(provider).toHaveCount(0);
+  // No model provider kinds since Studio_automation and On this PC were removed: Anthropic is the one a key is added to
+  const kinds = await form.getByLabel('Provider').locator('option').allTextContents();
+  expect(kinds.some((k) => k.includes('Anthropic'))).toBe(true);
+  expect(kinds.join(' ')).not.toMatch(/Scene provider|On this PC/);
 });
 
 test('Servers, Providers: Claude on this PC is one card, signed in with its usage, and Check asks again', async ({
@@ -424,7 +421,7 @@ test('Overview: the live cards, and the period', async ({ page }) => {
     'Queue right now',
     'Recent activity',
     'Most active users',
-    'Workflows used',
+    'Models used',
     'Why jobs failed',
   ])
     await expect(main(page).getByRole('heading', { name })).toBeVisible();
@@ -434,12 +431,12 @@ test('Overview: the live cards, and the period', async ({ page }) => {
 
 test('Pricing: the cards, a workflow opened, a package added and deleted', async ({ page }) => {
   await open(page, 'pricing');
-  for (const name of ['Rates', 'Quality and size', 'Workflows', 'Agent models', 'Credit packages', 'Servers'])
+  for (const name of ['Rates', 'Quality and size', 'Models', 'Agent models', 'Credit packages', 'Servers'])
     await expect(main(page).getByRole('heading', { name, exact: true })).toBeVisible();
   await expect(main(page).getByText(/^Now: an image costs/)).toBeVisible();
 
   const dialog = page.locator('dialog[open]');
-  const workflows = card(page, 'Workflows');
+  const workflows = card(page, 'Models');
   await workflows.getByRole('row').nth(1).click();
   await expect(dialog.getByText('Leave a rate empty')).toBeVisible();
   await expect(dialog.getByText('Offered to users')).toBeVisible();
@@ -468,9 +465,9 @@ test('Pricing: the cards, a workflow opened, a package added and deleted', async
 
 test("Workflows: the cards, the filter, and a workflow's drawer", async ({ page }) => {
   await open(page, 'workflows');
-  for (const name of ['Models offered', 'Resolutions for everyone', 'Workflows'])
+  for (const name of ['Models offered', 'Resolutions for everyone', 'Models'])
     await expect(main(page).getByRole('heading', { name, exact: true, level: 2 })).toBeVisible();
-  const list = card(page, 'Workflows');
+  const list = card(page, 'Models');
   await list.getByRole('button', { name: 'Off', exact: true }).click();
   await expect(list.getByText('None.')).toBeVisible();
   await list.getByRole('button', { name: 'All', exact: true }).click();

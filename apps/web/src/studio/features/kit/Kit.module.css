@@ -89,8 +89,8 @@
   background: var(--raised);
   box-shadow: 0 0 0 1px var(--line);
   transition:
-    box-shadow 0.15s var(--ease),
-    opacity 0.15s var(--ease);
+    box-shadow var(--quick-ms) var(--quick),
+    opacity var(--quick-ms) var(--quick);
 }
 .kit-row.always {
   box-shadow: 0 0 0 1px var(--line-strong);
@@ -252,7 +252,7 @@ hold, opened in place into a grid of names and values. */
   display: flex;
   gap: 2px;
   opacity: 0;
-  transition: opacity 0.15s var(--ease);
+  transition: opacity var(--quick-ms) var(--quick);
 }
 .mem-row:hover > .mem-acts,
 .mem-card-head:hover > .mem-acts,
@@ -260,14 +260,14 @@ hold, opened in place into a grid of names and values. */
   opacity: 1;
 }
 .mem-act {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
 }
 .mem-chev {
   display: inline-grid;
   place-items: center;
   color: var(--muted);
-  transition: transform 0.2s var(--ease);
+  transition: transform var(--snappy-ms) var(--snappy); /* it turns as the card opens */
 }
 .mem-raw-btn {
   border: 1px solid var(--line);

@@ -1,0 +1,13 @@
+/* The count of requests for access (RequestBadge.tsx). */
+.badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--brand); /* the accent fill: white on it is 4.7:1 (B5; on the accent as text it was 2.2:1) */
+  color: var(--on-accent);
+  font: 700 11px/1 var(--sans);
+}

@@ -1,0 +1,253 @@
+/* Narrow pages centred (Task 26, A4) and settings as grouped lists (F4), as on the System Settings of a Mac: a page of
+   one column about 680 px wide; each group a small title, a rounded list of rows (the label on the left, its value or
+   control on the right) with separators that start after the left padding, and a short note under it. Grouped.tsx.
+   Studio's tokens only, so both themes follow. */
+
+/* The column, centred in the room beside the settings menu. */
+.page {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  min-width: 0;
+}
+
+.pageHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.pageHead h1 {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.group {
+  margin-top: var(--sp-5);
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 var(--sp-3) var(--sp-2);
+}
+
+.title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font: var(--t-callout);
+  letter-spacing: 0;
+}
+
+/* beside the title: a count */
+.aside {
+  color: var(--muted);
+  font: var(--t-callout);
+  font-variant-numeric: tabular-nums;
+}
+
+/* a smaller part inside a group (Open invites, By person) */
+.subTitle {
+  margin: var(--sp-4) var(--sp-3) var(--sp-2);
+  color: var(--muted);
+  font: var(--t-callout);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  list-style: none;
+}
+
+/* a second list in a group, after the first one or after a note; right under a smaller part's title */
+.group > :not(.head) + .list {
+  margin-top: var(--sp-3);
+}
+
+.group > .subTitle + .list {
+  margin-top: 0;
+}
+
+/* The separators: a hairline over every line after the first, from the left padding to the right edge. A form inside
+   a list holds lines of its own. */
+.list > *,
+.list > form > * {
+  position: relative;
+}
+
+.list > * + *::before,
+.list > form > * + *::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: var(--sp-3);
+  right: 0;
+  border-top: 1px solid var(--line);
+  pointer-events: none;
+}
+
+/* a list of terms (dl): its lines are <div>s of a dt and a dd */
+.list dd {
+  margin: 0;
+}
+
+/* One line: the label on the left, its value or control on the right. */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 40px;
+  margin: 0;
+  padding: var(--sp-1) var(--sp-3);
+  box-sizing: border-box;
+}
+
+/* a whole line that is a <label> (a switch): a click anywhere on it flips the switch */
+label.row {
+  cursor: pointer;
+}
+
+.name {
+  flex: 1 1 0;
+  min-width: 35%;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  display: block;
+  margin-top: var(--sp-1);
+  color: var(--muted);
+  font: var(--t-callout);
+}
+
+.value {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+/* a line that says there is nothing here (None., No requests waiting.) */
+.empty {
+  color: var(--muted);
+}
+
+/* the buttons at the end of a line */
+.end {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+/* a line of buttons only, at the right (Save, Make invite links) */
+.actions {
+  justify-content: flex-end;
+}
+
+/* A box typed in or picked from, in a line: shorter than in a form, and as wide as a line leaves it. (Two classes, so
+   it wins over base.css's input[type='text'].) */
+.control {
+  flex: 0 1 240px;
+  min-width: 0;
+}
+
+.control.control {
+  padding-top: var(--sp-1);
+  padding-bottom: var(--sp-1);
+}
+
+.control.short {
+  flex-basis: 140px;
+}
+
+/* the date boxes have no look of their own in base.css */
+.row input[type='date'] {
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--field);
+  color: var(--text);
+  padding-left: var(--sp-2);
+  padding-right: var(--sp-2);
+}
+
+.row input[type='date']:hover {
+  border-color: var(--line-strong);
+}
+
+/* A phone: a line with a box puts its label above it, and the box takes the whole line. */
+@media (max-width: 600px) {
+  .field {
+    flex-wrap: wrap;
+    padding-top: var(--sp-2);
+    padding-bottom: var(--sp-2);
+  }
+
+  .field > .name {
+    flex-basis: 100%;
+  }
+
+  .field > .control {
+    flex: 1 1 0;
+  }
+}
+
+/* Something that isn't a label and a value (a key to copy, a table, a list of cards): padded like the lines. */
+.block {
+  padding: var(--sp-3);
+}
+
+/* The note under a group, and the line that says how a change went. */
+.note {
+  margin: var(--sp-2) var(--sp-3) 0;
+  color: var(--muted);
+  font: var(--t-callout);
+}
+
+.note p + p {
+  margin-top: var(--sp-1);
+}
+
+.group :global(.notice) {
+  margin: var(--sp-2) var(--sp-3) 0;
+  font: var(--t-callout);
+}
+
+/* A word that acts, in a line (Change…): the accent, no box. */
+.link {
+  flex: none;
+  min-height: 28px;
+  padding: 0 var(--sp-2);
+  margin-right: calc(-1 * var(--sp-2));
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--accent);
+  font: var(--t-body);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.link:hover {
+  background: var(--hover);
+}
+
+.link:focus-visible {
+  outline: var(--ring);
+  outline-offset: 1px;
+}

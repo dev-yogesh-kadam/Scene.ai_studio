@@ -31,7 +31,7 @@ from scene.main import create_app  # noqa: E402
 IDEA = ("Make a 20-second reel from this idea: at dawn in a narrow Mumbai lane, an old chai seller lights his stove and "
         "hands the first cup of the day to a tired young nurse coming off her night shift. She warms her hands on it, "
         "smiles and says \"Aaj ki pehli chai.\" He nods and says \"Hamesha ki tarah.\"")
-RUN, TAB, MODEL = "s2v-real", "Agent 1", "claude/sonnet"
+RUN, TAB, MODEL = "s2v-real", "Agent 1", "claude/claude-sonnet-5-5"
 ME = {"name": "Run Test", "email": "run@example.com", "password": "a long test password"}
 MAX_TURNS = 45
 SAVED_ONLY = 3   # turns in a row that only save their work and go on by themselves (agent.js)
@@ -78,12 +78,18 @@ def main():
         store()
     # Its models are the providers' (Servers & APIs → Providers): a run makes nothing until a provider key is added to
     # this studio (ComfyUI, which it once rendered on, is gone).
-    settings = Settings(database_url=state["database"], storage_dir=str(HERE / "storage"),
-                        signup_credits=1_000_000, first_account_local=False)
+    settings = Settings(database_url=state["database"], storage_dir=str(HERE / "storage"), first_account_local=False)
     with TestClient(create_app(settings)) as c:
         if not state.get("project"):
             c.post("/api/auth/register", json=ME)
-            state["project"] = c.post("/api/projects", json={"name": "Chai at dawn"}).json()["id"]
+            # Since Task 5 credits belong to organizations (a new one starts at 0): its own, given credits in its
+            # throwaway database as a Studio admin would
+            org = c.post("/api/orgs", json={"name": "S2V run"}).json()
+            from scene.db import as_everyone
+            with as_everyone():
+                org_id = c.app.state.db.one("SELECT id FROM organizations WHERE ref = ?", (org["ref"],))["id"]
+            c.app.state.credits.grant(org_id, 1_000_000, c.get("/api/auth/me").json()["id"], "s2v run")
+            state["project"] = c.post("/api/projects", json={"name": "Chai at dawn", "org": org["ref"]}).json()["id"]
             state.update(history=[], turn=0, text=IDEA, saved_in_row=0)
             store()
         else:

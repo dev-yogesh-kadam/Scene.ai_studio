@@ -9,6 +9,31 @@ on what each does, the recommended one marked REC, and "Something else" to write
   display: flex;
   flex-direction: column;
 }
+/* Someone else's conversation (ReadOnlyPanel): a bar in place of the message box. */
+.agent-read-only-bar {
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  background: var(--raised);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 13px;
+  color: var(--muted, inherit);
+}
+.agent-read-only-bar b {
+  color: var(--text, inherit);
+  white-space: nowrap;
+}
+.agent-read-only-bar span {
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.agent-read-only-bar button {
+  align-self: center;
+  white-space: nowrap;
+}
 .agent-log {
   flex: 1;
   min-height: 0;
@@ -47,7 +72,7 @@ its shape, a row of chips, a long word), so it never scrolls sideways and it ref
 }
 .agent-welcome h2 {
   margin: 0;
-  font: 600 24px/1.2 var(--display);
+  font: var(--t-title1);
   letter-spacing: -0.01em;
 }
 .agent-starters {
@@ -66,8 +91,9 @@ its shape, a row of chips, a long word), so it never scrolls sideways and it ref
   text-align: left;
   cursor: pointer;
   transition:
-    background 0.15s,
-    border-color 0.15s;
+    background var(--quick-ms) var(--quick),
+    border-color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
 }
 .agent-starter:hover {
   background: var(--active);
@@ -116,7 +142,7 @@ modules carried over from the classic studio and console). Loaded in their old o
 After Apple's "Designing Fluid Interfaces". Whatever can be pressed answers the moment the pointer goes down, not when
 it lets go. Things that can be dragged lift while they are held; the springs that move them are in js/spring.js. */
 .agent-starter:active {
-  scale: 0.97;
+  scale: var(--press);
 }
 [data-full] .agent-log {
   width: 100%;

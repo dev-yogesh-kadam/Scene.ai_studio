@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import type { MemoryLeaf } from '@scene/shared/api/kit';
 import { Field } from '../../../common/components/AuthForm';
-import { ask, openDialog } from '../../../common/components/Dialog';
+import { ask, DialogHead, openDialog } from '../../../common/components/Dialog';
 import { ago } from '../../../common/format';
 import { KIT } from './kit';
 import { classesOf } from '../../../common/cx';
@@ -59,7 +59,7 @@ function Leaf({
   };
   return (
     <>
-      <h2>{leaf.path}</h2>
+      <DialogHead title={leaf.path} onClose={() => close()} />
       <p className="muted">
         {`Kept by ${leaf.writer || 'someone'} ${leaf.updated ? ago(leaf.updated) : ''}. Every agent tab of this module reads it from here: your change wins.`}
       </p>
@@ -98,7 +98,7 @@ export function sheetDone(done: Sheet) {
   ];
   return openDialog((close) => (
     <>
-      <h2>{`Brought into the ${KIT}`}</h2>
+      <DialogHead title={`Brought into the ${KIT}`} onClose={() => close()} />
       <p>
         {`${fresh} new ${fresh === 1 ? 'entry' : 'entries'}` +
           (done.added.length > fresh ? `, ${done.added.length - fresh} already here` : '') +

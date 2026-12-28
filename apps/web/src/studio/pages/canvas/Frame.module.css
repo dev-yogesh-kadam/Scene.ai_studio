@@ -1,35 +1,3 @@
-/* A job that failed, kept on the canvas where its result would have been (canvas.js failedFrame). */
-.frame.failed .shot {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad) 60%, transparent);
-}
-.failed-shot {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: 5px;
-  padding: 12px 14px;
-  background: color-mix(in srgb, var(--bad) 8%, var(--surface));
-  text-align: left;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--muted);
-  overflow: hidden;
-}
-.failed-shot b {
-  color: var(--bad);
-  font-size: 13px;
-}
-.failed-credits {
-  color: var(--ok);
-}
-.frame.failed {
-  cursor: pointer;
-}
-.frame.failed:hover .shot,
-.frame.failed:focus-visible .shot {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 80%, transparent);
-}
-
 /* Two opposing brackets on whatever is selected. --inv keeps them the same size on screen when the canvas is zoomed. */
 .gate {
   position: relative;
@@ -64,33 +32,108 @@
   cursor: default;
   user-select: none;
 }
+/* The buttons on a frame are the one button over media, a dark circle, without its blur in the canvas world
+   (MediaTile.module.css .over.flat): here only where each sits and when it shows. */
 /* "+" on a frame: add it to the agent's message. Shown when the pointer is on the frame (always on a touch screen). */
-.frame-attach {
+button.frame-attach {
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 3;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 9px;
-  background: rgba(14, 15, 18, 0.72);
-  color: #fff;
-  cursor: pointer;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   opacity: 0;
   transform: scale(0.9);
   transition:
-    opacity 0.15s var(--ease),
-    transform 0.15s var(--ease);
+    opacity var(--quick-ms) var(--quick),
+    transform var(--quick-ms) var(--quick),
+    background var(--quick-ms) var(--quick);
 }
-.frame-attach svg {
-  width: 16px;
-  height: 16px;
+/* Play / pause on a sound's frame: always shown, bottom left of the picture. */
+.frame-play {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 3;
+}
+/* playing: the accent fill (white words on it pass in both themes, B5) */
+.frame-play-on {
+  background: var(--brand) !important;
+  color: var(--on-agent) !important;
+  border-color: transparent !important;
+}
+/* A clip playing in its frame, over its poster: unseen until it really plays, so the poster stays while it loads (no
+   black flash, no change of size), and the poster is back when it stops. */
+.frame .shot video.frame-video {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: contain; /* as the poster: the picture doesn't jump when it starts */
+  background: var(--media-ground);
+  opacity: 0;
+}
+.frame .shot video.frame-video.live {
+  opacity: 1;
+}
+/* The sound button of a clip with sound, beside play: shown when the pointer is on the frame (always on a touch
+   screen), and while the clip is heard. */
+button.frame-sound {
+  position: absolute;
+  left: 50px;
+  bottom: 10px;
+  z-index: 3;
+  opacity: 0;
+  transition:
+    opacity var(--quick-ms) var(--quick),
+    background var(--quick-ms) var(--quick);
+}
+.frame:hover .frame-sound,
+.frame-sound:focus-visible,
+.frame-sound-on {
+  opacity: 1;
+}
+@media (hover: none) {
+  button.frame-sound {
+    opacity: 1;
+  }
+}
+/* The browser wants a click before it makes a sound: play says so (its tooltip) and stands out. */
+.frame-play.hint {
+  box-shadow: 0 0 0 2px var(--agent);
+}
+/* Zoomed out so far that a frame is under about 80 px on screen: no buttons on it (and it plays nothing). */
+[data-tiny] .frame-play,
+[data-tiny] .frame-sound,
+[data-tiny] .frame-progress {
+  display: none;
+}
+/* How far the sound has played, beside the play button; a click jumps there. */
+.frame-progress.after-sound {
+  left: 94px;
+}
+.frame-progress {
+  position: absolute;
+  left: 54px;
+  right: 12px;
+  bottom: 20px;
+  z-index: 3;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.frame-progress::before {
+  content: '';
+  position: absolute;
+  inset: 5px 0;
+  border-radius: 999px;
+  background: var(--media-line);
+}
+.frame-progress span {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--agent);
 }
 /* "From canvas" with nothing selected: the next frame clicked is the one used. */
 [data-picking] .frame {
@@ -106,13 +149,8 @@
   opacity: 1;
   transform: none;
 }
-.frame-attach:hover {
-  background: var(--agent);
-  color: #0b1a2b;
-  border-color: transparent;
-}
 @media (hover: none) {
-  .frame-attach {
+  button.frame-attach {
     opacity: 1;
     transform: none;
   }
@@ -123,7 +161,7 @@
   border-radius: var(--radius-media);
   box-shadow:
     0 0 0 calc(1px * var(--inv, 1)) color-mix(in srgb, var(--text) 24%, transparent),
-    0 calc(14px * var(--inv, 1)) calc(28px * var(--inv, 1)) calc(-12px * var(--inv, 1)) rgba(0, 0, 0, 0.55);
+    var(--depth-raised);
 }
 .frame .shot img,
 .frame .shot video {
@@ -167,6 +205,43 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Share on a finished video's line of facts: as small as the line, at the end of it. */
+.frame .slate .slate-share {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 16px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.frame .slate .slate-share:hover,
+.frame .slate .slate-share:focus-visible {
+  color: var(--text);
+  background: var(--hover);
+}
+/* A larger place to press than it looks (about 32 × 28 at 100%): the line clips only beyond that margin. */
+.frame .slate:has(.slate-share) {
+  overflow: clip;
+  overflow-clip-margin: 8px;
+}
+.frame .slate .slate-share {
+  position: relative;
+}
+.frame .slate .slate-share::before {
+  content: '';
+  position: absolute;
+  inset: -6px -6px;
+}
+.frame .slate .slate-share :global(.icon) {
+  width: 16px;
+  height: 16px;
+}
 .frame.developing {
   cursor: default;
 }
@@ -180,7 +255,7 @@ as --developed (0 to 1, set by canvas.js) rises. A job still waiting stays undev
   place-items: center;
   box-shadow: none;
   color: var(--accent);
-  font: 500 12px/16px var(--sans);
+  font: var(--t-callout);
   font-variant-numeric: tabular-nums;
   background: radial-gradient(
     circle at 50% 60%,
@@ -269,8 +344,8 @@ snapping every couple of seconds. Hidden while the job waits in the queue. */
   box-shadow:
     0 0 0 calc(3px * var(--inv, 1)) var(--canvas),
     0 0 0 calc(6px * var(--inv, 1)) var(--accent),
-    0 calc(26px * var(--inv, 1)) calc(44px * var(--inv, 1)) calc(-14px * var(--inv, 1)) rgba(0, 0, 0, 0.75);
-  transition: scale 0.15s var(--ease-out);
+    var(--depth-overlay);
+  transition: scale var(--quick-ms) var(--quick); /* lifted as it is pressed; the drag itself follows the pointer */
 }
 :root[data-motion='calm'] .frame.lifted .shot {
   transition: none;
@@ -325,8 +400,10 @@ stack peek out behind the one on top, dimmed, and the switch on top brings anoth
   font-variant-numeric: tabular-nums;
 }
 .stack-step {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -337,8 +414,8 @@ stack peek out behind the one on top, dimmed, and the switch on top brings anoth
 }
 .stack-step:hover,
 .stack-step:focus-visible {
-  background: var(--accent);
-  color: #0b1a2b;
+  background: var(--brand); /* the accent fill: white words on it pass in both themes (B5) */
+  color: var(--on-accent);
 }
 @keyframes grain {
   0% {

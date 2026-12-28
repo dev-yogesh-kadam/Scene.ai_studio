@@ -92,10 +92,10 @@ export function ItemCard({
       </label>
       <div className={css('showcase-row')}>
         <button className="btn small" title="Show it earlier" disabled={first} onClick={() => onMove(-1)}>
-          ←
+          <Icon name="arrowleft" />
         </button>
         <button className="btn small" title="Show it later" disabled={last} onClick={() => onMove(1)}>
-          →
+          <Icon name="arrowright" />
         </button>
         <span className={css('push')} />
         <button className="btn small danger" onClick={onRemove}>

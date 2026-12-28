@@ -22,8 +22,7 @@
   flex-wrap: wrap;
 }
 .an-head h1 {
-  font: 700 30px/1.1 var(--display);
-  font-stretch: 118%;
+  font: var(--t-large);
   margin: 0;
   flex: 1;
 }
@@ -43,8 +42,8 @@
   gap: 6px;
 }
 .an-showing :global(.icon) {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 .an-tiles {
   display: grid;
@@ -64,7 +63,7 @@
   color: var(--muted);
 }
 .an-value {
-  font: 650 34px/1 var(--display);
+  font: var(--t-large);
   font-stretch: 112%;
 }
 .an-up {
@@ -80,14 +79,18 @@
 }
 .an-chart h2,
 .an-modules h2 {
-  font: 650 18px/1.2 var(--display);
+  font: var(--t-title2);
   margin: 0 0 4px;
+}
+/* the sentence under "Daily spend", then a clear 16px before the chart and its top number (Task 29, Fix 13); the
+   chart's top number stands half its height (8px) above the chart's box */
+.an-chart > p {
+  margin: 0 0 calc(var(--sp-4) + var(--sp-2));
 }
 .an-empty {
   display: grid;
   place-items: center;
   height: 220px;
-  margin-top: 12px;
   border: 1px dashed var(--line-strong);
   border-radius: 14px;
   color: var(--muted);
@@ -134,7 +137,7 @@
 .an-row {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--sp-4);
   width: 100%;
   padding: 12px 16px;
   border: 0;
@@ -149,11 +152,10 @@
 }
 .an-open {
   width: 16px;
+  display: grid;
+  place-items: center;
   color: var(--muted);
-  font-size: 20px;
-  line-height: 1;
-  text-align: center;
-  transition: transform 0.2s var(--ease);
+  transition: transform var(--snappy-ms) var(--snappy); /* it turns as the row opens */
 }
 .an-row[aria-expanded='true'] .an-open {
   transform: rotate(90deg);
@@ -187,10 +189,8 @@
   gap: 2px;
   min-width: 84px;
 }
-.an-stat span {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+.an-stat > span:first-child {
+  font: var(--t-callout); /* a label: sentence case, muted (D3) */
   color: var(--muted);
 }
 .an-detail {
@@ -213,5 +213,106 @@
   }
   .an-detail {
     padding-left: 16px;
+  }
+}
+
+/* Task 14: credit limits. The project's at the top right; each module's bar in its row; choosing several at once.
+   Task 29, Fix 13: the project's limit is one group (its words, then the Credit limits button beside them), centred
+   on the row with the period choice and Export CSV; it wraps as a whole on a narrow window. */
+.an-limit {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.an-limit-words {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: calc(5 * var(--sp-6));
+  max-width: 280px;
+}
+/* a module's limit is a column as the numbers are: its label above, its words on the numbers' line; its thin bar
+   hangs just under the words, so the row's lines stay level */
+.an-limit-cell {
+  justify-items: start;
+  width: 180px;
+  flex: none;
+}
+.an-limit-cell .an-bar {
+  position: relative;
+  width: 100%;
+}
+.an-limit-cell .an-bar [role='meter'] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + var(--sp-1));
+}
+/* Choose all and its checkbox, Sort and its menu: on one line each, centred, evenly spaced */
+.an-choose,
+.an-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+}
+.an-choose input {
+  margin: 0;
+}
+.an-sort select {
+  width: auto;
+}
+.an-modules-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.an-modules-head :global(.grow) {
+  flex: 1;
+}
+.an-select {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.an-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+}
+.an-check {
+  margin-left: 14px;
+}
+
+.an-person {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.an-person:last-child {
+  border-bottom: 0;
+}
+@media (max-width: 860px) {
+  .an-limit {
+    width: 100%;
+  }
+  .an-limit-words {
+    flex: 1;
+  }
+  .an-limit-cell {
+    width: 110px;
+  }
+  /* a narrow row: the module's name on its own line, its numbers and limit under it, none cut off */
+  .an-row {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: var(--sp-2);
+  }
+  .an-name {
+    flex: 1 1 calc(100% - var(--sp-7) - var(--sp-4)); /* beside the number's badge and the gap */
   }
 }

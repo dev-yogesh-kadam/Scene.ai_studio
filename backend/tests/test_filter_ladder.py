@@ -23,18 +23,28 @@ STAND_IN = dict(VIDEO, properties=dict(VIDEO["properties"], aspect_ratio={"type"
 FLAG = "The provider could not make the clip: The generated video was flagged by the content filter. (credits refunded)."
 
 
-def video_wf(model_id="seedance_2_5", schema=VIDEO):
+# The ladder's own models (FILTER_STAND_IN is empty in the studio since its models became OpenRouter's paid ones):
+# two free models, the second standing in for the first.
+FIRST, OTHER = "free_video_a", "free_video_b"
+
+
+@pytest.fixture(autouse=True)
+def stand_ins(monkeypatch):
+    monkeypatch.setattr(jobs, "FILTER_STAND_IN", {FIRST: (OTHER,)})
+
+
+def video_wf(model_id=FIRST, schema=VIDEO):
     return provider_workflows.build({"capability": "text_to_video", "model_id": model_id, "name": model_id,
                                      "input_schema": schema, "limits": {}, "pricing": {}})
 
 
-def manager(outcomes, offered=("seedance_2_0",)):
+def manager(outcomes, offered=(OTHER,)):
     """A JobManager whose single tries come out as `outcomes` says, one a try: "flag", "other" or "ok". Each try's
     (rung, sound_off, model) is kept in .tries."""
     m = SimpleNamespace(tries=[], notify=lambda user_id: None)
     left = list(outcomes)
 
-    async def once(job, live, wf, settings, clip=None, plain=False, rung=0, sound_off=False, model=None):
+    async def once(job, live, wf, settings, clip=None, plain=False, rung=0, sound_off=False, model=None, speakers_off=False):
         m.tries.append((rung, sound_off, model))
         outcome = left.pop(0)
         if outcome == "flag":
@@ -69,8 +79,8 @@ def test_a_flagged_clip_is_tried_again_as_it_was_first():
 def test_the_ladder_goes_same_same_then_without_sound_then_on_a_stand_in():
     m = manager(["flag", "flag", "flag", "flag", "ok"])
     _, ctx = run(m)
-    assert m.tries == [(0, False, None), (1, False, None), (2, False, None), (3, True, None), (4, True, "seedance_2_0")]
-    assert "without its sound" in ctx["content_filter"] and "seedance_2_0" in ctx["content_filter"]
+    assert m.tries == [(0, False, None), (1, False, None), (2, False, None), (3, True, None), (4, True, OTHER)]
+    assert "without its sound" in ctx["content_filter"] and OTHER in ctx["content_filter"]
 
 
 def test_made_without_sound_says_so_for_the_voiceover():
@@ -82,7 +92,7 @@ def test_made_without_sound_says_so_for_the_voiceover():
 def test_a_clip_without_sound_skips_that_rung():
     m = manager(["flag", "flag", "flag", "ok"])
     run(m, sound="off")
-    assert m.tries[-1] == (4, False, "seedance_2_0")
+    assert m.tries[-1] == (4, False, OTHER)
 
 
 def test_after_the_last_rung_it_fails_saying_what_was_tried():
@@ -91,7 +101,7 @@ def test_after_the_last_rung_it_fails_saying_what_was_tried():
         run(m)
     said = str(caught.value)
     assert "flagged “Clip 4 the finish” on every try" in said and "3 tries as it was" in said
-    assert "one without sound" in said and "seedance_2_0" in said and len(m.tries) == 5
+    assert "one without sound" in said and OTHER in said and len(m.tries) == 5
 
 
 def test_with_no_stand_in_offered_it_stops_after_the_sound_rung():
@@ -119,7 +129,7 @@ def test_a_stand_in_takes_only_what_it_offers():
     m._inputs_for = lambda *a: JobManager._inputs_for(m, *a)
     given = {"prompt": "A fox", "duration": 5, "sound": False, "aspect_ratio": "21:9", "seed": 3,
              "reference_images": [{"file": "a"}, {"file": "b"}]}
-    kept = asyncio.run(m._inputs_for("seedance_2_0", "text_to_video", given))
+    kept = asyncio.run(m._inputs_for(OTHER, "text_to_video", given))
     assert kept == {"prompt": "A fox", "duration": 5, "sound": False, "reference_images": [{"file": "a"}, {"file": "b"}]}
 
 

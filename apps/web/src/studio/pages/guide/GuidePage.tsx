@@ -2,9 +2,11 @@
 // right of every page but the canvas, and from the menu. One page; its contents list follows as you read.
 
 import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { KIT } from '../../words';
 import s from './GuidePage.module.css';
+import { MOTION_EXAMPLES, tryPath, type Example } from './examples';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared.module.css';
 import css1 from '../../../common/components/Shared2.module.css';
@@ -14,7 +16,7 @@ import css4 from '../../../common/landing/Landing2.module.css';
 import css5 from './GuidePage.module.css';
 const css = classesOf(css0, css1, css2, css3, css4, css5);
 
-type Block = ['p' | 'tip', string] | ['steps' | 'list', string[]];
+type Block = ['p' | 'tip', string] | ['steps' | 'list', string[]] | ['examples', Example[]];
 
 const SECTIONS: { id: string; title: string; body: Block[] }[] = [
   {
@@ -64,6 +66,42 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
             ". It can't be undone, so download what you want to keep first.",
         ],
       ],
+      [
+        'p',
+        "Share at the top right of a canvas copies its link. Send it anywhere: on Slack, WhatsApp or by email. Only people in the project can open it. Anyone else signs in (or creates an account) and sees Access required; the link never shows the project's name to them. There they can press Request access, with a short note.",
+      ],
+      [
+        'p',
+        "The project's owner and its managers see waiting requests as a count on Share and on the project's page, and approve them with a role (Viewer to start with) or decline them in Share. The studio sends no email, so a request is seen only inside the studio. Emails aren't verified: approve only people you were expecting.",
+      ],
+      [
+        'p',
+        'Several people can arrange one canvas at once: each move is kept, and the others see it in a moment. A viewer sees the canvas as View only: they can look around, play and download, but not make, upload or move anything. In Share, typing a name suggests people you already work with, and Upload CSV adds a list (columns email,role; Template gives an example).',
+      ],
+      [
+        'p',
+        'Share on a finished video (under its frame on the canvas, in the bar of a selected frame, in the agent\'s reply and in the viewer) copies the link to its own page. Only people in the project, and people you let in to watch that one video, can open it; anyone else sees Access required and can ask to watch it. Approve "This video only" (they see that video and nothing else of the project) or "The whole project as Viewer". The video\'s Share lists who may watch it, with Remove.',
+      ],
+      [
+        'p',
+        'A creator can also make a public link: anyone with it can watch, with no account, for 7, 30 or 90 days. It is shown once; New link ends the old one and Turn off ends it for everyone. "Show prompt and model" adds those two to its page, and nothing else of the project. Turn off "Allow download" to let people outside the project only watch (it doesn\'t stop screen recording).',
+      ],
+      [
+        'p',
+        'You make things in an organization. Make one from your account menu (New organization: only a name) and invite your team from Organization settings, as Admin or Member, by a private link you copy and send. Your account menu shows the organization you are in as a card: press its switch button (or the sidebar’s first row) to list all of them, and pick one to go to its All projects. Projects, Library, Home and Create show the one picked, and a link to a project elsewhere switches to it. The Owner and Admins open every project of the organization; a Member opens the projects they are in, and those opened to everyone in Share. Someone in a project but not in its organization is a guest: a Viewer at most.',
+      ],
+      [
+        'p',
+        "Projects from before organizations are under Older projects, in the list of organizations. They open, play, download and share as before, but nothing new is made there until their owner moves them into an organization (Move to an organization, on the project's page). Someone who leaves an organization, or is removed, loses its projects at once; what they made stays.",
+      ],
+      [
+        'p',
+        'Studio admins have Studio accounts in the account menu: every account, what each person spent today and this month, and Studio invites. Studio sends no email, so an invite is a private link you copy and send yourself (by WhatsApp or email). It works once, for 7 days, even while sign-up is closed, and can put the person straight into a project with a role. Changes on that page need your own two-step sign-in.',
+      ],
+      [
+        'p',
+        "The faces at the top right of a canvas are the people who have the project open now. Click them to see who is in which module; the project's owner and managers can change a role there.",
+      ],
     ],
   },
   {
@@ -80,6 +118,11 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
           'Select a frame to see what it was made from and to use it as a reference.',
           'Quick actions make a picture, a video or a sound in a few clicks, or upscale a video.',
           'Drop a file onto the canvas to bring it in as a reference.',
+          'The arrow (V) selects and moves frames; the hand (H) drags the whole board, and holding Space does the same until you let go.',
+          'Drag any frame, from a shot or a board, onto the empty canvas and it stays where you drop it (hold Alt to drop it freely over a shot too); "Put back in its place" in its bar returns it.',
+          'Brush (B) draws on the canvas with the colour and thickness you pick; hold Shift for a straight line, and the eraser takes away whole strokes.',
+          'Rest the pointer on a video or a sound to play it (a video silently: its speaker button turns sound on for this visit); press play to keep it going. Settings can turn this off.',
+          'Text (T) writes a note where you click, in any of the fonts, Hindi too; Ctrl+Z (⌘+Z on a Mac) undoes what you wrote, drew or moved, and Ctrl+Shift+Z or Ctrl+Y redoes it.',
         ],
       ],
     ],
@@ -96,7 +139,10 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
         'list',
         [
           'Approve runs the plan; you can change a step or ask again first.',
-          "Skills are recipes the agent follows for longer work, such as a whole short film. Type / in the agent's box to pick one.",
+          "The mode button under the agent's box sets how it plans: Lite (Sonnet 5.5, quick and low-cost, for simple videos), Pro (Opus 5.5, for everyday films; everyone starts here) or Ultra (Opus 5.6 at high effort, for complex films). In these the agent picks the image, video and audio models. Custom lets you choose the chat model and tick image, video and audio models yourself; choosing a mode again clears the ticks. Your choice stays, in every browser, until you change it.",
+          'Under the pictures of each step are its settings: model, ratio, sound, resolution and length. Change any of them and the price follows; each menu can also use the setting for every video in the plan. What you choose there stays when you ask the agent for a change.',
+          "Skills are recipes the agent follows for longer work, such as a whole short film. A skill is used only when you pick it: type / in the agent's box, or use the skills button.",
+          'Upload your own skill on the Skills page. Only you can use it, as /my-name; until an admin approves it, its plans always wait for your Approve. Ask to publish it to share it with everyone.',
           'The agent remembers the conversation in each tab; Compact shortens a long one so it stays quick.',
         ],
       ],
@@ -132,7 +178,7 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
     body: [
       [
         'p',
-        'Create, and the panel beside the canvas, run one model at a time. Choose a workflow, write the prompt, fill the reference slots it asks for and pick the length, size and quality. The price is shown before you start.',
+        'Create, and the panel beside the canvas, run one model at a time. Choose a model, write the prompt, fill the reference slots it asks for and pick the length, size and quality. The price is shown before you start.',
       ],
       [
         'list',
@@ -160,7 +206,34 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
     body: [
       [
         'p',
-        "Motion graphics are videos of animated text and shapes: title cards, lower thirds, captions and whole explainer videos written as scenes. They are drawn on the studio's own machine, so they are quick, and you can edit each scene before it is rendered.",
+        "Motion graphics are videos of animated text and shapes: logo reveals, promos, kinetic type, explainers, charts, title cards and lower thirds. They are drawn on the studio's own machine by HyperFrames, with no AI video model.",
+      ],
+      [
+        'p',
+        'Designed motion graphics (in Quick actions, or /brand-motion in the agent): say what you want, and the agent designs it. It picks a look from your brand, a reference you give or the subject itself, renders stills, looks at them, fixes what is wrong, renders the film and checks it again before showing it. A short piece that says what it wants is made without stops; a longer brand film stops for you to choose the story and the look. Music is made only after you approve it, as it costs credits. The agent and its page writer cost what their models cost.',
+      ],
+      [
+        'p',
+        'Quick text video and the cards (title cards, lower thirds) are one plain style: words on a flat ground, written as scenes you can edit before the render, priced by the second. Use them for a quick plain card.',
+      ],
+      [
+        'p',
+        'Charts, maps, transitions, lower thirds, captions, counters, 3D pieces and moving backgrounds come from a library of ready-made pieces tested here, with your words and colours: they are quicker and cost less than a piece designed from nothing. Hindi and Marathi words keep their letters whole. Ask in your own words, in English or Hindi; Try this puts an example in the prompt box on Home, to change before you send it.',
+      ],
+      ['examples', MOTION_EXAMPLES],
+      [
+        'list',
+        [
+          'Captions: the agent transcribes the clip (Hindi and Hinglish; Marathi is not offered yet) and puts the words on it in the style you ask for, away from faces and from words already in the picture, with SRT and VTT files to download. A name heard wrong is fixed without transcribing again.',
+          'Sound: music dips under a voice by itself; the voice can be made clearer (less rumble, more presence, a limiter); a single clip can be made as loud as YouTube or a podcast expects; long pauses in an interview can be cut, and its captions follow.',
+          'Beats: a cut, or a piece that pulses, can follow the beat of your music.',
+          'Looks: a clip can be graded (warmer, cooler, film, tape, halftone and more); the agent shows you two to four looks side by side first. It can also ramp the speed, or hide a face, a number plate or an email for a stretch of time (check a moving one yourself).',
+          'Titles behind a person: the agent cuts the person out of the clip and puts the title between them and the background.',
+          'Brand: the colours, logo, fonts and rules saved as Brand in NeuralCore go into every motion film of that module by themselves.',
+          'Templates and many versions: a finished film can be kept as a template whose words, prices, pictures and colours can change; with a sheet (up to 50 rows) it makes one video a row, after a table of what will be made and two samples for you to approve.',
+          'From a website: the agent takes the colours, words, screens and logo of a public web page and makes a promo from them.',
+          '3D and transitions: your product’s 3D model (a .glb file) can spin on a turntable, two pictures can be joined with a shader transition, and a moving background can play under your words. A heavy film says how long it will take before it starts.',
+        ],
       ],
     ],
   },
@@ -170,14 +243,20 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
     body: [
       [
         'p',
-        'Each job costs credits for what you asked for: a set price for a picture, a price per second for video, sound and motion graphics. A message to the agent costs what its model costs. The price is always shown before anything runs.',
+        'Credits belong to organizations, never to a person: a new account has none. Everything paid is paid by the organization of the project it is made in, and the price names it ("24 credits from North Films"). 1 credit is ₹1, before GST. Each job costs credits for what you asked for: a set price for a picture, a price per second for video, sound and motion graphics; a longer clip of MiniMax H3 can cost more a second, as it takes far longer to make (H3 starts on Medium quality; High is one click away). A message to the agent costs what its model’s tokens cost. The price is always shown before anything runs.',
       ],
       [
         'list',
         [
-          'A failed or cancelled job gives its credits back.',
-          "A project's analytics show where its credits went.",
-          'When you run out, ask an admin for more.',
+          'The balance in the top bar is the organization’s. Click it to see what is left of your own limits today and this month, and when each starts again (midnight, and the 1st).',
+          'Inside an organization you have a daily and a monthly limit, set by its Owner or Admins. The Owner has none.',
+          'When a limit stops you, press Ask for more (beside the message, or in the balance panel): how much, for today or this month, and a note. A Member asks the Owner and Admins, an Admin the Owner. They see it in Organization settings, allow it for today (it ends at midnight) or this month (it ends on the 1st), change your limit for good, or decline. You see the answer at once. Studio sends no email: requests show only inside Studio. A higher limit adds no credits.',
+          'An organization’s Owner and Admins can give a module its own credit limit (Set credit limit, on its card or its row in Analytics; several at once in Analytics), and the project one for everything in it and for each new module (Credit limits). It counts everybody’s use over all time and never resets; it stops everybody, the Owner too. It is not a balance. When it stops you, Ask for more asks the Owner and Admins for a new limit.',
+          'Organization settings shows usage: today, this month and between two dates, by person, project and model. The Owner and Admins see everyone’s, a Member only their own. It counts as the limits do, so both show the same number.',
+          'A failed or cancelled job gives its credits back, to the organization that paid, on the day it was charged.',
+          'When the balance is empty, a member asks its owner; the owner asks the Studio admin to add credits.',
+          'Plan and credits (in your account menu, the settings side menu and the balance panel) shows the organization’s balance, what was used today and this month (the Owner and Admins see everyone’s, a Member their own), what is left of your limits, and the credit plans: price before GST, one time, not a subscription. Nothing can be bought online yet; Contact sales is coming soon.',
+          'An older project (from before organizations) makes nothing until it is moved into one.',
         ],
       ],
     ],
@@ -194,12 +273,52 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
           'A banner at the top says the studio is under maintenance: new jobs start again when it is over.',
         ],
       ],
+      [
+        'p',
+        'Something still looks wrong? Tell us with Report bug: the bug button at the bottom of the canvas toolbar, or Report a bug in your account menu at the top right on any page. Give it a short title, pick what kind of bug it is, say what happened, and add screenshots or a short video if they help (up to 5 files, 90 MB in total; you can paste a screenshot straight in).',
+      ],
+      [
+        'tip',
+        'With the report we also send your name and email, the page you were on (never the rest of its address), your browser, how fast the studio answers you, how many items the canvas has and your failed jobs of the last hour (never their prompts). You get a number such as BUG-42: mention it if you write to us about the same thing.',
+      ],
     ],
   },
 ];
 
+function GuideExamples({ examples }: { examples: Example[] }) {
+  const navigate = useNavigate();
+  return (
+    <div className={s['guide-examples']}>
+      {examples.map((e) => (
+        <figure key={e.key} className={s['guide-example']}>
+          {e.img ? (
+            <img src={'/img/guide/motion/' + e.img + '.jpg'} alt="" loading="lazy" width={480} height={270} />
+          ) : (
+            <div className={s['guide-example-icon']}>
+              <Icon name={e.icon ?? 'film'} />
+            </div>
+          )}
+          <figcaption>
+            <b>{e.title}</b>
+            <span className="muted">“{e.ask}”</span>
+            <button
+              type="button"
+              className="btn small"
+              title="Puts these words in the prompt box on Home: nothing is sent until you send it"
+              onClick={() => void navigate(tryPath(e))}
+            >
+              Try this
+            </button>
+          </figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
 function GuideBlock({ block: [kind, content] }: { block: Block }) {
   if (kind === 'p') return <p>{content as string}</p>;
+  if (kind === 'examples') return <GuideExamples examples={content as Example[]} />;
   if (kind === 'tip') {
     return (
       <div className={s['guide-tip']}>

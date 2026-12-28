@@ -4,6 +4,7 @@
 
 import { useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Icon } from '../../../common/components/Icon/Icon';
+import { creditsText, shownCredits } from '../../../common/format';
 import { cx } from '../../../common/cx';
 import { answer } from './actions';
 import type { AgentChat } from './chat';
@@ -105,6 +106,28 @@ export function AskCard({ chat, run }: { chat: AgentChat; run: Run }) {
         <b>{q.text}</b>
         {list.length > 1 && <span className={s['ask-count']}>{`${ui.at + 1} of ${list.length}`}</span>}
       </div>
+      {q.table && q.table.rows.length > 0 && (
+        <div className={s['ask-table']}>
+          <table>
+            <thead>
+              <tr>
+                {q.table.columns.map((c) => (
+                  <th key={c}>{c}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {q.table.rows.map((row, i) => (
+                <tr key={i}>
+                  {row.map((cell, j) => (
+                    <td key={j}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <div className={s['ask-options']} role="radiogroup">
         {q.options.map((option, i) => (
           <button
@@ -291,7 +314,7 @@ export function RetakeCard({ chat, run }: { chat: AgentChat; run: Run }) {
                   <b>{step.name}</b>
                   <span className={s['ask-detail']}>{step.review?.problem}</span>
                 </span>
-                <span className={s['ask-price']}>{`${step.retake?.credits} cr`}</span>
+                <span className={s['ask-price']}>{`${shownCredits(step.retake?.credits)} cr`}</span>
               </button>
               <button
                 type="button"
@@ -339,11 +362,11 @@ export function RetakeCard({ chat, run }: { chat: AgentChat; run: Run }) {
           type="button"
           className={cx('btn small primary', typed && 'hidden')}
           disabled={chat.working || !chosen.length || total > chat.credits}
-          title={`You have ${chat.credits} credits`}
+          title={`The organization has ${creditsText(chat.credits)}`}
           onClick={make}
         >
           {steps.length === 1 ? 'Retake' : chosen.length === steps.length ? 'Retake all' : `Retake ${chosen.length}`}
-          {` · ${total} cr`}
+          {` · ${shownCredits(total)} cr`}
           <kbd>↵</kbd>
         </button>
       </div>

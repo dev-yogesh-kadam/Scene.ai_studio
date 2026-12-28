@@ -19,8 +19,9 @@ def project(client, name="Film"):
     return client.post("/api/projects", json={"name": name}).json()["id"]
 
 
-def finish(client, tmp_path, user_id, project_id, name, workflow="image/z", **settings):
-    """A job that has just finished, recorded as jobs.py records one. Returns the id of the library item it made."""
+def finish(client, tmp_path, user_id, project_id, name, workflow="image/z", made_kind="image", size=None, **settings):
+    """A job that has just finished, recorded as jobs.py records one. Returns the id of the library item it made.
+    made_kind: what it made ("video", "audio"); size: its frame (width, height), as an edit's context has it."""
     target = tmp_path / (name + ".png")
     target.write_bytes(PNG)
     job = {"id": name, "user_id": user_id, "workflow": workflow, "name": name, "summary": "", "started": 0,
@@ -28,7 +29,7 @@ def finish(client, tmp_path, user_id, project_id, name, workflow="image/z", **se
     client.app.state.db.run("INSERT INTO jobs (id, user_id, name, workflow, kind, settings, status, created, project_id) "
                             "VALUES (?, ?, ?, ?, 'image', '{}', 'running', 0, ?) ON CONFLICT (id) DO NOTHING",
                             (name, user_id, name, workflow, project_id))   # a result is always its job's
-    client.app.state.jobs._record(job, "image", target, {})
+    client.app.state.jobs._record(job, made_kind, target, {"width": size[0], "height": size[1]} if size else {})
     return client.app.state.db.one("SELECT id FROM generations WHERE job_id = ?", (name,))["id"]
 
 
@@ -89,6 +90,39 @@ def test_the_whole_film_goes_on_final_video_and_a_new_cut_stacks_on_it(client, t
     named = finish(client, tmp_path, me["id"], film, "film3", workflow="edit/film", board="Cuts")   # a board it names wins
     assert [b["name"] for b in client.get("/api/library/placement?project=%d" % film).json()["boards"]] == ["Final video", "Cuts"]
     assert named
+
+
+def test_a_finished_cut_made_with_ffmpeg_stacks_on_final_video_and_is_listed(client, tmp_path):
+    """Task 29 Fix 4.5: "Final Diwali cut v2", made by the agent's own ffmpeg command in a chat, reached neither the
+    module's canvas nor its Final video board: it was filed as a working file of the chat's run. Only a finished cut
+    (an edit that makes one: ffmpeg, film, assemble) that is a video stacks there, and a cut of another shape is a
+    card of its own; a picture or a voiceover naming Final video is a card of its own too."""
+    me = register(client)
+    film = project(client)
+    run = "abcdefghijkl"
+    wide, tall = (1920, 1080), (1080, 1920)
+    first = finish(client, tmp_path, me["id"], film, "cut1", workflow="edit/assemble", made_kind="video", size=wide, run=run)
+    again = finish(client, tmp_path, me["id"], film, "cut2", workflow="edit/ffmpeg", made_kind="video", size=wide, run=run,
+                   board="final video")
+    trim = finish(client, tmp_path, me["id"], film, "trim2", workflow="edit/ffmpeg", made_kind="video", run=run)   # a working file
+    reel = finish(client, tmp_path, me["id"], film, "reel1", workflow="edit/ffmpeg", made_kind="video", size=tall,
+                  board="Final video")
+    reel2 = finish(client, tmp_path, me["id"], film, "reel2", workflow="edit/ffmpeg", made_kind="video", size=(720, 1280),
+                   board="Final video")
+    still = finish(client, tmp_path, me["id"], film, "still1", workflow="edit/ffmpeg", made_kind="image", board="Final video")
+    voice = finish(client, tmp_path, me["id"], film, "voice1", workflow="audio/speech", made_kind="audio", board="Final video")
+    poster = finish(client, tmp_path, me["id"], film, "poster1", workflow="image/z", board="Final video")
+    boards = client.get("/api/library/placement?project=%d" % film).json()["boards"]
+    assert [b["name"] for b in boards] == ["Final video"]
+    stacks = {s["group"]: s["items"] for s in boards[0]["stacks"]}
+    assert stacks["final"] == [again, first]                 # v2 on top of the first cut
+    assert stacks["final:9x16"] == [reel2, reel]             # a portrait cut is a card of its own, its versions on it
+    for alone in (still, voice, poster):
+        assert stacks["item:%d" % alone] == [alone]          # names Final video, but is no cut: never a take of one
+    assert len(stacks) == 5
+    listed = [i["id"] for i in client.get("/api/library", params={"project": film}).json()["items"]]
+    assert again in listed and first in listed and reel in listed and trim not in listed
+    assert placement.final_group(1080, 1080) == "final:1x1" and placement.final_group(None, 0) == "final"
 
 
 def test_a_runs_film_is_listed_and_its_working_files_are_not(client, tmp_path):

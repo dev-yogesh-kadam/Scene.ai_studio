@@ -185,7 +185,7 @@ def test_the_page_writer_builds_a_project_outside_the_conversation(client, monke
     module = client.post("/api/projects", json={"name": "Brand"}).json()["id"]
     asked = []
 
-    async def fake_build(guides, message, model=None):
+    async def fake_build(guides, message, model=None, pictures=()):
         asked.append((guides, message))
         return {"files": [{"path": "index.html", "text": INDEX}, {"path": "compositions/one.html", "text": SCENE.replace("__MORE__", "")},
                           {"path": "../out.html", "text": "x"}],

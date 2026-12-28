@@ -4,12 +4,17 @@ including the film tool and question cards."""
 import asyncio
 
 import pytest
+from orgs_help import into_quick
 
 from scene import agent, media, runs
 from test_agent_conversation import STEP
 from test_agent_shots import hosted
 from test_api import register
 
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 def db_of(client):
     return client.app.state.db
@@ -69,8 +74,8 @@ def test_the_agent_reads_and_writes_its_run_and_cuts_media(client, monkeypatch):
     folder = client.app.state.outputs.folder(me["id"])
     folder.mkdir(parents=True)
     asyncio.run(media._ffmpeg("-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=3", folder / "master.wav"))
-    master = db_of(client).run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
-                               "VALUES (?, 'upload/file', 'audio', 'Master', 'master.wav', '{}', '{}', 1)", (me["id"],))
+    master = into_quick(client, db_of(client).run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
+                               "VALUES (?, 'upload/file', 'audio', 'Master', 'master.wav', '{}', '{}', 1)", (me["id"],)))
     seen = hosted(monkeypatch, client,
                   {"tool": "state_write", "path": "/motion/inputs/audio", "value": '{"item": %d, "frames": 72}' % master},
                   {"tool": "state_read", "path": "/motion/inputs"},
@@ -98,8 +103,9 @@ def test_the_agent_reads_and_writes_its_run_and_cuts_media(client, monkeypatch):
 def test_without_a_run_the_state_tools_say_so(client, monkeypatch):
     register(client)
     seen = hosted(monkeypatch, client, {"tool": "state_read", "path": "/motion/status"}, {"tool": "finish", "reply": "ok", "steps": [STEP]})
-    client.post("/api/agent/plan", json={"instruction": "a dog film"})
-    assert any("keeps no state" in m["content"] for m in seen[-1] if m["role"] == "user")
+    # since 0039 the agent works only in a project, whose module memory it always has: with none it is refused
+    assert client.post("/api/agent/plan", json={"instruction": "a dog film", "project_id": 0}).status_code == 409
+    assert not seen
 
 
 def test_a_question_needs_two_options():
@@ -136,7 +142,7 @@ def test_the_tools_work_is_streamed_while_the_model_thinks(client, monkeypatch):
     lines = client.post("/api/agent/plan", json={"instruction": "go", "run": "pm-1"}, headers={"Accept": "application/x-ndjson"}).text.splitlines()
     events = [js.loads(line) for line in lines]
     kinds = [(e["type"], e.get("text", "")) for e in events]
-    wrote = kinds.index(("activity", "Wrote /motion/status of the run"))
+    wrote = kinds.index(("activity", "Wrote /motion/status of the module"))   # since 0039 in a project: its memory
     waiting = [i for i, k in enumerate(kinds) if k == ("status", "Working…")]
     # what the tool did is said while the model is still on its next answer, and the plan comes last
     assert waiting and wrote < waiting[-1] and events[-1]["type"] == "plan"
@@ -145,8 +151,8 @@ def test_the_tools_work_is_streamed_while_the_model_thinks(client, monkeypatch):
 def test_a_runs_step_may_use_its_own_working_files(client, monkeypatch):
     me = register(client)
     db = db_of(client)
-    ref = db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, run, created) "
-                 "VALUES (?, 'edit/reference', 'image', 'Maya at 1500', 'maya.png', '{}', '{}', 'pm-1', 1)", (me["id"],))
+    ref = into_quick(client, db.run("INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, run, created) "
+                 "VALUES (?, 'edit/reference', 'image', 'Maya at 1500', 'maya.png', '{}', '{}', 'pm-1', 1)", (me["id"],)))
     use = dict(STEP, uses=[{"item": ref, "asset": 0, "slot": "ref_1"}])
     hosted(monkeypatch, client, {"tool": "finish", "reply": "One shot.", "steps": [use]})
     in_run = client.post("/api/agent/plan", json={"instruction": "the anchor", "run": "pm-1"}).json()

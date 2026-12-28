@@ -1,13 +1,24 @@
 // What is drawn behind the frames: the boards left of the shots (NeuralCore by type, the outputs, the final video) with
 // their entries' names, all the shots in one board with a line between one shot and the next, the name of each shot
-// down its left side (click to rename), and, while a frame is dragged over the gap between two shots, the line that
-// says a new shot starts there.
+// down its left side (click to rename), and, while frames are dragged, what they would land on: the shot they are over
+// (lit), the line between two shots that says a new shot starts there, or their own board (lit: put back there).
 
 import { memo, useRef, useState } from 'react';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { cx } from '../../../common/cx';
-import { gapLine } from './arrange';
-import { FRAME, GAP, LABEL, SLATE, rowName, type Band, type BoardCard, type Row } from './geometry';
+import { gapLine, lineBetween } from './arrange';
+import {
+  BAR_ROOM,
+  FRAME,
+  GAP,
+  LABEL,
+  SHOT_COLUMN,
+  SLATE,
+  rowName,
+  type Band,
+  type BoardCard,
+  type Row,
+} from './geometry';
 import s from './Board.module.css';
 
 type Props = {
@@ -15,6 +26,8 @@ type Props = {
   bands: Band[];
   rows: Row[];
   gap: number; // the gap a dragged frame is over, or -1
+  over?: number; // the row of the shot a dragged frame is over
+  board?: string; // the board a dragged frame is over
   onRename: (row: Row, name: string) => void;
 };
 
@@ -25,7 +38,7 @@ export function boardBox(bands: Band[]) {
   return { left, width };
 }
 
-export const Labels = memo(function Labels({ cards, bands, rows, gap, onRename }: Props) {
+export const Labels = memo(function Labels({ cards, bands, rows, gap, over, board, onRename }: Props) {
   const [naming, setNaming] = useState<number | null>(null); // the id of the row being renamed
   const pad = GAP / 3;
   const last = bands[bands.length - 1];
@@ -34,7 +47,10 @@ export const Labels = memo(function Labels({ cards, bands, rows, gap, onRename }
     <>
       {cards.map((c) => (
         <div key={'card:' + c.label}>
-          <div className={s['board-card']} style={{ left: c.x, top: c.y, width: c.w, height: c.h }}>
+          <div
+            className={cx(s['board-card'], board === c.id && s['board-over'])}
+            style={{ left: c.x, top: c.y, width: c.w, height: c.h }}
+          >
             <span className={s['board-chip']}>
               <Icon name="grid" />
               {c.label}
@@ -44,11 +60,23 @@ export const Labels = memo(function Labels({ cards, bands, rows, gap, onRename }
           {c.names.map((n) => (
             <div
               key={`${n.x}:${n.y}`}
-              className={s['board-name']}
+              className={cx(s['board-name'], n.final && s['board-final'])}
               style={{ left: n.x, top: n.y, width: FRAME }}
               title={n.text}
             >
               {n.text}
+            </div>
+          ))}
+          {c.lines?.map((l) => (
+            <div key={`line:${l.y}`} className={s['lane-divider']} style={{ left: l.x, top: l.y, width: l.w }} />
+          ))}
+          {c.shots?.map((shot) => (
+            <div
+              key={`shot:${shot.y}`}
+              className={s['board-shot']}
+              style={{ left: shot.x, top: shot.y, width: SHOT_COLUMN - GAP / 3, height: shot.h }}
+            >
+              {shot.text}
             </div>
           ))}
         </div>
@@ -60,15 +88,26 @@ export const Labels = memo(function Labels({ cards, bands, rows, gap, onRename }
             left,
             top: bands[0].y - pad,
             width,
-            height: last.y + last.h + SLATE + pad - (bands[0].y - pad),
+            // the last row's bar inside it, as every other row's is
+            height: last.y + last.h + SLATE + BAR_ROOM + pad - (bands[0].y - pad),
           }}
         />
       ) : null}
+      {bands
+        .filter((band) => band.row.id === over)
+        .map((band) => (
+          <div
+            key={'over:' + band.row.id}
+            className={s['lane-over']}
+            data-over-row={band.row.id}
+            style={{ left, top: band.y - pad, width, height: band.h + SLATE + BAR_ROOM + pad * 2 }}
+          />
+        ))}
       {bands.slice(1).map((band, i) => (
         <div
           key={'line:' + band.row.id}
           className={s['lane-divider']}
-          style={{ left: left + GAP / 4, top: (bands[i].y + bands[i].h + SLATE + band.y) / 2, width: width - GAP / 2 }}
+          style={{ left: left + GAP / 4, top: lineBetween(bands[i], band), width: width - GAP / 2 }}
         />
       ))}
       {bands.map((band) => (

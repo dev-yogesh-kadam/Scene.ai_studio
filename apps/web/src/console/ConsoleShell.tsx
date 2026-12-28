@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router';
 import { Icon } from '../common/components/Icon/Icon';
+import { BrandMark, Wordmark } from '../common/components/BrandMark/BrandMark';
 import { Segmented } from '../common/components/Segmented';
 import { MOTIONS, THEMES, useAppearance } from '../common/hooks/useAppearance';
 import { Palette } from './Palette';
@@ -72,8 +73,10 @@ function Shell({ user, onSignOut }: { user: ConsoleUser; onSignOut: () => void }
     <div className={css('shell railed console')}>
       <aside className={css('sidebar')} aria-label="Admin console">
         <div className={css('sidebar-brand')}>
-          <img src="/img/logo.svg?v=clapper" alt="" />
-          <b>Scene.ai</b>
+          <BrandMark />
+          <b>
+            <Wordmark />
+          </b>
           <span className={css('console-tag')}>{user.role_label || 'Admin'}</span>
         </div>
         <div className={css('app-menu-who')}>

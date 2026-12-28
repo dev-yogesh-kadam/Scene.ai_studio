@@ -4,7 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Scene.ai</title>
-    <link rel="icon" href="/img/logo.svg?v=clapper" type="image/svg+xml" />
+    <!-- What a chat app shows for any studio link: the same for every link, never a project's name. -->
+    <meta name="description" content="Sign in to open this link." />
+    <meta property="og:title" content="Scene.ai Studio" />
+    <meta property="og:description" content="Sign in to open this link." />
+    <meta property="og:site_name" content="Scene.ai" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/img/logo.svg?v=viewfinder" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/img/icon-180.png?v=viewfinder" />
+    <!-- The studio's text face (Inter, where the computer has no SF Pro), fetched with the page rather than after the styles. -->
+    <link rel="preload" href="/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- The landing's headline face, fetched with the page's script rather than after it (first paint of the landing). -->
+    <link rel="preload" href="/fonts/Archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
     <!-- A classic script, not inline (the page allows no inline script): the saved theme before the page paints. -->
     <script src="/theme.js"></script>
   </head>

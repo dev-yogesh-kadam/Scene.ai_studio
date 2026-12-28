@@ -1,10 +1,17 @@
 """Review: the agent looks at what it made, says whether it is what was asked for, and prices a retake of a failed shot.
 No render server and no model are used: the frames and the model's answer are given."""
 
+from orgs_help import org_balance  # Task 5: credits are an organization's
+import pytest
+from orgs_help import into_quick
 import json
 
 from scene import memory, review
 from test_api import register
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 FAILED = {"checks": [{"check": "who", "level": "major", "note": "She looks about 13, older than in the reference."},
@@ -83,7 +90,7 @@ def test_a_failed_shot_is_kept_with_its_verdict_and_comes_with_a_priced_retake(c
     assert retake["settings"]["seed_mode"] == "random" and retake["settings"]["parent"] == shot
     assert retake["credits"] > 0 and retake["start"]["id"] == before and retake["why"] == "the reference face first"
     # Nothing was charged: the retake is only queued when the user approves it.
-    assert client.get("/api/auth/me").json()["credits"] == 500
+    assert org_balance(client) == 500
     # The verdict is kept with the item: the agent's book says it failed.
     book = {e["name"]: e for e in memory.book_for_model(memory.book(client.app.state.db, me["id"], film)) if "item" in e}
     assert book["Walk home"]["review"].startswith("Failed the review")
@@ -91,8 +98,8 @@ def test_a_failed_shot_is_kept_with_its_verdict_and_comes_with_a_priced_retake(c
 
 def test_a_review_never_checks_against_another_modules_files(client, monkeypatch):
     me = register(client)
-    before = made(client, me["id"], "Lane")
-    shot = made(client, me["id"], "Walk home")   # in no project
+    before = into_quick(client, made(client, me["id"], "Lane"))
+    shot = into_quick(client, made(client, me["id"], "Walk home"))   # in Quick creations, where this module's agent works
     film = client.post("/api/projects", json={"name": "Film"}).json()["id"]
     meera = client.post("/api/kit", files={"file": ("meera.png", PNG, "image/png")},
                         data={"name": "Meera", "type": "character", "project_id": str(film)}).json()["id"]
@@ -105,7 +112,7 @@ def test_a_review_never_checks_against_another_modules_files(client, monkeypatch
 
 def test_a_passed_shot_has_no_retake_and_a_shot_can_be_checked_on_its_own(client, monkeypatch):
     me = register(client)
-    shot = made(client, me["id"], "Walk home")
+    shot = into_quick(client, made(client, me["id"], "Walk home"))
     seen = {}
     model_says(monkeypatch, client, PASSED, seen)
     found = client.post("/api/agent/review", json={"item": shot}).json()
@@ -120,8 +127,8 @@ def test_review_refuses_what_it_cannot_look_at(client, monkeypatch):
     me = register(client)
     model_says(monkeypatch, client, PASSED)
     assert client.post("/api/agent/review", json={"item": 999}).status_code == 404
-    song = made(client, me["id"], "Song", kind="audio")
+    song = into_quick(client, made(client, me["id"], "Song", kind="audio"))
     assert "Only pictures and videos" in client.post("/api/agent/review", json={"item": song}).json()["detail"]
-    gone = made(client, me["id"], "Gone")
+    gone = into_quick(client, made(client, me["id"], "Gone"))
     (client.app.state.outputs.folder(me["id"]) / "Gone.mp4").unlink()
     assert "missing from storage" in client.post("/api/agent/review", json={"item": gone}).json()["detail"]

@@ -28,8 +28,9 @@ export const PAGES: PageInfo[] = [
 ];
 
 /** Where signing in lands, and where an address the studio has no page for goes. */
-export const LANDING = '/projects';
+export const LANDING = '/home';
 
-/** The pages that show the menu in full down the left, as a sidebar; every other page has it in the dropdown under
- *  the logo, beside where you are. A narrow screen always uses the dropdown. */
-export const SIDEBAR_PAGES = ['/home', '/projects', '/library'];
+/** The pages that show the menu in full down the left, as a sidebar: every page in it, the settings pages too (Task
+ *  23). The canvas, a project's page and its analytics keep the whole width, with the pages in the dropdown of the bar
+ *  across the top; so does a narrow screen, always. */
+export const SIDEBAR_PAGES = ['/home', '/projects', '/library', '/skills', '/guide', '/create', '/settings'];

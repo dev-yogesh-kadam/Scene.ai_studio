@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Skill Flow Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Source+Sans+3:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column. Decision ladder (how a skill is chosen) → scenario table → the run's step rail → the rules that keep a run on track. Same family as the other documentation maps. */
+:root {
+  --bg: #f4f6f9; --surface: #ffffff; --sunk: #eef1f6; --fg: #18202c; --muted: #5a6577; --line: #d9dee7; --edge: #8a95a8;
+  --accent: #2b5cab; --accent-soft: #e3ebf8;
+  --yes: #23704a; --yes-soft: #ddf1e5; --no: #9a5a00; --no-soft: #fbefd9; --craft: #6b3fa0; --craft-soft: #efe6f9;
+  --display: "Sora", "Segoe UI", system-ui, sans-serif;
+  --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151c; --surface: #19202a; --sunk: #141a22; --fg: #e5e9f0; --muted: #9aa5b6; --line: #2b3340; --edge: #6f7b8f;
+    --accent: #86aef0; --accent-soft: #1d2a3f; --yes: #7fd3a2; --yes-soft: #18301f; --no: #ecb766; --no-soft: #352816;
+    --craft: #c3a2ee; --craft-soft: #2a2038; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151c; --surface: #19202a; --sunk: #141a22; --fg: #e5e9f0; --muted: #9aa5b6; --line: #2b3340; --edge: #6f7b8f;
+  --accent: #86aef0; --accent-soft: #1d2a3f; --yes: #7fd3a2; --yes-soft: #18301f; --no: #ecb766; --no-soft: #352816;
+  --craft: #c3a2ee; --craft-soft: #2a2038; color-scheme: dark;
+}
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 16px; line-height: 1.55; margin: 0; }
+.wrap { max-width: 1000px; margin: 0 auto; padding-block: 40px 80px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 52px; }
+h1, h2, h3 { font-family: var(--display); margin: 0; line-height: 1.2; text-wrap: balance; }
+h1 { font-size: clamp(28px, 5vw, 40px); font-weight: 800; letter-spacing: -0.01em; }
+h2 { font-size: 22px; font-weight: 700; }
+h3 { font-size: 16px; font-weight: 700; }
+p { margin: 0; max-width: 70ch; }
+section { display: grid; gap: 16px; min-width: 0; }
+header { display: grid; gap: 12px; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.lede { font-size: 18px; color: var(--muted); }
+code { font-family: var(--mono); font-size: 13px; background: var(--sunk); padding: 1px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+.skill { font-family: var(--mono); font-size: 13px; font-weight: 500; padding: 2px 8px; border-radius: 5px; white-space: nowrap; display: inline-block; }
+.skill.run { background: var(--accent-soft); color: var(--accent); }
+.skill.craft { background: var(--craft-soft); color: var(--craft); }
+.skill.none { background: var(--sunk); color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 14px; color: var(--muted); align-items: center; }
+
+/* decision ladder */
+.ladder { display: grid; gap: 0; }
+.rung { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 260px); gap: 0 16px; align-items: stretch; }
+.rung .mark { display: grid; justify-items: center; grid-template-rows: auto 1fr; }
+.rung .mark b { font-family: var(--display); width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); border: 1.5px solid var(--accent); color: var(--accent); font-size: 15px; }
+.rung .mark i { width: 2px; background: var(--line); margin-block: 4px; }
+.rung:last-child .mark i { background: transparent; }
+.ask { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; display: grid; gap: 4px; margin-bottom: 14px; min-width: 0; }
+.ask .hint { font-size: 14px; color: var(--muted); }
+.out { align-self: start; border-radius: 10px; padding: 10px 14px; font-size: 15px; display: grid; gap: 4px; margin-bottom: 14px; background: var(--yes-soft); }
+.out .y { font-family: var(--mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--yes); }
+.out.extra { background: var(--craft-soft); }
+.out.extra .y { color: var(--craft); }
+.fall { font-size: 14px; color: var(--muted); padding: 0 0 14px 0; }
+@media (max-width: 680px) {
+  .rung { grid-template-columns: 36px minmax(0, 1fr); }
+  .rung .out { grid-column: 2; }
+}
+.rule-box { background: var(--accent-soft); border-radius: 10px; padding: 14px 18px; }
+.rule-box p { max-width: none; }
+
+/* tables */
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 15px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 500; background: var(--sunk); }
+tr:last-child td { border-bottom: none; }
+td .why { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+.step-tag { font-family: var(--mono); font-size: 12px; color: var(--accent); white-space: nowrap; }
+
+/* run rail */
+.rail { display: grid; gap: 10px; }
+.stage { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; align-items: start; }
+.stage .num { font-family: var(--display); font-weight: 700; font-size: 14px; color: var(--accent); text-align: right; padding-top: 12px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; display: grid; gap: 6px; min-width: 0; }
+.card .row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.card .writes { font-size: 14px; color: var(--muted); }
+.side { border-left: 3px solid var(--craft); background: var(--craft-soft); border-radius: 0 8px 8px 0; padding: 8px 12px; font-size: 14px; }
+.side.warn { border-left-color: var(--no); background: var(--no-soft); }
+.fork { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.fork > div { background: var(--sunk); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+.fork b { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--muted); display: block; letter-spacing: .04em; text-transform: uppercase; }
+
+.keeps { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.keeps .card h3 { font-size: 15px; }
+.keeps .card p { font-size: 15px; color: var(--muted); }
+footer { font-size: 14px; color: var(--muted); display: grid; gap: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="eyebrow">Scene.ai studio · backend/scene/skills · 24 December 2026</span>
+    <h1>How the agent gets a skill, and how a run moves ahead</h1>
+    <p class="lede">The path from a user's message to the skill the agent follows, the messages that pick each path, and the steps a film run goes through once Script to Video has it.</p>
+    <div class="legend">
+      <span><span class="skill run">story-to-screen</span> a run's own skill</span>
+      <span><span class="skill craft">shot-planner</span> a craft skill it calls</span>
+      <span><span class="skill none">no skill</span> the agent works without one</span>
+    </div>
+  </header>
+
+  <section aria-labelledby="pick">
+    <span class="eyebrow">Part 1</span>
+    <h2 id="pick">Which skill a message gets</h2>
+    <p>The checks run in this order, and the first one that says yes decides. The code is in <code>api/workspace.py</code> (the agent turn) and <code>skills.py</code> (<code>pick</code>, <code>wants_video</code>, <code>wants_motion</code>, <code>wants_directing</code>).</p>
+    <div class="ladder">
+      <div class="rung">
+        <div class="mark"><b>A</b><i></i></div>
+        <div class="ask"><h3>Did the user name a skill?</h3><span class="hint"><code>/shot-planner</code> anywhere in the message, or picked from the skills button. Old names still work: <code>/director</code> is Craft Director, <code>/mvd-scene-craft</code> is MVD-Scene-Craft.</span></div>
+        <div class="out"><span class="y">Yes</span>That skill, and only it when it is a long one.</div>
+      </div>
+      <div class="rung">
+        <div class="mark"><b>B</b><i></i></div>
+        <div class="ask"><h3>Is this message part of a run that already follows a skill?</h3><span class="hint">"go", "continue", "yes, 16:9" inside a film run. A short reply also reads the message before it.</span></div>
+        <div class="out"><span class="y">Yes</span>The run keeps its skill ("Carried on with …").</div>
+      </div>
+      <div class="rung">
+        <div class="mark"><b>C</b><i></i></div>
+        <div class="ask"><h3>Does it ask for a video to be made now?</h3><span class="hint">A request, not a habit; more than one 15-second clip, or a script or sound attached (any length).</span></div>
+        <div class="out"><span class="y">Yes</span><span><span class="skill run">story-to-screen</span>, the default.</span></div>
+      </div>
+      <div class="rung">
+        <div class="mark"><b>D</b><i></i></div>
+        <div class="ask"><h3>Does it ask for a brand's motion graphics?</h3><span class="hint">A logo reveal, a brand reel, an explainer, a launch teaser.</span></div>
+        <div class="out"><span class="y">Yes</span><span><span class="skill run">brand-motion</span></span></div>
+      </div>
+      <div class="rung">
+        <div class="mark"><b>E</b><i></i></div>
+        <div class="ask"><h3>Is it multi-shot story work?</h3><span class="hint">A story, script, film or scenes, but not one shot, an edit or motion graphics. Checked whatever A–D decided.</span></div>
+        <div class="out extra"><span class="y">Added beside</span><span><span class="skill craft">shot-planner</span> comes along for the plan, never as the run's own skill, and never beside a long skill the user named.</span></div>
+      </div>
+    </div>
+    <p class="fall">Nothing said yes: <span class="skill none">no skill</span>. The agent does the work itself.</p>
+    <div class="rule-box"><p><strong>The rule behind it:</strong> a message's words never pick a skill. The only exceptions are the two defaults (C, D) and Craft Director coming along for story work (E). A skill's trigger words no longer choose anything.</p></div>
+  </section>
+
+  <section aria-labelledby="cases">
+    <span class="eyebrow">Part 2</span>
+    <h2 id="cases">Messages and what they get</h2>
+    <div class="tbl">
+      <table>
+        <thead><tr><th>The message</th><th>Skill(s) the agent gets</th><th>Check</th></tr></thead>
+        <tbody>
+          <tr><td><code>/look-book</code> design the cast</td><td><span class="skill craft">look-book</span> only</td><td class="step-tag">A</td></tr>
+          <tr><td>"make a 1-minute film of this script"</td><td><span class="skill run">story-to-screen</span> + <span class="skill craft">shot-planner</span> beside it</td><td class="step-tag">C + E</td></tr>
+          <tr><td>"turn my story into a video", a script attached</td><td><span class="skill run">story-to-screen</span><span class="why">An attached script or sound counts at any length.</span></td><td class="step-tag">C</td></tr>
+          <tr><td>"a 10 second clip of a cat"</td><td><span class="skill none">no skill</span><span class="why">One clip is not a film.</span></td><td class="step-tag">—</td></tr>
+          <tr><td>"I usually make reels for my café"</td><td><span class="skill none">no skill</span><span class="why">A habit, not a request.</span></td><td class="step-tag">—</td></tr>
+          <tr><td>"trim the second shot"</td><td><span class="skill none">no skill</span><span class="why">An edit: no Craft Director either.</span></td><td class="step-tag">—</td></tr>
+          <tr><td>"make a logo reveal for our brand"</td><td><span class="skill run">brand-motion</span></td><td class="step-tag">D</td></tr>
+          <tr><td>"go" in a running film</td><td>the run's own skill</td><td class="step-tag">B</td></tr>
+          <tr><td><code>/location-plates</code> an empty rooftop at dusk</td><td><span class="skill craft">location-plates</span><span class="why">Only when the user picks or names it; no other skill may load it.</span></td><td class="step-tag">A</td></tr>
+          <tr><td><code>/my-cafe-reel</code> go</td><td>the user's own uploaded skill<span class="why">Sent framed as theirs, with the safety limits on for the conversation.</span></td><td class="step-tag">A</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="run">
+    <span class="eyebrow">Part 3</span>
+    <h2 id="run">How a Script to Video run moves ahead</h2>
+    <p>Once <span class="skill run">story-to-screen</span> is the run's skill, it calls the craft skills step by step. Each one is loaded with <code>read_skill</code> when its step comes; the run keeps Script to Video as its own skill all the way through.</p>
+    <div class="rail">
+      <div class="stage"><span class="num">0–2</span><div class="card"><h3>Is this a film? · Input · Setup</h3><p class="writes">One question card: what to make (video, images or a detailed script), the shape, the resolution, the continuity method, the models; then the style. Writes <code>/s2v/input</code>, <code>/s2v/setup</code>.</p></div></div>
+      <div class="stage"><span class="num">3</span><div class="card"><div class="row"><h3>Story</h3><span class="skill craft">narrative</span></div><p class="writes">Writes <code>/script/story</code>. A detailed script ends here.</p>
+        <div class="side"><strong>Craft Copyright Guard</strong> <span class="skill craft">copyright-guard</span>, video and images only, before the sheets. Nothing flagged: carries on with no question. Something flagged: one table, one question.</div>
+        <div class="fork"><div><b>Yes</b>The changed script <code>/copyright/script</code> is the story from here on; <code>/script/story</code> stays as written. A recording keeps its spoken lines.</div><div><b>No</b>The script stays as written.</div><div><b>Either way</b>The studio's content check and word list still run on every plan.</div></div>
+      </div></div>
+      <div class="stage"><span class="num">4</span><div class="card"><div class="row"><h3>Assets</h3><span class="skill craft">look-book</span></div><p class="writes">Character, place and prop sheets in NeuralCore: <code>/characters</code>, <code>/locations</code>, <code>/props</code> (each prop with its look). A given picture or NeuralCore entry keeps its look. After a Yes, Craft Copyright Guard checks the sheets.</p></div></div>
+      <div class="stage"><span class="num">5</span><div class="card"><div class="row"><h3>Plan</h3><span class="skill craft">shot-planner</span></div><p class="writes">Writes <code>/director/episode</code> and <code>/director/scenes/&lt;n&gt;</code> with beats and shots. Each scene has its <code>seconds</code>; props carry who holds them and their state; fantasy scenes and scenes between two people get their own additions.</p></div></div>
+      <div class="stage"><span class="num">6–7</span><div class="card"><div class="row"><h3>Clips · Anchors</h3><span class="skill craft">blocking</span></div><p class="writes">Clips packed from the shots at <code>/s2v/clips/&lt;n&gt;</code>; staging images at <code>/anchors/&lt;k&gt;</code>, each with <code>from_shot</code>, the shot its staging begins on.</p></div></div>
+      <div class="stage"><span class="num">8</span><div class="card"><h3>Generate, clip by clip</h3>
+        <div class="fork">
+          <div><b>Continuity</b><span class="skill craft">clip-relay</span> (Chain) · <span class="skill craft">still-grid</span> (Board) · <span class="skill craft">callback-frames</span> (Recall)</div>
+          <div><b>Shot writer</b><span class="skill craft">seedance-2-5-shots</span> · <span class="skill craft">seedance-2-shots</span> · <span class="skill craft">wan-3-shots</span> · <span class="skill craft">minimax-h3-shots</span>, the one for the chosen model</div>
+        </div>
+        <p class="writes">Each clip is one "generate" step: a paid render, approved in the dock. The shot writer gets the anchor with its <code>from_shot</code> (renumbered inside a split scene) and the copyright never-say list as <code>copyright_map</code>.</p>
+        <div class="side warn"><strong>Seedance has no Chain here.</strong> The studio's Seedance route takes no reference video and no reference sound, so Seedance offers Board and Recall; Chain is Wan 3's. Spoken lines go in the prompt; a recorded voice is laid on with Lip sync afterwards.</div>
+        <div class="side">A render refused for copyright: Craft Copyright Guard's one fix becomes that shot's retake, inside the studio's own retake rules, never an extra paid try.</div>
+      </div></div>
+      <div class="stage"><span class="num">9</span><div class="card"><h3>The cut</h3><p class="writes">Voices, sound and the final film, on the Final video board.</p></div></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="keeps">
+    <span class="eyebrow">Part 4</span>
+    <h2 id="keeps">What keeps a run on track</h2>
+    <div class="keeps">
+      <div class="card"><h3>No switching mid-run</h3><p>While a skill is part-way through, <code>read_skill</code> refuses another skill unless the user names it, the skill hands on to it, or it is a craft skill the run calls for.</p></div>
+      <div class="card"><h3>Some skills only the user picks</h3><p>A skill marked <code>only: user</code> (MVD-Scene-Craft) is never loaded by another skill, even as a craft skill. Its look would clash with Script to Video's.</p></div>
+      <div class="card"><h3>Sent once</h3><p>Each skill reaches the model whole once per conversation, and again only after the conversation is compacted.</p></div>
+      <div class="card"><h3>Picks up where it stopped</h3><p>Every step writes its results to state paths (<code>/director/…</code>, <code>/anchors/…</code>, <code>/s2v/…</code>). A later "go" reads them back and carries on.</p></div>
+      <div class="card"><h3>Skill text stays the studio's</h3><p>Users see a studio skill's name and description, never its text. Lines copied from a skill are taken out of what a non-staff user is shown.</p></div>
+    </div>
+  </section>
+
+  <footer>
+    <p>Drawn from the code and skill files as they stood on 24 December 2026, after the craft-skills brief (Parts A–C). The files are the truth: <code>backend/scene/skills.py</code>, <code>backend/scene/api/workspace.py</code>, <code>backend/scene/skills/*.md</code>. Redraw this page when a skill is added, removed or changes what it calls.</p>
+  </footer>
+</div>
+</body>
+</html>

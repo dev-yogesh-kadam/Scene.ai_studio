@@ -1,0 +1,451 @@
+{
+ "source": "workflows/image_text_to_image/image_t2i_qwen_image_21.json",
+ "imported": "2026-12-19",
+ "nodes": {
+  "9": {
+   "inputs": {
+    "filename_prefix": "scene_ai/t2i_qwen_image_21",
+    "images": [
+     "47",
+     0
+    ]
+   },
+   "class_type": "SaveImage",
+   "_meta": {
+    "title": "Save Image"
+   }
+  },
+  "37": {
+   "inputs": {
+    "aspect_ratio": "16:9"
+   },
+   "class_type": "SceneAspectSize",
+   "_meta": {
+    "title": "Aspect ratio"
+   }
+  },
+  "38": {
+   "inputs": {
+    "expression": "round(a * 1.4 / 16) * 16",
+    "values.a": [
+     "37",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "render width"
+   }
+  },
+  "39": {
+   "inputs": {
+    "expression": "round(a * 1.4 / 16) * 16",
+    "values.a": [
+     "37",
+     1
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "render height"
+   }
+  },
+  "40": {
+   "inputs": {
+    "model_name": "RealESRGAN_x2plus.pth"
+   },
+   "class_type": "UpscaleModelLoader",
+   "_meta": {
+    "title": "RealESRGAN x2"
+   }
+  },
+  "41": {
+   "inputs": {
+    "upscale_model": [
+     "40",
+     0
+    ],
+    "image": [
+     "505",
+     0
+    ]
+   },
+   "class_type": "ImageUpscaleWithModel",
+   "_meta": {
+    "title": "Draft upscale"
+   }
+  },
+  "42": {
+   "inputs": {
+    "model": "seedvr2_ema_7b_sharp_fp16.safetensors",
+    "device": "cuda:0",
+    "blocks_to_swap": 0,
+    "swap_io_components": false,
+    "offload_device": "cpu",
+    "cache_model": false,
+    "attention_mode": "sdpa"
+   },
+   "class_type": "SeedVR2LoadDiTModel",
+   "_meta": {
+    "title": "SeedVR2 7B"
+   }
+  },
+  "43": {
+   "inputs": {
+    "model": "ema_vae_fp16.safetensors",
+    "device": "cuda:0",
+    "encode_tiled": false,
+    "encode_tile_size": 1024,
+    "encode_tile_overlap": 128,
+    "decode_tiled": true,
+    "decode_tile_size": 1024,
+    "decode_tile_overlap": 128,
+    "tile_debug": "false",
+    "offload_device": "cpu",
+    "cache_model": false
+   },
+   "class_type": "SeedVR2LoadVAEModel",
+   "_meta": {
+    "title": "SeedVR2 VAE"
+   }
+  },
+  "44": {
+   "inputs": {
+    "seed": [
+     "508",
+     1
+    ],
+    "resolution": [
+     "37",
+     4
+    ],
+    "max_resolution": 0,
+    "batch_size": 1,
+    "uniform_batch_size": false,
+    "color_correction": "wavelet",
+    "temporal_overlap": 0,
+    "prepend_frames": 0,
+    "input_noise_scale": 0,
+    "latent_noise_scale": 0,
+    "offload_device": "cpu",
+    "enable_debug": false,
+    "image": [
+     "505",
+     0
+    ],
+    "dit": [
+     "42",
+     0
+    ],
+    "vae": [
+     "43",
+     0
+    ]
+   },
+   "class_type": "SeedVR2VideoUpscaler",
+   "_meta": {
+    "title": "Final upscale"
+   }
+  },
+  "45": {
+   "inputs": {
+    "switch": false,
+    "on_false": [
+     "41",
+     0
+    ],
+    "on_true": [
+     "44",
+     0
+    ]
+   },
+   "class_type": "ComfySwitchNode",
+   "_meta": {
+    "title": "Upscaler (false = draft, true = final)"
+   }
+  },
+  "47": {
+   "inputs": {
+    "upscale_method": "lanczos",
+    "width": [
+     "37",
+     2
+    ],
+    "height": [
+     "37",
+     3
+    ],
+    "crop": "center",
+    "image": [
+     "45",
+     0
+    ]
+   },
+   "class_type": "ImageScale",
+   "_meta": {
+    "title": "Exact output size"
+   }
+  },
+  "100": {
+   "inputs": {
+    "value": "A candid photo of a young Indian woman laughing at a street-food stall in Mumbai at dusk, holding a plate of pani puri, warm string lights, a hand-painted sign that reads \"MUMBAI CHAAT HOUSE\", shallow depth of field, 35mm film look, natural skin texture."
+   },
+   "class_type": "PrimitiveStringMultiline",
+   "_meta": {
+    "title": "PROMPT"
+   }
+  },
+  "101": {
+   "inputs": {
+    "value": "blurry, lowres, watermark, extra fingers, deformed hands, cartoon, oversaturated"
+   },
+   "class_type": "PrimitiveStringMultiline",
+   "_meta": {
+    "title": "NEGATIVE PROMPT (optional)"
+   }
+  },
+  "106": {
+   "inputs": {
+    "value": 42
+   },
+   "class_type": "PrimitiveInt",
+   "_meta": {
+    "title": "SEED"
+   }
+  },
+  "200": {
+   "inputs": {
+    "image": "sa_sheet_elena.png"
+   },
+   "class_type": "LoadImage",
+   "_meta": {
+    "title": "REFERENCE 1 (character, product or style) - optional"
+   }
+  },
+  "201": {
+   "inputs": {
+    "image": "sa_sheet_elena.png"
+   },
+   "class_type": "LoadImage",
+   "_meta": {
+    "title": "REFERENCE 2 (character, product or style) - optional"
+   }
+  },
+  "202": {
+   "inputs": {
+    "image": "sa_sheet_elena.png"
+   },
+   "class_type": "LoadImage",
+   "_meta": {
+    "title": "REFERENCE 3 (character, product or style) - optional"
+   }
+  },
+  "203": {
+   "inputs": {
+    "image": "sa_sheet_elena.png"
+   },
+   "class_type": "LoadImage",
+   "_meta": {
+    "title": "REFERENCE 4 (character, product or style) - optional"
+   }
+  },
+  "500": {
+   "inputs": {
+    "unet_name": "qwen_image_2.1_int8_convrot.safetensors",
+    "weight_dtype": "default"
+   },
+   "class_type": "UNETLoader",
+   "_meta": {
+    "title": "Load Diffusion Model"
+   }
+  },
+  "501": {
+   "inputs": {
+    "prompt": [
+     "100",
+     0
+    ],
+    "negative_prompt": [
+     "101",
+     0
+    ],
+    "resolution": 1024,
+    "clip": [
+     "502",
+     0
+    ],
+    "images.image_1": [
+     "200",
+     0
+    ],
+    "images.image_2": [
+     "201",
+     0
+    ],
+    "images.image_3": [
+     "202",
+     0
+    ],
+    "images.image_4": [
+     "203",
+     0
+    ],
+    "vae": [
+     "503",
+     0
+    ]
+   },
+   "class_type": "TextEncodeQwenImage21",
+   "_meta": {
+    "title": "Text Encode Qwen Image 2.1"
+   }
+  },
+  "502": {
+   "inputs": {
+    "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+    "type": "qwen_image",
+    "device": "default"
+   },
+   "class_type": "CLIPLoader",
+   "_meta": {
+    "title": "Load CLIP"
+   }
+  },
+  "503": {
+   "inputs": {
+    "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+   },
+   "class_type": "VAELoader",
+   "_meta": {
+    "title": "Load VAE"
+   }
+  },
+  "504": {
+   "inputs": {
+    "width": [
+     "38",
+     1
+    ],
+    "height": [
+     "39",
+     1
+    ],
+    "batch_size": 1
+   },
+   "class_type": "EmptyLatentImage",
+   "_meta": {
+    "title": "Empty Latent Image"
+   }
+  },
+  "505": {
+   "inputs": {
+    "samples": [
+     "506",
+     0
+    ],
+    "vae": [
+     "503",
+     0
+    ]
+   },
+   "class_type": "VAEDecode",
+   "_meta": {
+    "title": "VAE Decode"
+   }
+  },
+  "506": {
+   "inputs": {
+    "seed": [
+     "106",
+     0
+    ],
+    "steps": 25,
+    "cfg": 1,
+    "sampler_name": "euler",
+    "scheduler": "simple",
+    "denoise": 1,
+    "model": [
+     "507",
+     0
+    ],
+    "positive": [
+     "501",
+     0
+    ],
+    "negative": [
+     "501",
+     1
+    ],
+    "latent_image": [
+     "504",
+     0
+    ]
+   },
+   "class_type": "KSampler",
+   "_meta": {
+    "title": "KSampler"
+   }
+  },
+  "507": {
+   "inputs": {
+    "device": "auto",
+    "dtype": "default",
+    "model": [
+     "500",
+     0
+    ]
+   },
+   "class_type": "QwenImage21Cache",
+   "_meta": {
+    "title": "Qwen Image 2.1 Cache"
+   }
+  },
+  "508": {
+   "inputs": {
+    "expression": "a % 4294967296",
+    "values.a": [
+     "106",
+     0
+    ]
+   },
+   "class_type": "ComfyMathExpression",
+   "_meta": {
+    "title": "upscaler seed (SEED limited to 0..4294967295)"
+   }
+  }
+ },
+ "info": {
+  "200": {
+   "mode": 4,
+   "ins": [],
+   "outs": [
+    "IMAGE",
+    "MASK"
+   ]
+  },
+  "201": {
+   "mode": 4,
+   "ins": [],
+   "outs": [
+    "IMAGE",
+    "MASK"
+   ]
+  },
+  "202": {
+   "mode": 4,
+   "ins": [],
+   "outs": [
+    "IMAGE",
+    "MASK"
+   ]
+  },
+  "203": {
+   "mode": 4,
+   "ins": [],
+   "outs": [
+    "IMAGE",
+    "MASK"
+   ]
+  }
+ }
+}

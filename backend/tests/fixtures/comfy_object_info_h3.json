@@ -1,0 +1,4657 @@
+{
+"BasicGuider": {
+"api_node": false,
+"category": "model/sampling/guiders",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Basic Guider",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"conditioning": [
+"CONDITIONING",
+{}
+],
+"model": [
+"MODEL",
+{}
+]
+}
+},
+"input_order": {
+"required": [
+"model",
+"conditioning"
+]
+},
+"is_input_list": false,
+"name": "BasicGuider",
+"output": [
+"GUIDER"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"GUIDER"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"BasicScheduler": {
+"api_node": false,
+"category": "model/sampling/schedulers",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "BasicScheduler",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"denoise": [
+"FLOAT",
+{
+"default": 1.0,
+"max": 1.0,
+"min": 0.0,
+"step": 0.01
+}
+],
+"model": [
+"MODEL",
+{}
+],
+"scheduler": [
+"COMBO",
+{
+"multiselect": false,
+"options": [
+"normal",
+"karras",
+"exponential",
+"sgm_uniform",
+"simple",
+"ddim_uniform",
+"beta",
+"linear_quadratic",
+"kl_optimal",
+"flow_unipc"
+]
+}
+],
+"steps": [
+"INT",
+{
+"default": 20,
+"max": 10000,
+"min": 1
+}
+]
+}
+},
+"input_order": {
+"required": [
+"model",
+"scheduler",
+"steps",
+"denoise"
+]
+},
+"is_input_list": false,
+"name": "BasicScheduler",
+"output": [
+"SIGMAS"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"SIGMAS"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"BlockSparseAttention": {
+"api_node": false,
+"category": "model/patch",
+"deprecated": false,
+"description": "Applies block-sparse attention to eligible model attention layers, reducing compute for long sequences. The speed gain grows with sequence length since short sequences are usually faster dense. Outside the start/end_percent, dense_blocks and under min_tokens, the model uses the dense model attention backend. Use the node Model Attention Backend to select that fallback.",
+"dev_only": false,
+"display_name": "Model Sparse Attention",
+"experimental": true,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"dense_blocks": [
+"STRING",
+{
+"advanced": true,
+"default": "",
+"multiline": false,
+"tooltip": "Transformer blocks that always run dense, e.g. '0, 1, 47-49'."
+}
+],
+"end_percent": [
+"FLOAT",
+{
+"default": 1.0,
+"max": 1.0,
+"min": 0.0,
+"step": 0.01,
+"tooltip": "Percentage point when sparse attention ends. After this point, attention returns to dense."
+}
+],
+"extra_tokens": [
+"INT",
+{
+"advanced": true,
+"default": 256,
+"max": 256,
+"min": 0,
+"step": 64,
+"tooltip": "Extra top-scoring tokens each query block attends beyond its selected blocks. Closer to dense for more attention time; 256 recommended, 0 disables. Used by sol-attn and sla; ignored by spark-attn and vsa."
+}
+],
+"min_tokens": [
+"INT",
+{
+"advanced": true,
+"default": 12288,
+"max": 1048576,
+"min": 0,
+"step": 512,
+"tooltip": "Sequences shorter than this stay dense."
+}
+],
+"model": [
+"MODEL",
+{
+"tooltip": "The model to patch."
+}
+],
+"selection": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "method",
+"options": [
+{
+"inputs": {
+"required": {
+"keep_percent": [
+"FLOAT",
+{
+"default": 20.0,
+"max": 95.0,
+"min": 0.5,
+"step": 0.5,
+"tooltip": "Percent of key blocks each query block keeps exactly; every other block reaches each query row as one weighted summary key. Higher is closer to dense."
+}
+]
+}
+},
+"key": "spark-attn"
+},
+{
+"inputs": {
+"required": {
+"tau": [
+"FLOAT",
+{
+"default": 1.3,
+"max": 4.0,
+"min": 0.0,
+"step": 0.05,
+"tooltip": "Threshold in score-distribution sigmas. Higher is sparser: 1.0 keeps ~16% of key blocks exact, 1.5 ~7%, 2.0 ~2.7%."
+}
+]
+}
+},
+"key": "sol-attn"
+},
+{
+"inputs": {
+"required": {
+"keep_percent": [
+"FLOAT",
+{
+"default": 10.0,
+"max": 95.0,
+"min": 0.5,
+"step": 0.5,
+"tooltip": "Percent of key blocks each query block keeps exactly (sinks and the diagonal ride on top). The selection SLA-style LoRAs are distilled against; without such a LoRA higher is closer to dense."
+}
+]
+}
+},
+"key": "sla"
+},
+{
+"inputs": {
+"required": {
+"keep_percent": [
+"FLOAT",
+{
+"default": 10.0,
+"max": 95.0,
+"min": 0.5,
+"step": 0.5,
+"tooltip": "Percent of video tiles each query tile keeps; VSA-trained checkpoints such as FastH3-VSA use 10. Uses the model's to_gate_compress layers for the coarse branch when present."
+}
+]
+}
+},
+"key": "vsa"
+}
+],
+"tooltip": "Method used to choose key blocks for full token-level attention. spark-attn: Spark-Attn (arXiv:2611.24256) is training-free; it regroups each head's tokens so every block holds similar keys, keeps a fixed percentage of key blocks exactly and summarizes the rest per query row. sol-attn: Sparsifying Online Attention uses a training-free adaptive threshold for each attention head and query block. sla: Sparse-Linear Attention keeps a fixed percentage of the highest-scoring key blocks; use only with model weights trained for this pattern. vsa: Video Sparse Attention (FastVideo) uses 3D video tiling and a learned coarse attention branch; requires model weights trained with VSA, such as FastH3."
+}
+],
+"sink_conditioning": [
+"COMBO",
+{
+"advanced": true,
+"default": "exact_kv_and_rows",
+"multiselect": false,
+"options": [
+"exact_kv",
+"exact_kv_and_rows",
+"text_and_audio",
+"off"
+],
+"tooltip": "MiniMax-H3 only. exact_kv: every query attends the packed text/audio/reference rows exactly (~3% cost). exact_kv_and_rows: additionally runs the target-audio query rows dense (keeps generated audio intact); with spark-attn, every conditioning row. text_and_audio: as exact_kv_and_rows for text and audio only; reference images/videos and guide frames go sparse with the target video (faster with large references). off: everything sparse."
+}
+],
+"start_percent": [
+"FLOAT",
+{
+"default": 0.0,
+"max": 1.0,
+"min": 0.0,
+"step": 0.01,
+"tooltip": "Percentage point when sparse attention begins. Before this point, attention stays dense."
+}
+],
+"verbose": [
+"BOOLEAN",
+{
+"advanced": true,
+"default": false,
+"tooltip": "Logs whether each attention shape used sparse attention or why it stayed dense."
+}
+]
+}
+},
+"input_order": {
+"required": [
+"model",
+"selection",
+"start_percent",
+"end_percent",
+"dense_blocks",
+"min_tokens",
+"extra_tokens",
+"sink_conditioning",
+"verbose"
+]
+},
+"is_input_list": false,
+"name": "BlockSparseAttention",
+"output": [
+"MODEL"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"model"
+],
+"output_node": false,
+"output_tooltips": [
+"The model with block-sparse attention applied."
+],
+"python_module": ".",
+"search_aliases": [
+"Block Sparse Attention"
+]
+},
+"CFGNorm": {
+"api_node": false,
+"category": "advanced/guidance",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "CFGNorm",
+"experimental": true,
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"pre_cfg": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "If true, rescale the combined noise BEFORE the sampler's CFG combine, without clamping (can amplify). Matches the norm-scaled CFG used by models like Lens. Default false keeps the original post-CFG x0-space attenuate-only behavior."
+}
+]
+},
+"required": {
+"model": [
+"MODEL",
+{}
+],
+"strength": [
+"FLOAT",
+{
+"default": 1.0,
+"max": 100.0,
+"min": 0.0,
+"step": 0.01
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"pre_cfg"
+],
+"required": [
+"model",
+"strength"
+]
+},
+"is_input_list": false,
+"name": "CFGNorm",
+"output": [
+"MODEL"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"patched_model"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"CLIPLoader": {
+"category": "advanced/loaders",
+"description": "[Recipes]\n\nstable_diffusion: clip-l\nstable_cascade: clip-g\nsd3: t5 xxl/ clip-g / clip-l\nstable_audio: t5 base\nmochi: t5 xxl\ncogvideox: t5 xxl (226-token padding)\ncosmos: old t5 xxl\nlumina2: gemma 2 2B\nwan: umt5 xxl\n hidream: llama-3.1 (Recommend) or t5\nomnigen2: qwen vl 2.5 3B\njoyimage: qwen3-vl 8B\nlens: gpt-oss-20b\n pixeldit: gemma 2 2B elm\nideogram4: qwen3-vl 8B\nboogu: qwen3-vl 8B\nkrea2: qwen3-vl 4B\nmage: qwen3-vl 4B\nminimax: MiniMax H3 Qwen3-VL or Music3 Qwen/RVQ\nflux3: qwen3-vl 4B\nfibo2: qwen3-vl 4B",
+"display_name": "Load CLIP",
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"device": [
+[
+"default",
+"cpu"
+],
+{
+"advanced": true
+}
+]
+},
+"required": {
+"clip_name": [
+[
+"byt5_small_glyphxl_fp16.safetensors",
+"gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+"gemma4_e2b_it_int8_convrot.safetensors",
+"gemma_3_12B_it_fp4_mixed.safetensors",
+"minimax_music3_text_encoder_pruned_int8_convrot.safetensors",
+"mistral_3_small_flux2_fp8.safetensors",
+"qwen3.5_27b_int8_convrot.safetensors",
+"qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors",
+"qwen3vl_32b_minimax_h3_nvfp4_awq (1).safetensors",
+"qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+"qwen3vl_4b_bf16.safetensors",
+"qwen3vl_4b_fp8_scaled.safetensors",
+"qwen3vl_8b_fp8_scaled.safetensors",
+"qwen3vl_8b_int8_convrot.safetensors",
+"qwen_2.5_vl_7b_fp8_scaled.safetensors",
+"qwen_3_8b_fp8mixed.safetensors",
+"t5-base.safetensors",
+"umt5_xxl_fp16.safetensors",
+"umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+]
+],
+"type": [
+[
+"stable_diffusion",
+"stable_cascade",
+"sd3",
+"stable_audio",
+"mochi",
+"ltxv",
+"pixart",
+"cosmos",
+"lumina2",
+"wan",
+"hidream",
+"chroma",
+"ace",
+"omnigen2",
+"qwen_image",
+"hunyuan_image",
+"flux2",
+"ovis",
+"longcat_image",
+"cogvideox",
+"lens",
+"pixeldit",
+"ideogram4",
+"boogu",
+"krea2",
+"joyimage",
+"mage",
+"minimax",
+"yue2",
+"flux3",
+"moss_image",
+"fibo2",
+"magi2",
+"pan2"
+]
+]
+}
+},
+"input_order": {
+"optional": [
+"device"
+],
+"required": [
+"clip_name",
+"type"
+]
+},
+"is_input_list": false,
+"name": "CLIPLoader",
+"output": [
+"CLIP"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"CLIP"
+],
+"output_node": false,
+"python_module": "comfy.nodes.base_nodes",
+"search_aliases": []
+},
+"ComfyMathExpression": {
+"api_node": false,
+"category": "utilities",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Math Expression",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"expression": [
+"STRING",
+{
+"default": "a + b",
+"multiline": true
+}
+],
+"values": [
+"COMFY_AUTOGROW_V3",
+{
+"template": {
+"input": {
+"optional": {
+"value": [
+"FLOAT,INT,BOOLEAN",
+{}
+]
+},
+"required": {}
+},
+"min": 1,
+"names": [
+"a",
+"b",
+"c",
+"d",
+"e",
+"f",
+"g",
+"h",
+"i",
+"j",
+"k",
+"l",
+"m",
+"n",
+"o",
+"p",
+"q",
+"r",
+"s",
+"t",
+"u",
+"v",
+"w",
+"x",
+"y",
+"z"
+]
+}
+}
+]
+}
+},
+"input_order": {
+"required": [
+"expression",
+"values"
+]
+},
+"is_input_list": false,
+"name": "ComfyMathExpression",
+"output": [
+"FLOAT",
+"INT",
+"BOOLEAN"
+],
+"output_is_list": [
+false,
+false,
+false
+],
+"output_name": [
+"FLOAT",
+"INT",
+"BOOL"
+],
+"output_node": false,
+"output_tooltips": [
+"",
+"",
+""
+],
+"python_module": ".",
+"search_aliases": [
+"math",
+"expression",
+"formula",
+"calculate",
+"calculator",
+"eval"
+]
+},
+"ComfySwitchNode": {
+"api_node": false,
+"category": "utilities/logic",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "If/Else Switch",
+"experimental": true,
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"on_false": [
+"COMFY_MATCHTYPE_V3",
+{
+"lazy": true,
+"template": {
+"allowed_types": "*",
+"template_id": "switch"
+}
+}
+],
+"on_true": [
+"COMFY_MATCHTYPE_V3",
+{
+"lazy": true,
+"template": {
+"allowed_types": "*",
+"template_id": "switch"
+}
+}
+]
+},
+"required": {
+"switch": [
+"BOOLEAN",
+{}
+]
+}
+},
+"input_order": {
+"optional": [
+"on_false",
+"on_true"
+],
+"required": [
+"switch"
+]
+},
+"is_input_list": false,
+"name": "ComfySwitchNode",
+"output": [
+"COMFY_MATCHTYPE_V3"
+],
+"output_is_list": [
+false
+],
+"output_matchtypes": [
+"switch"
+],
+"output_name": [
+"output"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"if",
+"then",
+"switch",
+"conditional",
+"branch"
+]
+},
+"CreateVideo": {
+"api_node": false,
+"category": "video",
+"deprecated": false,
+"description": "Create a video from images.",
+"dev_only": false,
+"display_name": "Create Video",
+"essentials_category": "Video Tools",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"audio": [
+"AUDIO",
+{
+"tooltip": "The audio to add to the video."
+}
+],
+"bit_depth": [
+"COMBO",
+{
+"default": "auto",
+"multiselect": false,
+"options": [
+"auto",
+8,
+10
+],
+"tooltip": "Auto uses 8-bit for sRGB and 10-bit for HDR. Explicit 8-bit and 10-bit choices are independent of colorspace."
+}
+],
+"chroma_subsampling": [
+"COMBO",
+{
+"default": "auto",
+"multiselect": false,
+"options": [
+"auto",
+"444",
+"422",
+"420",
+"none"
+],
+"tooltip": "444 keeps full color resolution, 422 halves horizontal color resolution, and 420 halves both axes. Auto uses the codec default. Unsupported choices use the closest supported mode and print a console warning."
+}
+],
+"codec": [
+"COMBO",
+{
+"advanced": true,
+"default": "none",
+"multiselect": false,
+"options": [
+"none",
+"auto",
+"h264",
+"av1",
+"prores"
+],
+"tooltip": "Optionally encode the video immediately. None keeps the images in tensor form; Auto uses H.264."
+}
+],
+"color_space": [
+"COMBO",
+{
+"default": "sRGB",
+"multiselect": false,
+"options": [
+"sRGB",
+"HDR",
+"HDR PQ"
+],
+"tooltip": "Colorspace of the input images. HDR selects BT.2020/HLG and HDR PQ selects BT.2020/PQ."
+}
+]
+},
+"required": {
+"fps": [
+"FLOAT",
+{
+"default": 30.0,
+"max": 120.0,
+"min": 1.0,
+"step": 1.0
+}
+],
+"images": [
+"IMAGE",
+{
+"tooltip": "The images to create a video from."
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"audio",
+"bit_depth",
+"color_space",
+"chroma_subsampling",
+"codec"
+],
+"required": [
+"images",
+"fps"
+]
+},
+"is_input_list": false,
+"name": "CreateVideo",
+"output": [
+"VIDEO"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"VIDEO"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"images to video"
+]
+},
+"EmptySD3LatentImage": {
+"api_node": false,
+"category": "model/latent/stable diffusion",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "EmptySD3LatentImage",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"batch_size": [
+"INT",
+{
+"default": 1,
+"max": 4096,
+"min": 1
+}
+],
+"height": [
+"INT",
+{
+"default": 1024,
+"max": 16384,
+"min": 16,
+"step": 16
+}
+],
+"width": [
+"INT",
+{
+"default": 1024,
+"max": 16384,
+"min": 16,
+"step": 16
+}
+]
+}
+},
+"input_order": {
+"required": [
+"width",
+"height",
+"batch_size"
+]
+},
+"is_input_list": false,
+"name": "EmptySD3LatentImage",
+"output": [
+"LATENT"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"LATENT"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"FluxKontextMultiReferenceLatentMethod": {
+"api_node": false,
+"category": "model/conditioning/flux",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Edit Model Reference Method",
+"experimental": true,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"conditioning": [
+"CONDITIONING",
+{}
+],
+"reference_latents_method": [
+"COMBO",
+{
+"advanced": true,
+"multiselect": false,
+"options": [
+"offset",
+"index",
+"uxo/uno",
+"index_timestep_zero",
+"index_timestep_zero_isolated",
+"index_timestep_zero_text_start"
+]
+}
+]
+}
+},
+"input_order": {
+"required": [
+"conditioning",
+"reference_latents_method"
+]
+},
+"is_input_list": false,
+"name": "FluxKontextMultiReferenceLatentMethod",
+"output": [
+"CONDITIONING"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"CONDITIONING"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"FrameInterpolate": {
+"api_node": false,
+"category": "video",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Run Frame Interpolation Model",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"images": [
+"IMAGE",
+{}
+],
+"interp_model": [
+"INTERP_MODEL",
+{}
+],
+"multiplier": [
+"INT",
+{
+"default": 2,
+"max": 16,
+"min": 2
+}
+]
+}
+},
+"input_order": {
+"required": [
+"interp_model",
+"images",
+"multiplier"
+]
+},
+"is_input_list": false,
+"name": "FrameInterpolate",
+"output": [
+"IMAGE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"IMAGE"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"rife",
+"film",
+"frame interpolation",
+"slow motion",
+"interpolate frames",
+"vfi"
+]
+},
+"FrameInterpolationModelLoader": {
+"api_node": false,
+"category": "model/loaders",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Load Frame Interpolation Model",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"model_name": [
+"COMBO",
+{
+"multiselect": false,
+"options": [
+"rife_v4.26.safetensors"
+],
+"tooltip": "Select a frame interpolation model to load. Models must be placed in the 'frame_interpolation' folder."
+}
+]
+}
+},
+"input_order": {
+"required": [
+"model_name"
+]
+},
+"is_input_list": false,
+"name": "FrameInterpolationModelLoader",
+"output": [
+"INTERP_MODEL"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"INTERP_MODEL"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"H3FreeModels": {
+"category": "MiniMax H3/optional",
+"description": "",
+"display_name": "Free GPU models (pass images through)",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"images": [
+"IMAGE"
+]
+}
+},
+"input_order": {
+"required": [
+"images"
+]
+},
+"is_input_list": false,
+"name": "H3FreeModels",
+"output": [
+"IMAGE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"images"
+],
+"output_node": false,
+"python_module": "/home/zoro/ComfyUI/custom_nodes/h3_optional_refs",
+"search_aliases": []
+},
+"H3OptionalAudio": {
+"category": "MiniMax H3/optional",
+"description": "",
+"display_name": "Optional Audio (H3 reference)",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"audio": [
+[
+"none",
+"_test_voice.wav",
+"final_swish_ad_v2.mp4",
+"opt_q3_30_src.mp4",
+"sa_e2_timing.mp4",
+"sa_e3_voice.wav",
+"sa_e3b_final.mp4",
+"sa_edit_src.mp4",
+"sa_ls_480.mp4",
+"sa_ls_close480.mp4",
+"sa_mix_30min.wav",
+"sa_mix_60s.wav",
+"sa_two_speakers.wav",
+"scene_14e6bff9f1_scene_test_line.wav",
+"scene_47447d763f_motion_20261004_121200.mp4",
+"scene_833b49fef2_timeline_20261029_000529_b0bd.mp4",
+"scene_ab_clip.mp4",
+"scene_ab_voice.wav",
+"scene_ab_voice_clean.wav",
+"scene_ade5c21805_ElevenLabs_Confident_female_voice_proclaiming___We_will_succeed_together_.mp3",
+"scene_bc8ab29f43_upload_20261111_171355_TDMB_Opening_1.3_FULL_VO_v4..mp3",
+"scene_bfd147333b_upload_20261108_181105_Ep_6_-_Moving_Into_a_New_Home.mp3",
+"scene_c08f10572d_upload_20261104_195640_HIH6.1_Narrator_Court_Last_NArrator_1_.wav",
+"scene_c436adedce_upload_20261020_071132_sceneaitest1.mp4",
+"scene_c735299e01_upload_20261020_072357_scenetest1.mp3",
+"scene_d6890206c6_Separate_voice_stem_20261020_175659_2.wav",
+"scene_e5589211cc_slice_20261101_110653_a00e.wav",
+"upscale_bench_10s.mp4",
+"upscale_bench_15s.mp4",
+"upscale_bench_5s.mp4",
+"zoro_line1.wav",
+"zoro_line2.wav",
+"zoro_test_wan16.mp4",
+"zoro_tts_en.wav",
+"zoro_tts_hi.wav",
+"zoro_voice_6s.wav"
+],
+{
+"tooltip": "Audio or video file from ComfyUI/input. Copy your file into that folder, then press R to refresh this list."
+}
+]
+}
+},
+"input_order": {
+"required": [
+"audio"
+]
+},
+"is_input_list": false,
+"name": "H3OptionalAudio",
+"output": [
+"AUDIO"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"AUDIO"
+],
+"output_node": false,
+"python_module": "/home/zoro/ComfyUI/custom_nodes/h3_optional_refs",
+"search_aliases": []
+},
+"H3OptionalGuides": {
+"category": "MiniMax H3/optional",
+"description": "",
+"display_name": "H3 Optional Guides (first/last frame, voice track)",
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"audio_vae": [
+"VAE"
+],
+"first_frame": [
+"IMAGE"
+],
+"last_frame": [
+"IMAGE"
+],
+"vae": [
+"VAE"
+],
+"voice_track": [
+"AUDIO"
+]
+},
+"required": {
+"latent": [
+"LATENT"
+],
+"positive": [
+"CONDITIONING"
+]
+}
+},
+"input_order": {
+"optional": [
+"vae",
+"audio_vae",
+"first_frame",
+"last_frame",
+"voice_track"
+],
+"required": [
+"positive",
+"latent"
+]
+},
+"is_input_list": false,
+"name": "H3OptionalGuides",
+"output": [
+"CONDITIONING"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"positive"
+],
+"output_node": false,
+"python_module": "/home/zoro/ComfyUI/custom_nodes/h3_optional_refs",
+"search_aliases": []
+},
+"H3OptionalImage": {
+"category": "MiniMax H3/optional",
+"description": "",
+"display_name": "Optional Image (H3 reference)",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"image": [
+[
+"none",
+"7fa30054-ChatGPT_Image_Oct_1_2026_05_02_05_PM.jpg",
+"Skincare_Vlog_on_City_Streets (1).png",
+"Skincare_Vlog_on_City_Streets.png",
+"_test_product_aura.png",
+"dir_cafe_landscape.png",
+"dir_chef_landscape.png",
+"dir_dog_landscape.png",
+"example.png",
+"girl_bedroom.png",
+"girl_ver_one.png",
+"girl_ver_three.png",
+"girl_ver_two.png",
+"i2v_cafe_landscape.png",
+"i2v_chef_landscape.png",
+"i2v_dog_landscape.png",
+"sa_anchor_cafe.png",
+"sa_edit_src_f0.png",
+"sa_kf_elena.png",
+"sa_kf_liam.png",
+"sa_kf_maya.png",
+"sa_kf_w1.png",
+"sa_kf_w2.png",
+"sa_plate_cafe.png",
+"sa_red_jacket.png",
+"sa_rough_cafe.png",
+"sa_sheet_elena.png",
+"sa_sheet_liam.png",
+"sa_sheet_maya.png",
+"sa_sheets_stitched.png",
+"sa_v2v_first.png",
+"scene_015479591d_015479591d_d485d35f-92d4-4bfe-88eb-f86dc5b961bd.png",
+"scene_01c219cfdf_DSC00637.JPG",
+"scene_0583f00225_Mabel_s_small_smile_20261108_191019_last.png",
+"scene_05ade24f78_Anchor_courthouse_steps_20261104_204839.png",
+"scene_0e6c76331c_0e6c76331c_Sophie_sheet_20261101_113446.png",
+"scene_1002d39cb8_Hospital_Marketing_Video_20261004_202450_last.png",
+"scene_151b165183_Courtroom_retake_20261104_202402.png",
+"scene_19931a34e2_19931a34e2_23cc1afc-c03c-4f77-868f-f44144d4167c.webp",
+"scene_19931a34e2_23cc1afc-c03c-4f77-868f-f44144d4167c.webp",
+"scene_19e6d65d45_Judge_Hayes_sheet_retake_20261104_201615.png",
+"scene_1c293c5fde_1c293c5fde_Ghat_Seven_road_20261030_110117.png",
+"scene_1cb38401b7_1cb38401b7_0e1a61a1-954b-4d6b-af95-75d9c295c729.png",
+"scene_1d9e1785ca_Unanswered_call_20261101_114747_last.png",
+"scene_1d9ee292a5_h3_master_20261008_102648_last.png",
+"scene_1e93aa6746_Rebuild_clearing_20261020_174908.png",
+"scene_214ec67c93_made_158_upload_20261020_074047_Madelyn_Hill.png",
+"scene_21b969143b_Flashback_the_stool_20261111_195910_last.png",
+"scene_21e47658c3_21e47658c3_f4286707-72a2-46d2-a649-1c0ff71cf1c5.png",
+"scene_257d8647f4_made_154_upload_20261020_073902_voilet_char.png",
+"scene_2c557499ad_2c557499ad_Grandma_Mabel_sheet_20261101_131539.png",
+"scene_2c5a3b1382_Exchange_of_blows_20261030_231244_last.png",
+"scene_2d92978322_2d92978322_46fe26c4-bd64-4289-9440-23c3779a6513.jpg",
+"scene_31350f9956_She_mutters_20261101_115607_last.png",
+"scene_33ae6210ba_Elena_Character_Asset_20261017_130549.png",
+"scene_3589af419e_Import_and_Resize_Bonfire_Party_Clearing_20261020_162524.png",
+"scene_35cc9762aa_35cc9762aa_df11ad94-5c85-4c64-84eb-e87e43a04bad.jpg",
+"scene_39322f86e3_Lighting_the_lantern_20261028_235323_last.png",
+"scene_398a6aa47b_398a6aa47b_e9a8f575-2c5f-4925-b93f-7bd4dde7c49a.png",
+"scene_39e6193022_made_156_upload_20261020_074011_liya_fairchild.png",
+"scene_3a6d8184d3_DSC00626.JPG",
+"scene_3eb4a49cfb_images_1_.jpeg",
+"scene_41a2729ee0_file_000000001ce881f4b79d53e43719b68c.png",
+"scene_42997b1125_reference_20261020_175142_19bc.png",
+"scene_42caa24c63_42caa24c63_aaf7a3b6-c714-45df-9ded-1b5bafbc56fc.png",
+"scene_44218eaff1_Sophie_arrives_20261101_114551_last.png",
+"scene_474cd067d4_made_161_upload_20261020_074135_Bonfire_Party_Clearing.png",
+"scene_4c20dfb6b4_Failed_to_send_20261101_115154_last.png",
+"scene_4c61543d55_Charlie_sheet_retake_20261104_201502.png",
+"scene_4ddcbb9746_4ddcbb9746_vlog_girl.png",
+"scene_4ddcbb9746_Skincare_Vlog_on_City_Streets.png",
+"scene_4ddcbb9746_Skincare_Vlog_on_City_Streets_1_.png",
+"scene_4ddcbb9746_vlog.png",
+"scene_4ef6e5a7e9_4ef6e5a7e9_958fb8ec-ceb9-40a9-983f-ce24c1e0f0bf.png",
+"scene_54db29e409_reference_20261020_175151_b96b.png",
+"scene_555281056f_555281056f_e13c416e-4bf4-44e4-b6de-36237a0ae644.png",
+"scene_5754a9afff_Wrong_number_20261101_132444_last.png",
+"scene_57d5039c01_Maya_Character_Asset_20261017_130537.png",
+"scene_591a7f2527_image_sdxl_simple_20261004_110043.png",
+"scene_5a0e854910_The_sweet_20261111_203744_last.png",
+"scene_5b8cd39fcc_5b8cd39fcc_6ddf1547-de1e-4a43-804d-eaa1e39937a6.png",
+"scene_5e26cfed8c_Street_location_20261104_200945.png",
+"scene_613973dd04_613973dd04_Sophie_sheet_20261101_131543.png",
+"scene_656ec779db_video_minimax_h3_i2v_20261006_221658_last.png",
+"scene_6a8fc99908_Stunned_stare_20261101_115327_last.png",
+"scene_6c4ef5e861_6c4ef5e861_Boardroom_sheet_20261101_131552.png",
+"scene_719217fb7a_Conference_room_anchor_retake_20261101_114019.png",
+"scene_730c58a06a_video_minimax_h3_i2v_20261003_234959_last.png",
+"scene_789a0b716a_She_types_20261101_114950_last.png",
+"scene_7b895ed2cc_images.jpg",
+"scene_7bf077af3c_7bf077af3c_19016a69-58e4-4211-923c-0c27a71b7466.png",
+"scene_807349c27f_Claire_sheet_retake_20261104_201354.png",
+"scene_84959369de_Motorcycle_prop_20261104_201255.png",
+"scene_868ad8ce35_868ad8ce35_Conference_room_plate_20261101_113523.png",
+"scene_87374c53ce_87374c53ce_Jackson_sheet_20261101_113458.png",
+"scene_8b0a833aaf_8b0a833aaf_9b567f8c-e482-4eb1-b052-421d2a3d4a57.jpg",
+"scene_8e5138c6a6_Tray_smash_20261111_182502_last.png",
+"scene_8ed35c5750_Victoria_sheet_retake_20261104_202253.png",
+"scene_8ed35c5750_upload_20261108_140636_Victoria_sheet_retake_00002_.png",
+"scene_92af30e433_The_face-off_20261030_230707_last.png",
+"scene_9546f2963e_reference_20261020_175136_c53f.png",
+"scene_98a4bbe801_images.jpeg",
+"scene_9ebc0082b5_9ebc0082b5_51429274-42a1-4145-aa86-c0774db5ee0f.png",
+"scene_a3384a1bcc_Brand_logo.png",
+"scene_a3384a1bcc_Brand_logo_1_.png",
+"scene_a3384a1bcc_Brand_logo_2_.png",
+"scene_a46308511d_a46308511d_Jackson_sheet_20261101_131733.png",
+"scene_a89bc60883_reference_20261020_175148_7730.png",
+"scene_a9d91507ba_a9d91507ba_7537980d-8723-427e-8bd4-fa288a2bea5c.jpg",
+"scene_aa4aff0e8e_HAir.jpeg",
+"scene_ab_first_frame.png",
+"scene_ab_fisherman.png",
+"scene_ab_fisherman_side.png",
+"scene_ab_new.png",
+"scene_ab_style.png",
+"scene_afb4e89356_Liam_Character_Asset_20261017_130543.png",
+"scene_ai_0eac95a2c0f498a5.png",
+"scene_b1a63dd2d6_Girl_Walking_Shot_20261003_235215_last.png",
+"scene_b7005c5bc7_made_157_upload_20261020_074029_Hazel_sterling.png",
+"scene_b761935f5a_b761935f5a_e3c2a6d9-8307-467b-8275-1dcd34a8ab77.png",
+"scene_b8be4a9bed_fox_in_snow_20261004_141633.png",
+"scene_be3e03a483_h3_master_20261008_185818_last.png",
+"scene_be6029d27d_be6029d27d_ab6e6c85-1897-4488-b626-d35b126d81c3.jpg",
+"scene_c15bc23db1_c15bc23db1_ab3af599-d729-4ab8-aa7d-2a5f7a2f8870.jpg",
+"scene_c215ab89e2_c215ab89e2_a8d96e68-2765-421c-aa47-ed6a7618495e.jpg",
+"scene_c58e4cbb75_Macro_biscuit_honey_20261016_235640_last.png",
+"scene_ce006e04aa_chain_check_20261003_132744_last.png",
+"scene_cecbca872a_reference_20261020_175145_3a34.png",
+"scene_chain_1abf6803f221_0.png",
+"scene_chain_594f2656c1c9_0.png",
+"scene_chain_594f2656c1c9_1.png",
+"scene_chain_594f2656c1c9_2.png",
+"scene_chain_792c47be39ae_0.png",
+"scene_chain_792c47be39ae_1.png",
+"scene_chain_7ddf604733d0_0.png",
+"scene_chain_7ddf604733d0_1.png",
+"scene_chain_c2d566741cca_0.png",
+"scene_chain_c2d566741cca_1.png",
+"scene_chain_fb8c4c9fda40_0.png",
+"scene_chain_fb8c4c9fda40_1.png",
+"scene_d008dbf889_d008dbf889_Maplefield_lobby_sheet_20261101_131548.png",
+"scene_d216cd9e9d_d216cd9e9d_a5589652-d502-40ae-b7fd-ab6019486a5a.jpeg",
+"scene_d2491738ad_The_toast_20261111_180253_last.png",
+"scene_d59717604e_Steps_location_retake_20261104_201932.png",
+"scene_d63f5dafd5_Walk_down_pier_20261028_234909_last.png",
+"scene_d7febe0dde_8655532d-d20f-4660-9d80-d4e5c890873a.jpg",
+"scene_d95dff6229_made_155_upload_20261020_073927_alice_parker.png",
+"scene_d99448b9a1_d99448b9a1_a2cfc5a4-a4b2-452d-b3d9-96d83a780b13.png",
+"scene_dfc4e91969_Courtyard_anchor_20261101_113839.png",
+"scene_e488019884_e488019884_Harish_character_20261030_105044.png",
+"scene_e50e8f9a94_Simple_Quick_Video_20261004_090621_last.png",
+"scene_e558c3e338_e558c3e338_40ad5b84-7453-40cf-a037-09a1a6fb8ab5.jpg",
+"scene_e6acc0ae47_Fox_in_snow_portrait_20261004_141336.png",
+"scene_e6c53e3ca3_e6c53e3ca3_802ab888-cd56-4a8e-8746-6b38a419ccdb.png",
+"scene_e76b705958_h3_master_20261016_234450_last.png",
+"scene_e7c4a6c92e_reference_20261020_175138_77c2.png",
+"scene_e922aa2af6_Mabel_goes_quiet_20261108_190446_last.png",
+"scene_e9a6c216e2_image_ideogram4_t2i_int8_20261016_234236.png",
+"scene_f06784d4df_On_her_knees_20261111_184907_last.png",
+"scene_f1d5e8d84c_DSC00593.JPG",
+"scene_f3325cf820_f3325cf820_Living_room_sheet_20261101_131556.png",
+"scene_f3dfcf325d_Text_fails_20261101_132326_last.png",
+"scene_f3fe4322ab_DSC00595.JPG",
+"scene_f75d931d51_f75d931d51_Maplefield_courtyard_plate_20261101_113511.png",
+"scene_f9f593d63e_h3_master_20261008_235947_last.png",
+"scene_fa4e642be0_made_159_upload_20261020_074104_Madelyn_s_Vlog_Camera.png",
+"scene_fa71cf1812_video_minimax_h3_i2v_20261004_213531_last.png",
+"scene_fac5193203_seed_0.png",
+"scene_fc4a7662d3_fc4a7662d3_f1005f5b-5216-4b0c-bfa1-f426fc85981a.png",
+"scene_fcf9fe38fa_ARYA-GIRI-683x1024.jpg",
+"scene_refcheck_Bonfire_Party_Clearing.png",
+"scene_refcheck_Hazel_sterling.png",
+"scene_refcheck_Madelyn_Hill.png",
+"scene_refcheck_alice_parker.png",
+"scene_refcheck_liya_fairchild.png",
+"scene_refcheck_voilet_char.png",
+"shopping.webp",
+"test ref.jpg"
+],
+{
+"image_upload": true
+}
+]
+}
+},
+"input_order": {
+"required": [
+"image"
+]
+},
+"is_input_list": false,
+"name": "H3OptionalImage",
+"output": [
+"IMAGE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"IMAGE"
+],
+"output_node": false,
+"python_module": "/home/zoro/ComfyUI/custom_nodes/h3_optional_refs",
+"search_aliases": []
+},
+"H3OptionalVideo": {
+"category": "MiniMax H3/optional",
+"description": "",
+"display_name": "Optional Video (H3 reference)",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"video": [
+[
+"none",
+"final_swish_ad_v2.mp4",
+"opt_q3_30_src.mp4",
+"sa_e2_timing.mp4",
+"sa_e3b_final.mp4",
+"sa_edit_src.mp4",
+"sa_ls_480.mp4",
+"sa_ls_close480.mp4",
+"scene_47447d763f_motion_20261004_121200.mp4",
+"scene_833b49fef2_timeline_20261029_000529_b0bd.mp4",
+"scene_ab_clip.mp4",
+"scene_c436adedce_upload_20261020_071132_sceneaitest1.mp4",
+"upscale_bench_10s.mp4",
+"upscale_bench_15s.mp4",
+"upscale_bench_5s.mp4",
+"zoro_test_wan16.mp4"
+],
+{
+"video_upload": true
+}
+]
+}
+},
+"input_order": {
+"required": [
+"video"
+]
+},
+"is_input_list": false,
+"name": "H3OptionalVideo",
+"output": [
+"IMAGE",
+"AUDIO"
+],
+"output_is_list": [
+false,
+false
+],
+"output_name": [
+"frames",
+"audio"
+],
+"output_node": false,
+"python_module": "/home/zoro/ComfyUI/custom_nodes/h3_optional_refs",
+"search_aliases": []
+},
+"H3ReferenceDirector": {
+"category": "MiniMax H3/optional",
+"description": "",
+"display_name": "H3 Reference Director (optional slots)",
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"audio_vae": [
+"VAE"
+],
+"background": [
+"IMAGE"
+],
+"character_1": [
+"IMAGE"
+],
+"character_2": [
+"IMAGE"
+],
+"character_3": [
+"IMAGE"
+],
+"character_4": [
+"IMAGE"
+],
+"character_5": [
+"IMAGE"
+],
+"edit_video": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Edit mode: the motion video is the source to edit. Its length is used, its first frame stands in for an empty background slot."
+}
+],
+"episode_scene": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Episode scene: the background is the scene anchor <Picture 1> (keeps the place and positions) and people are character 1-5."
+}
+],
+"extra": [
+"IMAGE"
+],
+"motion_video": [
+"IMAGE"
+],
+"motion_video_audio": [
+"AUDIO"
+],
+"outfit": [
+"IMAGE"
+],
+"prop": [
+"IMAGE"
+],
+"prop_2": [
+"IMAGE"
+],
+"seconds": [
+"FLOAT",
+{
+"default": 0.0,
+"max": 15.0,
+"min": 0.0,
+"step": 0.01,
+"tooltip": "Duration for the exact trim outputs. 0 = use length."
+}
+],
+"vae": [
+"VAE"
+],
+"voice_sample": [
+"AUDIO"
+]
+},
+"required": {
+"clip": [
+"CLIP"
+],
+"describe_references": [
+"BOOLEAN",
+{
+"default": true,
+"tooltip": "Add a line in front of the prompt saying what each reference is."
+}
+],
+"height": [
+"INT",
+{
+"default": 768,
+"max": 16384,
+"min": 32,
+"step": 32
+}
+],
+"length": [
+"INT",
+{
+"default": 124,
+"max": 3600,
+"min": 5
+}
+],
+"prompt": [
+"STRING",
+{
+"dynamicPrompts": true,
+"multiline": true
+}
+],
+"ref_image_size": [
+[
+"match",
+"max"
+]
+],
+"width": [
+"INT",
+{
+"default": 1344,
+"max": 16384,
+"min": 32,
+"step": 32
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"vae",
+"audio_vae",
+"character_1",
+"character_2",
+"character_3",
+"outfit",
+"background",
+"prop",
+"character_4",
+"character_5",
+"prop_2",
+"extra",
+"motion_video",
+"motion_video_audio",
+"voice_sample",
+"episode_scene",
+"edit_video",
+"seconds"
+],
+"required": [
+"clip",
+"prompt",
+"width",
+"height",
+"length",
+"ref_image_size",
+"describe_references"
+]
+},
+"is_input_list": false,
+"name": "H3ReferenceDirector",
+"output": [
+"CONDITIONING",
+"LATENT",
+"STRING",
+"INT",
+"FLOAT"
+],
+"output_is_list": [
+false,
+false,
+false,
+false,
+false
+],
+"output_name": [
+"positive",
+"latent",
+"final_prompt",
+"frames",
+"seconds_exact"
+],
+"output_node": false,
+"python_module": "/home/zoro/ComfyUI/custom_nodes/h3_optional_refs",
+"search_aliases": []
+},
+"ImageFromBatch": {
+"api_node": false,
+"category": "image/batch",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Get Image from Batch",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"batch_index": [
+"INT",
+{
+"default": 0,
+"max": 16384,
+"min": -16384
+}
+],
+"image": [
+"IMAGE",
+{}
+],
+"length": [
+"INT",
+{
+"default": 1,
+"max": 4096,
+"min": 1
+}
+]
+}
+},
+"input_order": {
+"required": [
+"image",
+"batch_index",
+"length"
+]
+},
+"is_input_list": false,
+"name": "ImageFromBatch",
+"output": [
+"IMAGE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"IMAGE"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"select image",
+"pick from batch",
+"extract image"
+]
+},
+"ImageScale": {
+"category": "image/upscaling",
+"description": "",
+"display_name": "Upscale Image",
+"essentials_category": "Image Tools",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"crop": [
+[
+"disabled",
+"center"
+]
+],
+"height": [
+"INT",
+{
+"default": 512,
+"max": 16384,
+"min": 0,
+"step": 1
+}
+],
+"image": [
+"IMAGE"
+],
+"upscale_method": [
+[
+"nearest-exact",
+"bilinear",
+"area",
+"bicubic",
+"lanczos"
+]
+],
+"width": [
+"INT",
+{
+"default": 512,
+"max": 16384,
+"min": 0,
+"step": 1
+}
+]
+}
+},
+"input_order": {
+"required": [
+"image",
+"upscale_method",
+"width",
+"height",
+"crop"
+]
+},
+"is_input_list": false,
+"name": "ImageScale",
+"output": [
+"IMAGE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"IMAGE"
+],
+"output_node": false,
+"python_module": "comfy.nodes.base_nodes",
+"search_aliases": [
+"resize",
+"resize image",
+"scale image",
+"image resize",
+"zoom",
+"zoom in",
+"change size"
+]
+},
+"KSampler": {
+"category": "model/sampling",
+"description": "Uses the provided model, positive and negative conditioning to denoise the latent image.",
+"display_name": "KSampler",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"cfg": [
+"FLOAT",
+{
+"default": 8.0,
+"max": 100.0,
+"min": 0.0,
+"round": 0.01,
+"step": 0.1,
+"tooltip": "The Classifier-Free Guidance scale balances creativity and adherence to the prompt. Higher values result in images more closely matching the prompt however too high values will negatively impact quality."
+}
+],
+"denoise": [
+"FLOAT",
+{
+"default": 1.0,
+"max": 1.0,
+"min": 0.0,
+"step": 0.01,
+"tooltip": "The amount of denoising applied, lower values will maintain the structure of the initial image allowing for image to image sampling."
+}
+],
+"latent_image": [
+"LATENT",
+{
+"tooltip": "The latent image to denoise."
+}
+],
+"model": [
+"MODEL",
+{
+"tooltip": "The model used for denoising the input latent."
+}
+],
+"negative": [
+"CONDITIONING",
+{
+"tooltip": "The conditioning describing the attributes you want to exclude from the image."
+}
+],
+"positive": [
+"CONDITIONING",
+{
+"tooltip": "The conditioning describing the attributes you want to include in the image."
+}
+],
+"sampler_name": [
+[
+"euler",
+"euler_cfg_pp",
+"euler_ancestral",
+"euler_ancestral_cfg_pp",
+"heun",
+"heunpp2",
+"exp_heun_2_x0",
+"exp_heun_2_x0_sde",
+"dpm_2",
+"dpm_2_ancestral",
+"lms",
+"dpm_fast",
+"dpm_adaptive",
+"dpmpp_2s_ancestral",
+"dpmpp_2s_ancestral_cfg_pp",
+"dpmpp_sde",
+"dpmpp_sde_gpu",
+"dpmpp_2m",
+"dpmpp_2m_cfg_pp",
+"dpmpp_2m_sde",
+"dpmpp_2m_sde_gpu",
+"dpmpp_2m_sde_heun",
+"dpmpp_2m_sde_heun_gpu",
+"dpmpp_3m_sde",
+"dpmpp_3m_sde_gpu",
+"ddpm",
+"lcm",
+"ipndm",
+"ipndm_v",
+"deis",
+"cfgpp_ud10_ab",
+"res_multistep",
+"res_multistep_cfg_pp",
+"res_multistep_ancestral",
+"res_multistep_ancestral_cfg_pp",
+"gradient_estimation",
+"gradient_estimation_cfg_pp",
+"er_sde",
+"seeds_2",
+"seeds_3",
+"sa_solver",
+"sa_solver_pece",
+"uni_pc_flow",
+"ddim",
+"uni_pc",
+"uni_pc_bh2"
+],
+{
+"tooltip": "The algorithm used when sampling, this can affect the quality, speed, and style of the generated output."
+}
+],
+"scheduler": [
+[
+"simple",
+"sgm_uniform",
+"karras",
+"exponential",
+"ddim_uniform",
+"beta",
+"normal",
+"linear_quadratic",
+"kl_optimal",
+"flow_unipc"
+],
+{
+"tooltip": "The scheduler controls how noise is gradually removed to form the image."
+}
+],
+"seed": [
+"INT",
+{
+"control_after_generate": true,
+"default": 0,
+"max": 18446744073709551615,
+"min": 0,
+"tooltip": "The random seed used for creating the noise."
+}
+],
+"steps": [
+"INT",
+{
+"default": 20,
+"max": 10000,
+"min": 1,
+"tooltip": "The number of steps used in the denoising process."
+}
+]
+}
+},
+"input_order": {
+"required": [
+"model",
+"seed",
+"steps",
+"cfg",
+"sampler_name",
+"scheduler",
+"positive",
+"negative",
+"latent_image",
+"denoise"
+]
+},
+"is_input_list": false,
+"name": "KSampler",
+"output": [
+"LATENT"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"LATENT"
+],
+"output_node": false,
+"output_tooltips": [
+"The denoised latent."
+],
+"python_module": "comfy.nodes.base_nodes",
+"search_aliases": [
+"sampler",
+"sample",
+"generate",
+"denoise",
+"diffuse",
+"txt2img",
+"img2img"
+]
+},
+"KSamplerSelect": {
+"api_node": false,
+"category": "model/sampling/samplers",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "KSamplerSelect",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"sampler_name": [
+"COMBO",
+{
+"multiselect": false,
+"options": [
+"euler",
+"euler_cfg_pp",
+"euler_ancestral",
+"euler_ancestral_cfg_pp",
+"heun",
+"heunpp2",
+"exp_heun_2_x0",
+"exp_heun_2_x0_sde",
+"dpm_2",
+"dpm_2_ancestral",
+"lms",
+"dpm_fast",
+"dpm_adaptive",
+"dpmpp_2s_ancestral",
+"dpmpp_2s_ancestral_cfg_pp",
+"dpmpp_sde",
+"dpmpp_sde_gpu",
+"dpmpp_2m",
+"dpmpp_2m_cfg_pp",
+"dpmpp_2m_sde",
+"dpmpp_2m_sde_gpu",
+"dpmpp_2m_sde_heun",
+"dpmpp_2m_sde_heun_gpu",
+"dpmpp_3m_sde",
+"dpmpp_3m_sde_gpu",
+"ddpm",
+"lcm",
+"ipndm",
+"ipndm_v",
+"deis",
+"cfgpp_ud10_ab",
+"res_multistep",
+"res_multistep_cfg_pp",
+"res_multistep_ancestral",
+"res_multistep_ancestral_cfg_pp",
+"gradient_estimation",
+"gradient_estimation_cfg_pp",
+"er_sde",
+"seeds_2",
+"seeds_3",
+"sa_solver",
+"sa_solver_pece",
+"uni_pc_flow",
+"ddim",
+"uni_pc",
+"uni_pc_bh2"
+]
+}
+]
+}
+},
+"input_order": {
+"required": [
+"sampler_name"
+]
+},
+"is_input_list": false,
+"name": "KSamplerSelect",
+"output": [
+"SAMPLER"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"SAMPLER"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"LoadAudio": {
+"api_node": false,
+"category": "audio",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Load Audio",
+"essentials_category": "Audio",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"audio": [
+"COMBO",
+{
+"audio_upload": true,
+"multiselect": false,
+"options": [
+"_test_voice.wav",
+"final_swish_ad_v2.mp4",
+"opt_q3_30_src.mp4",
+"sa_e2_timing.mp4",
+"sa_e3_voice.wav",
+"sa_e3b_final.mp4",
+"sa_edit_src.mp4",
+"sa_ls_480.mp4",
+"sa_ls_close480.mp4",
+"sa_mix_30min.wav",
+"sa_mix_60s.wav",
+"sa_two_speakers.wav",
+"scene_14e6bff9f1_scene_test_line.wav",
+"scene_47447d763f_motion_20261004_121200.mp4",
+"scene_833b49fef2_timeline_20261029_000529_b0bd.mp4",
+"scene_ab_clip.mp4",
+"scene_ab_voice.wav",
+"scene_ab_voice_clean.wav",
+"scene_ade5c21805_ElevenLabs_Confident_female_voice_proclaiming___We_will_succeed_together_.mp3",
+"scene_bc8ab29f43_upload_20261111_171355_TDMB_Opening_1.3_FULL_VO_v4..mp3",
+"scene_bfd147333b_upload_20261108_181105_Ep_6_-_Moving_Into_a_New_Home.mp3",
+"scene_c08f10572d_upload_20261104_195640_HIH6.1_Narrator_Court_Last_NArrator_1_.wav",
+"scene_c436adedce_upload_20261020_071132_sceneaitest1.mp4",
+"scene_c735299e01_upload_20261020_072357_scenetest1.mp3",
+"scene_d6890206c6_Separate_voice_stem_20261020_175659_2.wav",
+"scene_e5589211cc_slice_20261101_110653_a00e.wav",
+"upscale_bench_10s.mp4",
+"upscale_bench_15s.mp4",
+"upscale_bench_5s.mp4",
+"zoro_line1.wav",
+"zoro_line2.wav",
+"zoro_test_wan16.mp4",
+"zoro_tts_en.wav",
+"zoro_tts_hi.wav",
+"zoro_voice_6s.wav"
+]
+}
+]
+}
+},
+"input_order": {
+"required": [
+"audio"
+]
+},
+"is_input_list": false,
+"name": "LoadAudio",
+"output": [
+"AUDIO"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"AUDIO"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"import audio",
+"open audio",
+"audio file"
+]
+},
+"LoadImage": {
+"category": "image",
+"description": "",
+"display_name": "Load Image",
+"essentials_category": "Basics",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"image": [
+[
+"7fa30054-ChatGPT_Image_Oct_1_2026_05_02_05_PM.jpg",
+"Skincare_Vlog_on_City_Streets (1).png",
+"Skincare_Vlog_on_City_Streets.png",
+"_test_product_aura.png",
+"dir_cafe_landscape.png",
+"dir_chef_landscape.png",
+"dir_dog_landscape.png",
+"example.png",
+"girl_bedroom.png",
+"girl_ver_one.png",
+"girl_ver_three.png",
+"girl_ver_two.png",
+"i2v_cafe_landscape.png",
+"i2v_chef_landscape.png",
+"i2v_dog_landscape.png",
+"sa_anchor_cafe.png",
+"sa_edit_src_f0.png",
+"sa_kf_elena.png",
+"sa_kf_liam.png",
+"sa_kf_maya.png",
+"sa_kf_w1.png",
+"sa_kf_w2.png",
+"sa_plate_cafe.png",
+"sa_red_jacket.png",
+"sa_rough_cafe.png",
+"sa_sheet_elena.png",
+"sa_sheet_liam.png",
+"sa_sheet_maya.png",
+"sa_sheets_stitched.png",
+"sa_v2v_first.png",
+"scene_0e6c76331c_0e6c76331c_Sophie_sheet_20261101_113446.png",
+"scene_01c219cfdf_DSC00637.JPG",
+"scene_1c293c5fde_1c293c5fde_Ghat_Seven_road_20261030_110117.png",
+"scene_1cb38401b7_1cb38401b7_0e1a61a1-954b-4d6b-af95-75d9c295c729.png",
+"scene_1d9e1785ca_Unanswered_call_20261101_114747_last.png",
+"scene_1d9ee292a5_h3_master_20261008_102648_last.png",
+"scene_1e93aa6746_Rebuild_clearing_20261020_174908.png",
+"scene_2c5a3b1382_Exchange_of_blows_20261030_231244_last.png",
+"scene_2c557499ad_2c557499ad_Grandma_Mabel_sheet_20261101_131539.png",
+"scene_2d92978322_2d92978322_46fe26c4-bd64-4289-9440-23c3779a6513.jpg",
+"scene_3a6d8184d3_DSC00626.JPG",
+"scene_3eb4a49cfb_images_1_.jpeg",
+"scene_4c20dfb6b4_Failed_to_send_20261101_115154_last.png",
+"scene_4c61543d55_Charlie_sheet_retake_20261104_201502.png",
+"scene_4ddcbb9746_4ddcbb9746_vlog_girl.png",
+"scene_4ddcbb9746_Skincare_Vlog_on_City_Streets.png",
+"scene_4ddcbb9746_Skincare_Vlog_on_City_Streets_1_.png",
+"scene_4ddcbb9746_vlog.png",
+"scene_4ef6e5a7e9_4ef6e5a7e9_958fb8ec-ceb9-40a9-983f-ce24c1e0f0bf.png",
+"scene_5a0e854910_The_sweet_20261111_203744_last.png",
+"scene_05ade24f78_Anchor_courthouse_steps_20261104_204839.png",
+"scene_5b8cd39fcc_5b8cd39fcc_6ddf1547-de1e-4a43-804d-eaa1e39937a6.png",
+"scene_5e26cfed8c_Street_location_20261104_200945.png",
+"scene_6a8fc99908_Stunned_stare_20261101_115327_last.png",
+"scene_6c4ef5e861_6c4ef5e861_Boardroom_sheet_20261101_131552.png",
+"scene_7b895ed2cc_images.jpg",
+"scene_7bf077af3c_7bf077af3c_19016a69-58e4-4211-923c-0c27a71b7466.png",
+"scene_8b0a833aaf_8b0a833aaf_9b567f8c-e482-4eb1-b052-421d2a3d4a57.jpg",
+"scene_8e5138c6a6_Tray_smash_20261111_182502_last.png",
+"scene_8ed35c5750_Victoria_sheet_retake_20261104_202253.png",
+"scene_8ed35c5750_upload_20261108_140636_Victoria_sheet_retake_00002_.png",
+"scene_9ebc0082b5_9ebc0082b5_51429274-42a1-4145-aa86-c0774db5ee0f.png",
+"scene_19e6d65d45_Judge_Hayes_sheet_retake_20261104_201615.png",
+"scene_21b969143b_Flashback_the_stool_20261111_195910_last.png",
+"scene_21e47658c3_21e47658c3_f4286707-72a2-46d2-a649-1c0ff71cf1c5.png",
+"scene_33ae6210ba_Elena_Character_Asset_20261017_130549.png",
+"scene_35cc9762aa_35cc9762aa_df11ad94-5c85-4c64-84eb-e87e43a04bad.jpg",
+"scene_39e6193022_made_156_upload_20261020_074011_liya_fairchild.png",
+"scene_41a2729ee0_file_000000001ce881f4b79d53e43719b68c.png",
+"scene_42caa24c63_42caa24c63_aaf7a3b6-c714-45df-9ded-1b5bafbc56fc.png",
+"scene_54db29e409_reference_20261020_175151_b96b.png",
+"scene_57d5039c01_Maya_Character_Asset_20261017_130537.png",
+"scene_92af30e433_The_face-off_20261030_230707_last.png",
+"scene_98a4bbe801_images.jpeg",
+"scene_151b165183_Courtroom_retake_20261104_202402.png",
+"scene_214ec67c93_made_158_upload_20261020_074047_Madelyn_Hill.png",
+"scene_257d8647f4_made_154_upload_20261020_073902_voilet_char.png",
+"scene_398a6aa47b_398a6aa47b_e9a8f575-2c5f-4925-b93f-7bd4dde7c49a.png",
+"scene_474cd067d4_made_161_upload_20261020_074135_Bonfire_Party_Clearing.png",
+"scene_0583f00225_Mabel_s_small_smile_20261108_191019_last.png",
+"scene_591a7f2527_image_sdxl_simple_20261004_110043.png",
+"scene_656ec779db_video_minimax_h3_i2v_20261006_221658_last.png",
+"scene_730c58a06a_video_minimax_h3_i2v_20261003_234959_last.png",
+"scene_789a0b716a_She_types_20261101_114950_last.png",
+"scene_868ad8ce35_868ad8ce35_Conference_room_plate_20261101_113523.png",
+"scene_1002d39cb8_Hospital_Marketing_Video_20261004_202450_last.png",
+"scene_3589af419e_Import_and_Resize_Bonfire_Party_Clearing_20261020_162524.png",
+"scene_5754a9afff_Wrong_number_20261101_132444_last.png",
+"scene_9546f2963e_reference_20261020_175136_c53f.png",
+"scene_19931a34e2_23cc1afc-c03c-4f77-868f-f44144d4167c.webp",
+"scene_19931a34e2_19931a34e2_23cc1afc-c03c-4f77-868f-f44144d4167c.webp",
+"scene_31350f9956_She_mutters_20261101_115607_last.png",
+"scene_39322f86e3_Lighting_the_lantern_20261028_235323_last.png",
+"scene_42997b1125_reference_20261020_175142_19bc.png",
+"scene_44218eaff1_Sophie_arrives_20261101_114551_last.png",
+"scene_87374c53ce_87374c53ce_Jackson_sheet_20261101_113458.png",
+"scene_613973dd04_613973dd04_Sophie_sheet_20261101_131543.png",
+"scene_719217fb7a_Conference_room_anchor_retake_20261101_114019.png",
+"scene_807349c27f_Claire_sheet_retake_20261104_201354.png",
+"scene_015479591d_015479591d_d485d35f-92d4-4bfe-88eb-f86dc5b961bd.png",
+"scene_84959369de_Motorcycle_prop_20261104_201255.png",
+"scene_555281056f_555281056f_e13c416e-4bf4-44e4-b6de-36237a0ae644.png",
+"scene_a9d91507ba_a9d91507ba_7537980d-8723-427e-8bd4-fa288a2bea5c.jpg",
+"scene_a89bc60883_reference_20261020_175148_7730.png",
+"scene_a3384a1bcc_Brand_logo.png",
+"scene_a3384a1bcc_Brand_logo_1_.png",
+"scene_a3384a1bcc_Brand_logo_2_.png",
+"scene_a46308511d_a46308511d_Jackson_sheet_20261101_131733.png",
+"scene_aa4aff0e8e_HAir.jpeg",
+"scene_ab_first_frame.png",
+"scene_ab_fisherman.png",
+"scene_ab_fisherman_side.png",
+"scene_ab_new.png",
+"scene_ab_style.png",
+"scene_afb4e89356_Liam_Character_Asset_20261017_130543.png",
+"scene_ai_0eac95a2c0f498a5.png",
+"scene_b1a63dd2d6_Girl_Walking_Shot_20261003_235215_last.png",
+"scene_b8be4a9bed_fox_in_snow_20261004_141633.png",
+"scene_b7005c5bc7_made_157_upload_20261020_074029_Hazel_sterling.png",
+"scene_b761935f5a_b761935f5a_e3c2a6d9-8307-467b-8275-1dcd34a8ab77.png",
+"scene_be3e03a483_h3_master_20261008_185818_last.png",
+"scene_be6029d27d_be6029d27d_ab6e6c85-1897-4488-b626-d35b126d81c3.jpg",
+"scene_c15bc23db1_c15bc23db1_ab3af599-d729-4ab8-aa7d-2a5f7a2f8870.jpg",
+"scene_c58e4cbb75_Macro_biscuit_honey_20261016_235640_last.png",
+"scene_c215ab89e2_c215ab89e2_a8d96e68-2765-421c-aa47-ed6a7618495e.jpg",
+"scene_ce006e04aa_chain_check_20261003_132744_last.png",
+"scene_cecbca872a_reference_20261020_175145_3a34.png",
+"scene_chain_1abf6803f221_0.png",
+"scene_chain_7ddf604733d0_0.png",
+"scene_chain_7ddf604733d0_1.png",
+"scene_chain_594f2656c1c9_0.png",
+"scene_chain_594f2656c1c9_1.png",
+"scene_chain_594f2656c1c9_2.png",
+"scene_chain_792c47be39ae_0.png",
+"scene_chain_792c47be39ae_1.png",
+"scene_chain_c2d566741cca_0.png",
+"scene_chain_c2d566741cca_1.png",
+"scene_chain_fb8c4c9fda40_0.png",
+"scene_chain_fb8c4c9fda40_1.png",
+"scene_d7febe0dde_8655532d-d20f-4660-9d80-d4e5c890873a.jpg",
+"scene_d008dbf889_d008dbf889_Maplefield_lobby_sheet_20261101_131548.png",
+"scene_d63f5dafd5_Walk_down_pier_20261028_234909_last.png",
+"scene_d95dff6229_made_155_upload_20261020_073927_alice_parker.png",
+"scene_d216cd9e9d_d216cd9e9d_a5589652-d502-40ae-b7fd-ab6019486a5a.jpeg",
+"scene_d99448b9a1_d99448b9a1_a2cfc5a4-a4b2-452d-b3d9-96d83a780b13.png",
+"scene_d2491738ad_The_toast_20261111_180253_last.png",
+"scene_d59717604e_Steps_location_retake_20261104_201932.png",
+"scene_dfc4e91969_Courtyard_anchor_20261101_113839.png",
+"scene_e6acc0ae47_Fox_in_snow_portrait_20261004_141336.png",
+"scene_e6c53e3ca3_e6c53e3ca3_802ab888-cd56-4a8e-8746-6b38a419ccdb.png",
+"scene_e7c4a6c92e_reference_20261020_175138_77c2.png",
+"scene_e9a6c216e2_image_ideogram4_t2i_int8_20261016_234236.png",
+"scene_e50e8f9a94_Simple_Quick_Video_20261004_090621_last.png",
+"scene_e76b705958_h3_master_20261016_234450_last.png",
+"scene_e558c3e338_e558c3e338_40ad5b84-7453-40cf-a037-09a1a6fb8ab5.jpg",
+"scene_e922aa2af6_Mabel_goes_quiet_20261108_190446_last.png",
+"scene_e488019884_e488019884_Harish_character_20261030_105044.png",
+"scene_f1d5e8d84c_DSC00593.JPG",
+"scene_f3dfcf325d_Text_fails_20261101_132326_last.png",
+"scene_f3fe4322ab_DSC00595.JPG",
+"scene_f9f593d63e_h3_master_20261008_235947_last.png",
+"scene_f75d931d51_f75d931d51_Maplefield_courtyard_plate_20261101_113511.png",
+"scene_f3325cf820_f3325cf820_Living_room_sheet_20261101_131556.png",
+"scene_f06784d4df_On_her_knees_20261111_184907_last.png",
+"scene_fa4e642be0_made_159_upload_20261020_074104_Madelyn_s_Vlog_Camera.png",
+"scene_fa71cf1812_video_minimax_h3_i2v_20261004_213531_last.png",
+"scene_fac5193203_seed_0.png",
+"scene_fc4a7662d3_fc4a7662d3_f1005f5b-5216-4b0c-bfa1-f426fc85981a.png",
+"scene_fcf9fe38fa_ARYA-GIRI-683x1024.jpg",
+"scene_refcheck_Bonfire_Party_Clearing.png",
+"scene_refcheck_Hazel_sterling.png",
+"scene_refcheck_Madelyn_Hill.png",
+"scene_refcheck_alice_parker.png",
+"scene_refcheck_liya_fairchild.png",
+"scene_refcheck_voilet_char.png",
+"shopping.webp",
+"test ref.jpg"
+],
+{
+"image_upload": true
+}
+]
+}
+},
+"input_order": {
+"required": [
+"image"
+]
+},
+"is_input_list": false,
+"name": "LoadImage",
+"output": [
+"IMAGE",
+"MASK"
+],
+"output_is_list": [
+false,
+false
+],
+"output_name": [
+"IMAGE",
+"MASK"
+],
+"output_node": false,
+"python_module": "comfy.nodes.base_nodes",
+"search_aliases": [
+"load image",
+"open image",
+"import image",
+"image input",
+"upload image",
+"read image",
+"image loader"
+]
+},
+"LoraLoaderModelOnly": {
+"category": "model/loaders",
+"description": "This LoRAs loader is used to modify the diffusion model, altering the way in which latents are denoised such as applying styles. Multiple LoRA nodes can be linked together.",
+"display_name": "Load LoRA",
+"essentials_category": "Image Generation",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"lora_name": [
+[
+"Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+"Wan21_CausVid_14B_T2V_lora_rank32.safetensors",
+"fasth3_vsa_gate.safetensors",
+"gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors",
+"h3-realism-people-t2v-i2v-r2v.safetensors",
+"krea2_style_reference.safetensors",
+"lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors",
+"ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors",
+"ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+"minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+"minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+"wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+"wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+"wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors",
+"wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors"
+]
+],
+"model": [
+"MODEL"
+],
+"strength_model": [
+"FLOAT",
+{
+"default": 1.0,
+"max": 100.0,
+"min": -100.0,
+"step": 0.01
+}
+]
+}
+},
+"input_order": {
+"required": [
+"model",
+"lora_name",
+"strength_model"
+]
+},
+"is_input_list": false,
+"name": "LoraLoaderModelOnly",
+"output": [
+"MODEL"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"MODEL"
+],
+"output_node": false,
+"output_tooltips": [
+"The modified diffusion model.",
+"The modified CLIP model."
+],
+"python_module": "comfy.nodes.base_nodes",
+"search_aliases": [
+"lora",
+"load lora",
+"apply lora",
+"lora loader",
+"lora model"
+]
+},
+"MiniMaxH3ImageToVideo": {
+"api_node": false,
+"category": "model/conditioning/minimax",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "MiniMax H3 Image to Video",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"first_frame": [
+"IMAGE",
+{}
+],
+"last_frame": [
+"IMAGE",
+{}
+]
+},
+"required": {
+"clip": [
+"CLIP",
+{}
+],
+"height": [
+"INT",
+{
+"default": 768,
+"max": 16384,
+"min": 32,
+"step": 32
+}
+],
+"length": [
+"INT",
+{
+"default": 124,
+"max": 3600,
+"min": 5,
+"step": 17,
+"tooltip": "Frame count at 24 fps, snapped up to the model's 17k+5 grid (124 = ~5s; trained range is ~124-362, longer is untested)"
+}
+],
+"prompt": [
+"STRING",
+{
+"dynamicPrompts": true,
+"multiline": true
+}
+],
+"vae": [
+"VAE",
+{}
+],
+"width": [
+"INT",
+{
+"default": 1344,
+"max": 16384,
+"min": 32,
+"step": 32
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"first_frame",
+"last_frame"
+],
+"required": [
+"clip",
+"vae",
+"prompt",
+"width",
+"height",
+"length"
+]
+},
+"is_input_list": false,
+"name": "MiniMaxH3ImageToVideo",
+"output": [
+"CONDITIONING",
+"LATENT"
+],
+"output_is_list": [
+false,
+false
+],
+"output_name": [
+"positive",
+"LATENT"
+],
+"output_node": false,
+"output_tooltips": [
+"",
+""
+],
+"python_module": "."
+},
+"MiniMaxH3SigmaShift": {
+"api_node": false,
+"category": "model/patch/minimax",
+"deprecated": false,
+"description": "Set the video/audio flow shifts.",
+"dev_only": false,
+"display_name": "ModelSamplingMiniMaxH3",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"model": [
+"MODEL",
+{}
+],
+"shift_audio": [
+"FLOAT",
+{
+"default": 3.0,
+"max": 100.0,
+"min": 0.01,
+"step": 0.01
+}
+],
+"shift_video": [
+"FLOAT",
+{
+"default": 12.0,
+"max": 100.0,
+"min": 0.01,
+"step": 0.01
+}
+]
+}
+},
+"input_order": {
+"required": [
+"model",
+"shift_video",
+"shift_audio"
+]
+},
+"is_input_list": false,
+"name": "MiniMaxH3SigmaShift",
+"output": [
+"MODEL"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"MODEL"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"sigma shift",
+"minimax shift"
+]
+},
+"ModelSamplingAuraFlow": {
+"category": "model/patch",
+"description": "",
+"display_name": "ModelSamplingAuraFlow",
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"sampling": [
+[
+"flow",
+"img_to_img_velocity"
+],
+{
+"advanced": true,
+"default": "flow"
+}
+]
+},
+"required": {
+"model": [
+"MODEL"
+],
+"shift": [
+"FLOAT",
+{
+"default": 1.73,
+"max": 100.0,
+"min": 0.0,
+"step": 0.01
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"sampling"
+],
+"required": [
+"model",
+"shift"
+]
+},
+"is_input_list": false,
+"name": "ModelSamplingAuraFlow",
+"output": [
+"MODEL"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"MODEL"
+],
+"output_node": false,
+"python_module": "comfy_extras.nodes.nodes_model_advanced",
+"search_aliases": []
+},
+"PreviewAny": {
+"category": "utilities",
+"description": "Preview any input value as text.",
+"display_name": "Preview as Text",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"source": [
+"*",
+{}
+]
+}
+},
+"input_order": {
+"required": [
+"source"
+]
+},
+"is_input_list": false,
+"name": "PreviewAny",
+"output": [
+"STRING"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"STRING"
+],
+"output_node": true,
+"python_module": "comfy_extras.nodes.nodes_preview_any",
+"search_aliases": [
+"preview",
+"preview text",
+"show output",
+"inspect",
+"debug",
+"print value",
+"show text"
+]
+},
+"PrimitiveBoolean": {
+"api_node": false,
+"category": "utilities/primitive",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Boolean",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"value": [
+"BOOLEAN",
+{}
+]
+}
+},
+"input_order": {
+"required": [
+"value"
+]
+},
+"is_input_list": false,
+"name": "PrimitiveBoolean",
+"output": [
+"BOOLEAN"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"BOOLEAN"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"PrimitiveFloat": {
+"api_node": false,
+"category": "utilities/primitive",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Float",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"value": [
+"FLOAT",
+{
+"max": 9223372036854775807,
+"min": -9223372036854775807,
+"step": 0.1
+}
+]
+}
+},
+"input_order": {
+"required": [
+"value"
+]
+},
+"is_input_list": false,
+"name": "PrimitiveFloat",
+"output": [
+"FLOAT"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"FLOAT"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"PrimitiveInt": {
+"api_node": false,
+"category": "utilities/primitive",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Int",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"value": [
+"INT",
+{
+"control_after_generate": "fixed",
+"max": 9223372036854775807,
+"min": -9223372036854775807
+}
+]
+}
+},
+"input_order": {
+"required": [
+"value"
+]
+},
+"is_input_list": false,
+"name": "PrimitiveInt",
+"output": [
+"INT"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"INT"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"PrimitiveString": {
+"api_node": false,
+"category": "utilities/primitive",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Text",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"value": [
+"STRING",
+{
+"multiline": false
+}
+]
+}
+},
+"input_order": {
+"required": [
+"value"
+]
+},
+"is_input_list": false,
+"name": "PrimitiveString",
+"output": [
+"STRING"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"STRING"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"text",
+"string",
+"text box",
+"prompt"
+]
+},
+"PrimitiveStringMultiline": {
+"api_node": false,
+"category": "utilities/primitive",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Text (Multiline)",
+"essentials_category": "Basics",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"value": [
+"STRING",
+{
+"multiline": true
+}
+]
+}
+},
+"input_order": {
+"required": [
+"value"
+]
+},
+"is_input_list": false,
+"name": "PrimitiveStringMultiline",
+"output": [
+"STRING"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"STRING"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"text",
+"string",
+"text box",
+"prompt"
+]
+},
+"RandomNoise": {
+"api_node": false,
+"category": "model/sampling/noise",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "RandomNoise",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"noise_seed": [
+"INT",
+{
+"control_after_generate": true,
+"default": 0,
+"max": 18446744073709551615,
+"min": 0
+}
+]
+}
+},
+"input_order": {
+"required": [
+"noise_seed"
+]
+},
+"is_input_list": false,
+"name": "RandomNoise",
+"output": [
+"NOISE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"NOISE"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"Ref2VAVSAGatePatch": {
+"category": "FastH3/VSA",
+"description": "EXPERIMENTAL Ref2VA VSA. Loads 50 trained FastH3 to_gate_compress matrices from a gate safetensors file, attaches them to the Ref2VA H3 blocks, then runs the same tile-64 Sol/VSA kernel. Text, reference images/video/audio and target audio stay dense/exempt; only generated-video key tiles are sparse. Start at sparsity 0.50-0.70 and compare against the same dense seed.",
+"display_name": "Ref2VA VSA Gate Transplant (EXPERIMENTAL)",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"gate_file": [
+[
+"minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+"Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+"ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors",
+"wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors",
+"lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors",
+"Wan21_CausVid_14B_T2V_lora_rank32.safetensors",
+"wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+"wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+"krea2_style_reference.safetensors",
+"h3-realism-people-t2v-i2v-r2v.safetensors",
+"fasth3_vsa_gate.safetensors",
+"ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+"minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+"wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors",
+"gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors"
+]
+],
+"model": [
+"MODEL"
+],
+"sparsity": [
+"FLOAT",
+{
+"default": 0.7,
+"max": 0.98,
+"min": 0.0,
+"step": 0.01
+}
+]
+}
+},
+"input_order": {
+"required": [
+"model",
+"gate_file",
+"sparsity"
+]
+},
+"is_input_list": false,
+"name": "Ref2VAVSAGatePatch",
+"output": [
+"MODEL"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"model"
+],
+"output_node": false,
+"python_module": "ComfyUI-Ref2VA-VSA.nodes",
+"search_aliases": []
+},
+"SamplerCustomAdvanced": {
+"api_node": false,
+"category": "model/sampling/custom",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "SamplerCustomAdvanced",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"guider": [
+"GUIDER",
+{}
+],
+"latent_image": [
+"LATENT",
+{}
+],
+"noise": [
+"NOISE",
+{}
+],
+"sampler": [
+"SAMPLER",
+{}
+],
+"sigmas": [
+"SIGMAS",
+{}
+]
+}
+},
+"input_order": {
+"required": [
+"noise",
+"guider",
+"sampler",
+"sigmas",
+"latent_image"
+]
+},
+"is_input_list": false,
+"name": "SamplerCustomAdvanced",
+"output": [
+"LATENT",
+"LATENT"
+],
+"output_is_list": [
+false,
+false
+],
+"output_name": [
+"output",
+"denoised_output"
+],
+"output_node": false,
+"output_tooltips": [
+"",
+""
+],
+"python_module": "."
+},
+"SaveVideo": {
+"api_node": false,
+"category": "video",
+"deprecated": false,
+"description": "Saves the input videos to your ComfyUI output directory.",
+"dev_only": false,
+"display_name": "Save Video",
+"essentials_category": "Basics",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"hidden": {
+"extra_pnginfo": [
+"EXTRA_PNGINFO"
+],
+"prompt": [
+"PROMPT"
+]
+},
+"optional": {
+"codec": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"hidden": true,
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 18.0,
+"max": 51.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible H.264 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "h264"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 24.0,
+"max": 63.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "av1"
+},
+{
+"inputs": {
+"required": {}
+},
+"key": "prores"
+}
+],
+"tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ."
+}
+]
+},
+"required": {
+"filename_prefix": [
+"STRING",
+{
+"default": "video/ComfyUI",
+"multiline": false,
+"tooltip": "The prefix for the file to save. This may include formatting information such as %date:yyyy-MM-dd% or %Empty Latent Image.width% to include values from nodes."
+}
+],
+"format": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"options": [
+{
+"inputs": {
+"required": {
+"codec": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 18.0,
+"max": 51.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible H.264 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "h264"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 24.0,
+"max": 63.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "av1"
+},
+{
+"inputs": {
+"required": {}
+},
+"key": "prores"
+}
+],
+"tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ."
+}
+]
+}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"codec": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 18.0,
+"max": 51.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible H.264 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "h264"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 24.0,
+"max": 63.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "av1"
+}
+],
+"tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ."
+}
+]
+}
+},
+"key": "mp4"
+},
+{
+"inputs": {
+"required": {
+"codec": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 18.0,
+"max": 51.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible H.264 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "h264"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 24.0,
+"max": 63.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "av1"
+},
+{
+"inputs": {
+"required": {}
+},
+"key": "prores"
+}
+],
+"tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ."
+}
+]
+}
+},
+"key": "mkv"
+},
+{
+"inputs": {
+"required": {
+"codec": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"optional": {
+"encoding": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"display_name": "encoding mode",
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "auto"
+},
+{
+"inputs": {
+"required": {
+"crf": [
+"FLOAT",
+{
+"default": 24.0,
+"max": 63.0,
+"min": 0.0,
+"step": 1.0,
+"tooltip": "Lower values produce higher quality and larger files."
+}
+]
+}
+},
+"key": "re-encode"
+}
+],
+"tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options."
+}
+]
+},
+"required": {}
+},
+"key": "av1"
+}
+],
+"tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ."
+}
+]
+}
+},
+"key": "webm"
+},
+{
+"inputs": {
+"required": {
+"codec": [
+"COMFY_DYNAMICCOMBO_V3",
+{
+"options": [
+{
+"inputs": {
+"required": {}
+},
+"key": "prores"
+}
+],
+"tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ."
+}
+]
+}
+},
+"key": "mov"
+}
+],
+"tooltip": "Auto uses MOV for ProRes, WebM for AV1, and MP4 otherwise."
+}
+],
+"video": [
+"VIDEO",
+{
+"tooltip": "The video to save."
+}
+]
+}
+},
+"input_order": {
+"hidden": [
+"prompt",
+"extra_pnginfo"
+],
+"optional": [
+"codec"
+],
+"required": [
+"video",
+"filename_prefix",
+"format"
+]
+},
+"is_input_list": false,
+"name": "SaveVideo",
+"output": [
+"VIDEO"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"video"
+],
+"output_node": true,
+"output_tooltips": [
+"The input video, unchanged."
+],
+"python_module": ".",
+"search_aliases": [
+"export video"
+]
+},
+"SceneH3ShotPins": {
+"category": "scene_ai",
+"description": "",
+"display_name": "H3 shot keyframes at cut frames (Scene.ai)",
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"shot_1": [
+"IMAGE"
+],
+"shot_2": [
+"IMAGE"
+],
+"shot_3": [
+"IMAGE"
+],
+"shot_4": [
+"IMAGE"
+],
+"shot_5": [
+"IMAGE"
+],
+"shot_6": [
+"IMAGE"
+]
+},
+"required": {
+"cut_frames": [
+"STRING",
+{
+"default": "",
+"tooltip": "Frame numbers where shots 2, 3, ... start, e.g. '48, 84, 156'. Empty = no pins."
+}
+],
+"latent": [
+"LATENT"
+],
+"positive": [
+"CONDITIONING"
+],
+"vae": [
+"VAE"
+]
+}
+},
+"input_order": {
+"optional": [
+"shot_1",
+"shot_2",
+"shot_3",
+"shot_4",
+"shot_5",
+"shot_6"
+],
+"required": [
+"positive",
+"latent",
+"vae",
+"cut_frames"
+]
+},
+"is_input_list": false,
+"name": "SceneH3ShotPins",
+"output": [
+"CONDITIONING"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"positive"
+],
+"output_node": false,
+"python_module": "comfyui_scene_ai_nodes",
+"search_aliases": []
+},
+"SeedVR2LoadDiTModel": {
+"api_node": false,
+"category": "SEEDVR2",
+"deprecated": false,
+"description": "Load and configure SeedVR2 DiT (Diffusion Transformer) model for video upscaling. Supports BlockSwap memory optimization for low VRAM systems, model caching for batch processing, multi-GPU offloading, and torch.compile acceleration. \n\nConnect to Video Upscaler node.",
+"dev_only": false,
+"display_name": "SeedVR2 (Down)Load DiT Model",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"attention_mode": [
+"COMBO",
+{
+"default": "sdpa",
+"multiselect": false,
+"options": [
+"sdpa",
+"flash_attn_2",
+"flash_attn_3",
+"sageattn_2",
+"sageattn_3"
+],
+"tooltip": "Attention computation backend:\n\u2022 sdpa: PyTorch scaled_dot_product_attention (default, stable, always available)\n\u2022 flash_attn_2: Flash Attention 2 (Ampere+, requires flash-attn package)\n\u2022 flash_attn_3: Flash Attention 3 (Hopper+, requires flash-attn with FA3 support)\n\u2022 sageattn_2: SageAttention 2 (requires sageattention package)\n\u2022 sageattn_3: SageAttention 3 (Blackwell/RTX 50xx only, requires sageattn3 package)\n\nSDPA is recommended - stable and works everywhere.\nFlash Attention and SageAttention provide speedup through optimized CUDA kernels on compatible GPUs."
+}
+],
+"blocks_to_swap": [
+"INT",
+{
+"default": 0,
+"max": 36,
+"min": 0,
+"step": 1,
+"tooltip": "Number of transformer blocks to swap between devices for VRAM optimization.\n\u2022 0: Disabled (default)\n\u2022 3B model: 0-32 blocks\n\u2022 7B model: 0-36 blocks\n\nRequires offload_device to be set and different from device.\nNot available on macOS (unified memory architecture)."
+}
+],
+"cache_model": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Keep DiT model loaded on offload_device between workflow runs.\nUseful for batch processing to avoid repeated loading.\nRequires offload_device to be set."
+}
+],
+"offload_device": [
+"COMBO",
+{
+"default": "none",
+"multiselect": false,
+"options": [
+"none",
+"cpu",
+"cuda:0"
+],
+"tooltip": "Device to offload DiT model when not actively processing.\n\u2022 'none': Keep model on inference device (default, fastest)\n\u2022 'cpu': Offload to system RAM (reduces VRAM usage)\n\u2022 'cuda:X': Offload to another GPU (good balance if available)\n\nRequired for BlockSwap (blocks_to_swap or swap_io_components)."
+}
+],
+"swap_io_components": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Offload input/output embeddings and normalization layers to reduce VRAM.\nRequires offload_device to be set and different from device.\nNot available on macOS (unified memory architecture)."
+}
+],
+"torch_compile_args": [
+"TORCH_COMPILE_ARGS",
+{
+"tooltip": "Optional torch.compile optimization settings from SeedVR2 Torch Compile Settings node.\nProvides 20-40% speedup with compatible PyTorch 2.0+ and Triton installation."
+}
+]
+},
+"required": {
+"device": [
+"COMBO",
+{
+"default": "cuda:0",
+"multiselect": false,
+"options": [
+"cuda:0"
+],
+"tooltip": "GPU device for DiT model inference (upscaling phase)"
+}
+],
+"model": [
+"COMBO",
+{
+"default": "seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+"multiselect": false,
+"options": [
+"seedvr2_ema_3b-Q4_K_M.gguf",
+"seedvr2_ema_3b-Q8_0.gguf",
+"seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+"seedvr2_ema_3b_fp16.safetensors",
+"seedvr2_ema_7b-Q4_K_M.gguf",
+"seedvr2_ema_7b_fp8_e4m3fn_mixed_block35_fp16.safetensors",
+"seedvr2_ema_7b_fp16.safetensors",
+"seedvr2_ema_7b_sharp-Q4_K_M.gguf",
+"seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors",
+"seedvr2_ema_7b_sharp_fp16.safetensors"
+],
+"tooltip": "DiT (Diffusion Transformer) model for video upscaling.\nModels automatically download on first use.\nAdditional models can be added to the ComfyUI models folder."
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"blocks_to_swap",
+"swap_io_components",
+"offload_device",
+"cache_model",
+"attention_mode",
+"torch_compile_args"
+],
+"required": [
+"model",
+"device"
+]
+},
+"is_input_list": false,
+"name": "SeedVR2LoadDiTModel",
+"output": [
+"SEEDVR2_DIT"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"SEEDVR2_DIT"
+],
+"output_node": false,
+"output_tooltips": [
+"DiT model configuration containing model path, device settings, BlockSwap parameters, and compilation options. Connect to Video Upscaler node."
+],
+"python_module": "."
+},
+"SeedVR2LoadVAEModel": {
+"api_node": false,
+"category": "SEEDVR2",
+"deprecated": false,
+"description": "Load and configure SeedVR2 VAE (Variational Autoencoder) for encoding/decoding video frames to/from latent space. Supports tiled processing to handle high resolutions on limited VRAM, model caching, multi-GPU offloading, and torch.compile acceleration. \n\nConnect to Video Upscaler node.",
+"dev_only": false,
+"display_name": "SeedVR2 (Down)Load VAE Model",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"cache_model": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Keep VAE model loaded on offload_device between workflow runs.\nUseful for batch processing to avoid repeated loading.\nRequires offload_device to be set."
+}
+],
+"decode_tile_overlap": [
+"INT",
+{
+"default": 128,
+"min": 0,
+"step": 32,
+"tooltip": "Pixel overlap between decoding tiles (default: 128).\nReduces visible seams between tiles through blending.\nHigher values improve quality but slow processing.\nOnly used when decode_tiled is enabled."
+}
+],
+"decode_tile_size": [
+"INT",
+{
+"default": 1024,
+"min": 64,
+"step": 32,
+"tooltip": "Decoding tile size in pixels (default: 1024).\nApplied to both height and width.\nLower values reduce VRAM usage but may increase processing time.\nOnly used when decode_tiled is enabled."
+}
+],
+"decode_tiled": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Enable tiled decoding to reduce VRAM usage during the decoding phase"
+}
+],
+"encode_tile_overlap": [
+"INT",
+{
+"default": 128,
+"min": 0,
+"step": 32,
+"tooltip": "Pixel overlap between encoding tiles (default: 128).\nReduces visible seams between tiles through blending.\nHigher values improve quality but slow processing.\nOnly used when encode_tiled is enabled."
+}
+],
+"encode_tile_size": [
+"INT",
+{
+"default": 1024,
+"min": 64,
+"step": 32,
+"tooltip": "Encoding tile size in pixels (default: 1024).\nApplied to both height and width.\nLower values reduce VRAM usage but may increase processing time.\nOnly used when encode_tiled is enabled."
+}
+],
+"encode_tiled": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Enable tiled encoding to reduce VRAM usage during the encoding phase"
+}
+],
+"offload_device": [
+"COMBO",
+{
+"default": "none",
+"multiselect": false,
+"options": [
+"none",
+"cpu",
+"cuda:0"
+],
+"tooltip": "Device to offload VAE model when not actively processing.\n\u2022 'none': Keep model on inference device (default, fastest)\n\u2022 'cpu': Offload to system RAM (reduces VRAM usage)\n\u2022 'cuda:X': Offload to another GPU (good balance if available)"
+}
+],
+"tile_debug": [
+"COMBO",
+{
+"default": "false",
+"multiselect": false,
+"options": [
+"false",
+"encode",
+"decode"
+],
+"tooltip": "Tile debug visualization mode:\n\u2022 'false': No visualization overlay (default)\n\u2022 'encode': Show encoding tile boundaries\n\u2022 'decode': Show decoding tile boundaries\n\nOnly works when respective tiling is enabled."
+}
+],
+"torch_compile_args": [
+"TORCH_COMPILE_ARGS",
+{
+"tooltip": "Optional torch.compile optimization settings from SeedVR2 Torch Compile Settings node.\nProvides 15-25% speedup with compatible PyTorch 2.0+ and Triton installation."
+}
+]
+},
+"required": {
+"device": [
+"COMBO",
+{
+"default": "cuda:0",
+"multiselect": false,
+"options": [
+"cuda:0"
+],
+"tooltip": "GPU device for VAE model inference (encoding/decoding phases)"
+}
+],
+"model": [
+"COMBO",
+{
+"default": "ema_vae_fp16.safetensors",
+"multiselect": false,
+"options": [
+"ema_vae_fp16.safetensors"
+],
+"tooltip": "VAE (Variational Autoencoder) model for encoding/decoding.\nModels automatically download on first use.\nAdditional models can be added to the ComfyUI models folder."
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"encode_tiled",
+"encode_tile_size",
+"encode_tile_overlap",
+"decode_tiled",
+"decode_tile_size",
+"decode_tile_overlap",
+"tile_debug",
+"offload_device",
+"cache_model",
+"torch_compile_args"
+],
+"required": [
+"model",
+"device"
+]
+},
+"is_input_list": false,
+"name": "SeedVR2LoadVAEModel",
+"output": [
+"SEEDVR2_VAE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"SEEDVR2_VAE"
+],
+"output_node": false,
+"output_tooltips": [
+"VAE model configuration containing model path, device settings, tiling parameters, and compilation options. Connect to Video Upscaler node."
+],
+"python_module": "."
+},
+"SeedVR2VideoUpscaler": {
+"api_node": false,
+"category": "SEEDVR2",
+"deprecated": false,
+"description": "SeedVR2 main upscaling node: processes video frames using DiT and VAE models with diffusion-based enhancement. Handles RGB/RGBA formats, maintains temporal consistency across frames, applies color correction, and manages VRAM through intelligent tensor offloading. \n\nRequires DiT and VAE model configurations.",
+"dev_only": false,
+"display_name": "SeedVR2 Video Upscaler (v2.5.24)",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"enable_debug": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Enable detailed debug logging (default: False).\nShows memory usage, timing information, and processing details.\nUseful for troubleshooting errors and performance issues."
+}
+],
+"input_noise_scale": [
+"FLOAT",
+{
+"default": 0.0,
+"max": 1.0,
+"min": 0.0,
+"step": 0.001,
+"tooltip": "Input noise injection scale (default: 0.0, disabled).\nAdds controlled variation to input images before encoding.\nRange: 0.0 (no noise) to 1.0 (maximum noise).\nCan help with certain types of artifacts."
+}
+],
+"latent_noise_scale": [
+"FLOAT",
+{
+"default": 0.0,
+"max": 1.0,
+"min": 0.0,
+"step": 0.001,
+"tooltip": "Latent space noise injection scale (default: 0.0, disabled).\nAdds controlled variation during the diffusion process.\nRange: 0.0 (no noise) to 1.0 (maximum noise).\nCan soften details if input_noise_scale doesn't help."
+}
+],
+"offload_device": [
+"COMBO",
+{
+"default": "cpu",
+"multiselect": false,
+"options": [
+"none",
+"cpu",
+"cuda:0"
+],
+"tooltip": "Device for storing intermediate tensors between processing phases (default: cpu).\n\u2022 'none': Keep all tensors on inference device (fastest but highest VRAM usage)\n\u2022 'cpu': Offload to system RAM (recommended for long videos, slower transfers)\n\u2022 'cuda:X': Offload to another GPU (good balance if available, faster than CPU)"
+}
+],
+"prepend_frames": [
+"INT",
+{
+"default": 0,
+"max": 32,
+"min": 0,
+"step": 1,
+"tooltip": "Number of frames to prepend (reversed from start) before processing (default: 0).\nHelps reduce artifacts at video beginning.\nPrepended frames are automatically removed from final output."
+}
+],
+"temporal_overlap": [
+"INT",
+{
+"default": 0,
+"max": 16,
+"min": 0,
+"step": 1,
+"tooltip": "Overlapping frames between consecutive batches (default: 0, disabled).\nImproves temporal consistency across batch boundaries through blending.\nValues 1-4 work well for most content."
+}
+]
+},
+"required": {
+"batch_size": [
+"INT",
+{
+"default": 5,
+"max": 16384,
+"min": 1,
+"step": 4,
+"tooltip": "Number of frames processed together per batch (default: 5).\nMust follow pattern 4n+1: 1, 5, 9, 13, 17, 21, ...\n\n\u2022 Higher values: Better temporal consistency and faster processing\n\u2022 Lower values: Reduced VRAM usage\n\nIdeally match to shot length for best quality."
+}
+],
+"color_correction": [
+"COMBO",
+{
+"default": "lab",
+"multiselect": false,
+"options": [
+"lab",
+"wavelet",
+"wavelet_adaptive",
+"hsv",
+"adain",
+"none"
+],
+"tooltip": "Corrects color shifts in upscaled output to match original input (default: lab).\nThe upscaling process may alter colors; this applies color grading to restore them.\n\n\u2022 lab: Perceptual color matching with detail preservation (recommended)\n\u2022 wavelet: Frequency-based natural colors, preserves fine details\n\u2022 wavelet_adaptive: Wavelet base with targeted saturation correction\n\u2022 hsv: Hue-conditional saturation matching\n\u2022 adain: Statistical style transfer approach\n\u2022 none: No color correction applied"
+}
+],
+"dit": [
+"SEEDVR2_DIT",
+{
+"tooltip": "DiT model configuration from SeedVR2 (Down)Load DiT Model node"
+}
+],
+"image": [
+"IMAGE",
+{
+"tooltip": "Input video frames as image batch.\nAccepts both RGB (3-channel) and RGBA (4-channel) formats.\nOutput format will match input format."
+}
+],
+"max_resolution": [
+"INT",
+{
+"default": 0,
+"max": 16384,
+"min": 0,
+"step": 2,
+"tooltip": "Maximum resolution limit for any dimension (default: 0, no limit).\nIf any edge exceeds this after applying resolution,\nboth dimensions are scaled down proportionally.\nUseful to prevent excessive VRAM usage on extreme aspect ratios."
+}
+],
+"resolution": [
+"INT",
+{
+"default": 1080,
+"max": 16384,
+"min": 16,
+"step": 2,
+"tooltip": "Target resolution for the shortest edge in pixels (default: 1080).\nAutomatically maintains aspect ratio of input.\nEven values required for optimal processing."
+}
+],
+"seed": [
+"INT",
+{
+"default": 42,
+"max": 4294967295,
+"min": 0,
+"step": 1,
+"tooltip": "Random seed for reproducible generation (default: 42).\nSame seed with same inputs produces identical output."
+}
+],
+"uniform_batch_size": [
+"BOOLEAN",
+{
+"default": false,
+"tooltip": "Pad final batch to match batch_size (default: False).\nPrevents temporal artifacts caused by small final batch.\nAdd extra compute but recommended for optimal quality."
+}
+],
+"vae": [
+"SEEDVR2_VAE",
+{
+"tooltip": "VAE model configuration from SeedVR2 (Down)Load VAE Model node"
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"temporal_overlap",
+"prepend_frames",
+"input_noise_scale",
+"latent_noise_scale",
+"offload_device",
+"enable_debug"
+],
+"required": [
+"image",
+"dit",
+"vae",
+"seed",
+"resolution",
+"max_resolution",
+"batch_size",
+"uniform_batch_size",
+"color_correction"
+]
+},
+"is_input_list": false,
+"name": "SeedVR2VideoUpscaler",
+"output": [
+"IMAGE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"IMAGE"
+],
+"output_node": false,
+"output_tooltips": [
+"Upscaled video frames with color correction applied. Format (RGB/RGBA) matches input. Range [0, 1] normalized for ComfyUI compatibility."
+],
+"python_module": "."
+},
+"StringConcatenate": {
+"api_node": false,
+"category": "text",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Concatenate Text",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"delimiter": [
+"STRING",
+{
+"default": "",
+"multiline": false
+}
+],
+"string_a": [
+"STRING",
+{
+"multiline": true
+}
+],
+"string_b": [
+"STRING",
+{
+"multiline": true
+}
+]
+}
+},
+"input_order": {
+"required": [
+"string_a",
+"string_b",
+"delimiter"
+]
+},
+"is_input_list": false,
+"name": "StringConcatenate",
+"output": [
+"STRING"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"STRING"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"concatenate",
+"text concat",
+"join text",
+"merge text",
+"combine strings",
+"string concat",
+"append text",
+"combine text"
+]
+},
+"TextEncodeQwenImageEditPlus": {
+"api_node": false,
+"category": "model/conditioning/qwen image",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "Text Encode Qwen Image Edit Plus",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"optional": {
+"image1": [
+"IMAGE",
+{}
+],
+"image2": [
+"IMAGE",
+{}
+],
+"image3": [
+"IMAGE",
+{}
+],
+"vae": [
+"VAE",
+{}
+]
+},
+"required": {
+"clip": [
+"CLIP",
+{}
+],
+"prompt": [
+"STRING",
+{
+"dynamicPrompts": true,
+"multiline": true
+}
+]
+}
+},
+"input_order": {
+"optional": [
+"vae",
+"image1",
+"image2",
+"image3"
+],
+"required": [
+"clip",
+"prompt"
+]
+},
+"is_input_list": false,
+"name": "TextEncodeQwenImageEditPlus",
+"output": [
+"CONDITIONING"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"CONDITIONING"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": "."
+},
+"TrimAudioDuration": {
+"api_node": false,
+"category": "audio",
+"deprecated": false,
+"description": "Trim audio tensor into chosen time range.",
+"dev_only": false,
+"display_name": "Trim Audio Duration",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"audio": [
+"AUDIO",
+{}
+],
+"duration": [
+"FLOAT",
+{
+"default": 60.0,
+"min": 0.0,
+"step": 0.01,
+"tooltip": "Duration in seconds"
+}
+],
+"start_index": [
+"FLOAT",
+{
+"default": 0.0,
+"max": 18446744073709551615,
+"min": -18446744073709551615,
+"step": 0.01,
+"tooltip": "Start time in seconds, can be negative to count from the end (supports sub-seconds)."
+}
+]
+}
+},
+"input_order": {
+"required": [
+"audio",
+"start_index",
+"duration"
+]
+},
+"is_input_list": false,
+"name": "TrimAudioDuration",
+"output": [
+"AUDIO"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"AUDIO"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"cut audio",
+"audio clip",
+"shorten audio"
+]
+},
+"UNETLoader": {
+"category": "advanced/loaders",
+"description": "",
+"display_name": "Load Diffusion Model",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"unet_name": [
+[
+"Wan2_1-I2V-14B-480p_fp8_e4m3fn_scaled_KJ.safetensors",
+"flux-2-klein-9b-fp8.safetensors",
+"flux2_dev_fp8mixed.safetensors",
+"flux3-image-klein-bf16.safetensors",
+"hunyuanimage2.1_fp8_e4m3fn.safetensors",
+"krea2_turbo_int8_convrot.safetensors",
+"ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+"magi2_preview_int8_convrot-00001-of-00003.safetensors",
+"magi2_preview_int8_convrot-00002-of-00003.safetensors",
+"magi2_preview_int8_convrot-00003-of-00003.safetensors",
+"magi2_preview_int8_convrot.safetensors.index.json",
+"magi2_refiner_int8_convrot.safetensors",
+"minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+"minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+"minimax_music3_dit_fp16.safetensors",
+"qwen_image_2.1_int8_convrot.safetensors",
+"qwen_image_edit_2511_fp8mixed.safetensors",
+"seedvr2_3b_int8_convrot.safetensors",
+"wan2.1_vace_14B_fp16.safetensors",
+"wan2.2_fun_control_high_noise_14B_fp8_scaled.safetensors",
+"wan2.2_fun_control_low_noise_14B_fp8_scaled.safetensors",
+"wan2.2_fun_vace_high_noise_14B_fp8_scaled.safetensors",
+"wan2.2_fun_vace_low_noise_14B_fp8_scaled.safetensors",
+"wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+"wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+"wan2.2_s2v_14B_fp8_scaled.safetensors",
+"wan_animate_2_distill_int8_convrot.safetensors",
+"wan_animate_2_int8_convrot.safetensors"
+]
+],
+"weight_dtype": [
+[
+"default",
+"fp8_e4m3fn",
+"fp8_e5m2",
+"fp8_e4m3fn_fast"
+],
+{
+"advanced": true
+}
+]
+}
+},
+"input_order": {
+"required": [
+"unet_name",
+"weight_dtype"
+]
+},
+"is_input_list": false,
+"name": "UNETLoader",
+"output": [
+"MODEL"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"MODEL"
+],
+"output_node": false,
+"python_module": "comfy.nodes.base_nodes",
+"search_aliases": []
+},
+"VAEDecode": {
+"category": "model/latent",
+"description": "Decodes latent images back into pixel space images.",
+"display_name": "VAE Decode",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"samples": [
+"LATENT",
+{
+"tooltip": "The latent to be decoded."
+}
+],
+"vae": [
+"VAE",
+{
+"tooltip": "The VAE model used for decoding the latent."
+}
+]
+}
+},
+"input_order": {
+"required": [
+"samples",
+"vae"
+]
+},
+"is_input_list": false,
+"name": "VAEDecode",
+"output": [
+"IMAGE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"IMAGE"
+],
+"output_node": false,
+"output_tooltips": [
+"The decoded image."
+],
+"python_module": "comfy.nodes.base_nodes",
+"search_aliases": [
+"decode",
+"decode latent",
+"latent to image",
+"render latent"
+]
+},
+"VAEDecodeAudio": {
+"api_node": false,
+"category": "model/latent",
+"deprecated": false,
+"description": "",
+"dev_only": false,
+"display_name": "VAE Decode Audio",
+"experimental": false,
+"has_intermediate_output": false,
+"input": {
+"required": {
+"samples": [
+"LATENT",
+{}
+],
+"vae": [
+"VAE",
+{}
+]
+}
+},
+"input_order": {
+"required": [
+"samples",
+"vae"
+]
+},
+"is_input_list": false,
+"name": "VAEDecodeAudio",
+"output": [
+"AUDIO"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"AUDIO"
+],
+"output_node": false,
+"output_tooltips": [
+""
+],
+"python_module": ".",
+"search_aliases": [
+"latent to audio"
+]
+},
+"VAELoader": {
+"category": "model/loaders",
+"description": "",
+"display_name": "Load VAE",
+"has_intermediate_output": false,
+"input": {
+"required": {
+"vae_name": [
+[
+"Wan2_1_VAE_bf16.safetensors",
+"flux2-vae.safetensors",
+"full_encoder_small_decoder.safetensors",
+"hunyuan_image_2.1_vae_fp16.safetensors",
+"ltx-2.5-audio-vae-bf16.safetensors",
+"ltx-2.5-video-vae-bf16.safetensors",
+"magi2_turbo_vae.safetensors",
+"magi2_wan2.2_vae_fp32.safetensors",
+"minimax_h3_audio_vae_fp32.safetensors",
+"minimax_h3_video_vae_fp16.safetensors",
+"minimax_h3_video_vae_int8_convrot.safetensors",
+"minimax_music3_dav.safetensors",
+"qwen_image_2.1_vae_bf16.safetensors",
+"qwen_image_vae.safetensors",
+"seedvr2_ema_vae_fp16.safetensors",
+"wan_2.1_vae.safetensors",
+"taef1",
+"taesd",
+"taesdxl",
+"pixel_space"
+]
+]
+}
+},
+"input_order": {
+"required": [
+"vae_name"
+]
+},
+"is_input_list": false,
+"name": "VAELoader",
+"output": [
+"VAE"
+],
+"output_is_list": [
+false
+],
+"output_name": [
+"VAE"
+],
+"output_node": false,
+"python_module": "comfy.nodes.base_nodes",
+"search_aliases": []
+}
+}

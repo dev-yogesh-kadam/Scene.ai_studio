@@ -28,19 +28,29 @@ restart). Changed in the console through `GET/PUT /api/admin/guardrails` (hook, 
 | `guard_plan_max` | 0 (none) | 0–10,000,000 credits | Credits one plan may reserve at approval (users; admins exempt) |
 | `guard_run_max` | 0 (none) | 0–10,000,000 credits | Credits the renders of one run may cost together, less refunds |
 | `guard_job_seconds` | 3600 | 10–86,400 s | The longest result one job is priced for |
-| `guard_sessions_per_user` | 3 | 1–50 | Live Claude sessions one user may hold, of `claude.LIVE` = 6 |
+| `guard_sessions_per_user` | 3 | 1–50 | Live Claude sessions one user may hold, of `claude.LIVE` = 10 |
 | `guard_tool_calls` | 200 | 5–5,000 | Tool calls while answering one message |
 | `guard_turn_seconds` | 3600 | 60–86,400 s | The longest one message to a live session may take |
-| `daily_cap` (credits.py) | 0 (none) | per user too (`users.daily_cap`) | Credits one user may spend in 24 h |
+| `guard_pictures_call` | 8 | 1–20 | Pictures the agent is given to see in one tool's result (`sight.py`: look's `see`, a render's stills and sheets); past it, it is told so in words |
+| `guard_pictures_message` | 40 | 1–200 | Pictures the agent is given to see while answering one message |
+| A module's and a project's credit limit (Task 14) | No limit | per module (`projects.credit_limit`, a project's own canvas too), per project (`projects.project_limit`), for new modules (`projects.new_module_limit`) | Credits a module, or a whole project, may use over all time by everybody; 0 is a real limit; it stops the Owner and Studio admins too; set only by the organization's Owner and Admins |
+| Daily and monthly limits (Task 5) | No limit (a new organization) | per role (`organizations.member_day` ...) and per person (`organization_members.day_rule`) | Credits a person may use in an organization in a calendar day and month (`settings.time_zone`); 0 is a real limit; the Owner has none; Studio admins are not exempt. The old `daily_cap` (24 h, per user) is gone |
 | `moderation_words`, `moderation_mode` | `[]`, off | off / flag / refuse | Words the studio does not make |
 | `creative_big_job_credits` | 600 | 0–10,000,000 credits (0: by shots alone) | A plan priced above this is a big job: the brief, the concept, the stills first, the automatic second opinion ([creative-director.md](creative-director.md)) |
 | `content_check_mode` | warn | off / warn / block (a choice, `guardrails.CHOICES`) | What the content check does with a plan it flags (section 4) |
 | `creative_auto_review` | on | on / off (a choice) | The automatic second opinion of a big job's plan and of a long run's shot plan; the studio pays for it, never the user ([creative-director.md](creative-director.md)) |
 
+Sharing (config.json and per video, 25 December 2026): `share_days` (30; 0 turns public links off) is the default
+length of a public link, which may last only 7, 30 or 90 days (`api/shares.DAY_CHOICES`, never "for ever"); per video,
+`generations.allow_download` (on) lets people outside the project download it, and `shares.show_prompt` (off) lets its
+public page show the prompt and model. Only creators and above change them; the server checks each one
+(`test_video_links.py`).
+
 Fixed in code: `guardrails.MIN_SECONDS` = 1 (shortest priced length), `guardrails.TOOL_SECONDS` (per-tool time,
 default 960 s, `web_fetch` 90 s, state and memory tools 60 s), `guardrails.MALFORMED_RETRIES` = 1,
-`agent.TOOL_RESULT` = 8,000 / `SKILL_RESULT` = 40,000 characters, `agent.TOOL_ROUNDS` = 6 / `RUN_ROUNDS` = 40,
-`agent.FIX_ROUNDS` = 2, `agent.MAX_STEPS` = 12, `agent.MAX_VARIATIONS` = 4, `workflows.MAX_CLIPS` = 8, plans at most
+`agent.TOOL_RESULT` = 8,000 / `SKILL_RESULT` = 40,000 characters, `agent.TOOL_ROUNDS` = 6 / `MOTION_ROUNDS` = 24
+(a motion skill in use, or a message that asks for motion graphics) / `RUN_ROUNDS` = 40 (a long run), `agent.BUILD_SECONDS`
+= 900 (one page writer's call, inside page_build's 960), `sight.LONG_SIDE` = 1568 px (a picture the agent sees), `agent.FIX_ROUNDS` = 2, `agent.MAX_STEPS` = 12, `agent.MAX_VARIATIONS` = 4, `workflows.MAX_CLIPS` = 8, plans at most
 200 steps, `ffjob` limits (10 inputs, 5 sidecars, 4 outputs, 30–600 s).
 
 ## 1. The model only proposes; the server checks and prices
@@ -60,7 +70,10 @@ default 960 s, `web_fetch` 90 s, state and memory tools 60 s), `guardrails.MALFO
 
 | Guardrail | Where | Test | Status |
 |---|---|---|---|
-| Daily cap per user | `credits.cap_problem` (Database area fixes its race) | existing credit tests | live |
+| Daily and monthly limits, the organization's balance | `credits.Credits.charge` / `check` (one transaction, rows locked member → organization) | `test_org_credits.py` | live |
+| A module's and a project's credit limit (Task 14) | `credits.Credits._fits` → `module_limits.fits` (rows locked member → module → project → organization) | `test_module_limits.py` | live |
+| A raise of a limit asked for and allowed (Task 6) | `limit_requests.decide` (members' rows, then the request's, locked; one decision), counted by `credits.limits_of` only until the next midnight or the 1st | `test_limit_requests.py` | live |
+| **Paid APIs locked**: a send to OpenRouter / ElevenLabs (any adapter `paid_api`) or Claude on an API key needs a saved payer (organization on, person still in it, price above 0) | `payer.job_problem` in `jobs.paid_lock` (each `attempt`), `payer.install` → `claude.guarded` | `test_no_paid_call_is_sent_for_...`, `test_claude_on_an_api_key_needs_a_saved_payer` | hook |
 | Per-plan maximum, at approval (and the stop) | `guardrails.plan_problem`, hook in `plans.PlanRunner.approve` after pricing | `test_a_plan_over_the_plan_limit_is_not_approved`, `test_the_plan_limit_holds_users_and_not_admins` | hook |
 | Per-run maximum for long runs (a plan's steps are left to the plan limit) | `guardrails.run_problem(db, user_id, run, amount)`, hook in `studio.create_job` after `settings["run_of"]` | `test_the_run_limit_counts_what_a_run_spent_less_its_refunds`, `test_a_run_over_its_limit_is_refused_at_generate` | hook |
 | **The stop (kill switch)**: no new agent turns, no new jobs (their credits given back), waiting renders do not start, running plans fail at their next step and give back the rest; no restart | `guardrails.stopped/set_stop/refuse_if_stopped/turn_check`; hooks in `jobs.JobManager.add` + `paused()`, `workspace.agent_plan`, `plans.approve`, and the console route | `test_the_stop_is_kept_...`, `test_the_stop_refuses_new_renders_...`, `test_the_stop_refuses_new_agent_turns`, `test_the_console_flips_the_stop_...` | hook |
@@ -72,8 +85,8 @@ turns and waiting renders go on, and an admin's test run passes; the stop stops 
 
 | Guardrail | Where | Test | Status |
 |---|---|---|---|
-| Max model turns per message: `rounds + 2` (6 or 40 rounds), then `FINISH_NOW` | `agent.ask_with_tools`, `claude.converse` | existing (`test_agent_*`) | live |
-| Max tool calls per message (`guard_tool_calls`) and a time per tool (`TOOL_SECONDS`) | `guardrails.run_tool`, hook in `claude._handlers.run` | `test_a_tool_call_past_the_limit_or_its_time_is_stopped`, `test_every_tool_..._how_long_it_may_take` | hook |
+| Max model turns per message: `rounds + 2` (6, 24 or 40 rounds), then `FINISH_NOW` | `agent.ask_with_tools`, `claude.converse` | existing (`test_agent_*`) | live |
+| Max tool calls per message (`guard_tool_calls`) and a time per tool (`TOOL_SECONDS`) | `steps.Steps.wrap` on the agent's tools dict (refused before the tool starts, cancelled at its time, both shown as a failed step); `guardrails.run_tool` for an unwrapped tool, hook in `claude._handlers.run` | `test_a_tool_call_past_the_limit_or_its_time_is_stopped`, `test_every_tool_..._how_long_it_may_take` | hook |
 | A tool's result never passes its size, JSON stays JSON | `agent.fit_result` (applied in `claude._handlers` to every tool) | `test_a_tool_result_never_passes_its_size` | live |
 | A cut outside text keeps its frame and note | `agent.fit_result` (hook: cut inside the frame) | `test_cutting_a_long_outside_text_keeps_its_frame` | hook |
 | A silent turn is stopped: Claude Code quiet for `claude_timeout` while no tool runs (hard/agent's watchdog, `claude._next`); `guard_turn_seconds` is kept as an outer cap on a whole message, not wired (proposal) | `claude._turn` / `_next` | hard/agent's tests | live (watchdog) |
@@ -124,3 +137,15 @@ another). Inside a long skill's run they run too, with the brief, concept and re
 They are gathered by `guardrails.quality_hints` and given by the `finishing` check in `api/workspace.py`
 (`creative`); `test_the_quality_gates_are_one_hint_once_and_never_a_block` drives the route. The console's Checks card
 lists them ("Quality gates") beside the content check.
+
+## 7. Organizations (25 December 2026)
+
+- Paid work starts only in an organization's project, by someone who is a creator or more there
+  (`sharing.require_making`): an older project, a guest, or someone who left is refused before anything is priced or
+  charged. Work started outside a project goes into the person's Quick creations of an organization they are in.
+- A running plan of someone who left stops before its next step (`plans._may_go_on`); their running agent turns stop.
+- Making organizations (10 a day per person) and an organization's invites (50 a day) are limited, counted in the
+  database.
+- Task 5 (migration 0040): one balance per organization, daily and monthly limits per person inside it, checked with
+  the balance in the charge's own transaction; refunds to the saved payer on the day of the charge; the lock on paid
+  APIs (payer.py); a Studio admin turns an organization off (waiting work stops before its next paid call).

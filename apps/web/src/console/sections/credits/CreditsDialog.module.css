@@ -10,5 +10,58 @@
   margin-top: 16px;
 }
 .balance b {
-  font: 500 18px/1.2 var(--sans);
+  font: var(--t-title2);
+}
+
+/* Task 29 Fix 7: the organization's current plan, and "From a plan": one line per active plan, its name, price and
+   credits. Tokens only. */
+.current-plan {
+  margin: 0 0 var(--sp-3);
+  overflow-wrap: anywhere;
+}
+.plan-choices {
+  display: grid;
+  gap: var(--sp-2);
+}
+.plan-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--field);
+  cursor: pointer;
+}
+.plan-choice:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.plan-choice b {
+  overflow-wrap: anywhere;
+}
+.plan-choice-credits {
+  font-variant-numeric: tabular-nums;
+}
+/* the Amount filled from a plan: read only, and looking it (no field background, muted words, a dashed edge);
+   [readonly] so it outweighs base.css's input[type='text'] */
+input.amount-fixed[readonly],
+input.amount-fixed[readonly]:hover {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+}
+.plan-effect {
+  margin: var(--sp-2) 0 0;
+}
+@media (max-width: 480px) {
+  .plan-choice {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .plan-choice > :nth-child(4) {
+    grid-column: 2 / -1;
+  }
 }

@@ -75,7 +75,7 @@ def test_film_operations_are_checked_before_anything_is_queued(client):
 
 
 def test_a_providers_transcript_is_filed_as_text():
-    """A transcript On this PC makes (transcript.json and its subtitles) is filed as text, its voice as audio: by the
+    """A transcript a provider makes (transcript.json and its subtitles) is filed as text, its voice as audio: by the
     output's type when the provider says, else by its file's ending."""
     outputs = [{"name": "transcript.json"}, {"name": "transcript.srt"}, {"name": "voice.wav"}, {"type": "audio", "name": "voice.bin"}]
     assert [jobs._kind_of_output(o, "." + o["name"].rsplit(".", 1)[-1]) for o in outputs] == ["text", "text", "audio", "audio"]

@@ -6,6 +6,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import {
+  addBrandFont,
   castEntries,
   coreMemory,
   deleteState,
@@ -19,7 +20,7 @@ import {
   type CastEntry,
   type MemoryLeaf,
 } from '@scene/shared/api/kit';
-import { ask, tell } from '../../../common/components/Dialog';
+import { ask, askText, tell } from '../../../common/components/Dialog';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { addMenu } from '../../../common/components/Popover';
 import { Segmented } from '../../../common/components/Segmented';
@@ -30,6 +31,7 @@ import { prefs } from '../../../common/prefs';
 import { cardDialog } from './CardDialog';
 import { editLeaf, sheetDone } from './dialogs';
 import { KIT, KIT_TYPES, addToKitDialog } from './kit';
+import { fontName } from './fontName';
 import { ModuleMemory, YouView } from './MemoryView';
 import s1 from './Kit.module.css';
 import s2 from './Kit2.module.css';
@@ -59,6 +61,7 @@ export function KitPanel({ project, selected, active, focus }: Props) {
   const searchBox = useRef<HTMLInputElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const sheet = useRef<HTMLInputElement>(null);
+  const font = useRef<HTMLInputElement>(null);
   const cast = useQuery({
     queryKey: ['kit', project],
     queryFn: () => castEntries(project),
@@ -147,6 +150,16 @@ export function KitPanel({ project, selected, active, focus }: Props) {
         run: () => upload.current?.click(),
       },
       {
+        // the project's Assets (Task 30): each one picked is copied into this module's NeuralCore, linked to it
+        icon: 'layers',
+        label: 'From project assets',
+        hint: 'Characters, places, voices',
+        run: () =>
+          void import('../assets/pick')
+            .then(({ pickProjectAssets }) => pickProjectAssets({ module: project }))
+            .then(added, fail),
+      },
+      {
         icon: 'grid',
         label: selected ? `“${selected.name}” from the canvas` : 'Select an item on the canvas first',
         run: () => void (selected && addToKitDialog({ project, item: selected }).then(added)),
@@ -158,7 +171,32 @@ export function KitPanel({ project, selected, active, focus }: Props) {
         hint: 'CSV: type, name, image link, notes',
         run: () => sheet.current?.click(),
       },
+      { icon: 'upload', label: 'Brand font', hint: 'your own .woff2, .ttf or .otf', run: () => font.current?.click() },
     ]);
+  const bringFont = async (file: File) => {
+    const allowed = await ask({
+      title: 'Use this font in your films?',
+      message: 'Only add a font you may use (its licence lets you). It is kept for this module’s brand alone.',
+      confirm: 'I may use it',
+    });
+    if (!allowed) return;
+    try {
+      // a font names its own family (read by the server from its name table); when it names none, its name is asked for
+      await addBrandFont(file, project, '');
+      void reload();
+      return;
+    } catch (e) {
+      if (!/Name the font/i.test((e as Error).message)) return fail(e);
+    }
+    const family = await askText({ title: 'The font’s name', value: fontName(file.name), confirm: 'Add' });
+    if (!family) return;
+    try {
+      await addBrandFont(file, project, family);
+      void reload();
+    } catch (e) {
+      fail(e);
+    }
+  };
   const bringSheet = async (file: File) => {
     setFetching(true);
     try {
@@ -190,7 +228,7 @@ export function KitPanel({ project, selected, active, focus }: Props) {
         <span style={{ flex: 1 }} />
         <span className={css('slate-text')}>{stamp}</span>
         <button className="icon-btn" title="Refresh" aria-label="Refresh" onClick={() => void reload()}>
-          ↻
+          <Icon name="retry" />
         </button>
         {!!project && scope === 'module' && (
           <button
@@ -212,6 +250,17 @@ export function KitPanel({ project, selected, active, focus }: Props) {
             const file = e.target.files?.[0];
             e.target.value = '';
             if (file) void addToKitDialog({ project, file }).then(added);
+          }}
+        />
+        <input
+          ref={font}
+          type="file"
+          hidden
+          accept=".woff2,.ttf,.otf"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void bringFont(file);
           }}
         />
         <input
@@ -289,6 +338,26 @@ export function KitPanel({ project, selected, active, focus }: Props) {
               onRemove: (entry) => void remove(entry),
               onCard: (entry) => void cardDialog(entry, entries).then((saved) => saved && void reload()),
               onMove: (entry, target) => void move(entry, target),
+              // a copy of a project asset with a newer version there: Update copies it (free), Keep hides the notice
+              onNewer: (entry, take) =>
+                import('../assets/api')
+                  .then(async ({ updateCopy, keepCopy }): Promise<unknown> => {
+                    if (!take) return keepCopy(entry.id);
+                    // a copy changed in this module: Update replaces those changes, so it asks first
+                    if (entry.newer?.edited) {
+                      const sure = await ask({
+                        title: `Update “${entry.name}”?`,
+                        confirm: 'Update',
+                        message: `Updating replaces the changes made here to ${entry.name}.`,
+                      });
+                      if (!sure) return null;
+                    }
+                    return updateCopy(entry.id, !!entry.newer?.edited);
+                  })
+                  .then(reload, (e: unknown) => {
+                    fail(e);
+                    void reload();
+                  }),
             }}
           />
         )}

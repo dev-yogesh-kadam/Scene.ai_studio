@@ -1,6 +1,6 @@
 id: look-book
-title: Look Book
-version: 2
+title: Craft Asset Designer
+version: 3
 desc: Reference sheets for every recurring character, location and prop in a script
 description: Use when a script, story or bible needs reference sheets for its recurring characters, creatures, groups, locations and props, so every later image and video shows them the same way. Writes one fixed look per subject, generates each missing sheet, views it and saves what it shows, then posts one CSV of every asset with its scenes and link. Building block: works inside any workflow and for any style. Never triggers on its own: load only when the user or another skill explicitly calls for it.
 craft: true
@@ -17,9 +17,10 @@ Every subject that recurs gets one fixed look and one sheet. The look is written
 - **Studio:** NeuralCore's entries for these subjects (/cast) count as images the user has: each is used as it is, its "visual" word for word, and gets no new sheet.
 
 ## 1. Subjects and looks
-- **Subjects:** every character, creature, group, location and prop that recurs, with every scene it appears in (its number and a few words). A subject seen once gets no sheet; its shot prompt describes it alone. A person seen only in a photo still gets a sheet. A prop always carried by one character rides on their sheet unless it is shot on its own.
+- **Subjects:** every character, creature, group, location and prop that recurs, with every scene it appears in (its number and a few words). A subject seen once gets no sheet; its shot prompt describes it alone. A person seen only in a photo still gets a sheet. A story prop gets its own sheet even when seen once or carried by one character: one the plot turns on, someone handles or shows, or a line names. Any other prop always carried by one character rides on their sheet.
 - **World:** one era, place and culture for the whole script, from the script; else a stated choice. Every face, costume, weapon, prop and place belongs to it.
-- **Look:** one fixed description per subject. People: ethnicity (from the script's language and names), age, skin tone, build, face, hair, wardrobe, carried items. Anything that breaks normal anatomy (four arms, four wings, three eyes, a second tail) gets its exact count and placement ("four arms, two from each shoulder"); image and video models fall back to normal anatomy otherwise. A creature's size is stated against a person ("its shoulder twice a man's height"). A power or effect gets one fixed look too: its colour, texture, how its light behaves.
+- **Look:** one fixed description per subject. People: ethnicity (from the script's language and names), age, skin tone, build, face, hair, wardrobe, carried items, designed by **Character design** below (creatures too). Props: material, colours, size against a hand, every detail that sets it apart (a stone, an engraving, a chip), how many. Anything that breaks normal anatomy (four arms, four wings, three eyes, a second tail) gets its exact count and placement ("four arms, two from each shoulder"); image and video models fall back to normal anatomy otherwise. A creature's size is stated against a person ("its shoulder twice a man's height"). A power or effect gets one fixed look too: its colour, texture, how its light behaves.
+  **Studio:** when the user gave a reference image of a person, a creature or a product, or NeuralCore already has them, that look wins: Character design never changes an existing face, outfit or product. It designs only who has no picture yet.
 - **Relations:** each person's relatives in the script, each marked blood or in-law (step-relatives count as in-law). Never merge two people on a shared surname or a relational word ("Grandma", "her aunt"); resolve those from who is speaking.
 - **Given images:** map the user's images onto the subjects and read their looks from the images, word for word as they show them. Only subjects still without an image get a sheet. **Studio:** book_save each given image under its name and type, and read its look with look "deep".
 
@@ -79,7 +80,7 @@ A second round, once the base sheets exist, with them as references, all in one 
 - **Pair:** a rider and mount seen together more than once get one sheet of the pair: the rider in the saddle, both sheets as references.
 
 ## 4. View and save
-`view_image` every sheet and save what it shows: a character's look; a location's layout (what stands where, its ways in and out, its light, its palette). Staging uses only what a location has. **Studio:** view_image is look "deep". Keep a character's look as its entry's "value" (book_save), a location's layout at /locations/<name>/layout and its palette with book_save settings {"palette": "..."}. Nothing is regenerated unless the user asks; list any sheet that misses its look or layout.
+`view_image` every sheet and save what it shows: a character's look; a prop's look; a location's layout (what stands where, its ways in and out, its light, its palette). Staging uses only what a location has. **Studio:** view_image is look "deep". Keep a character's or a prop's look as its entry's "value" (book_save), a prop's look also at /props/<name>/look, a location's layout at /locations/<name>/layout and its palette with book_save settings {"palette": "..."}. Nothing is regenerated unless the user asks; list any sheet that misses its look or layout, and any face that reads as a generic AI face (waxy smooth skin, perfect symmetry, model-average features) or could pass for an unrelated cast member.
 
 ## 5. CSV
 Mandatory: once every sheet is done, post one block fenced exactly ```csv (never another language tag) with every asset, the user's own images included. The skill isn't done until it is posted.
@@ -88,12 +89,42 @@ Mandatory: once every sheet is done, post one block fenced exactly ```csv (never
 - **Description:** the scenes it is for, a few words each ("Sc 2 stables at dawn, brushing a horse; Sc 4 loft at night"). A changed look lists only the scenes from its change on. Quote any Description that contains a comma.
 - **CDN link:** the asset's `asset_id:<id>` handle alone in the cell; Download .csv and Copy for spreadsheet replace it with the asset's URL. A user image mapped from a CSV keeps the link it came with. Never type a URL. **Studio:** <id> is the NeuralCore entry's id (book_save gave it). The chat shows each handle as the entry's picture, and Copy and Download put its link in its place.
 
+## Character design
+Every person's and creature's look in §1 is built here, in this order.
+
+1. **Read them from the script.** Role (lead, love interest, antagonist, mentor, sidekick…), their one or two strongest traits, job, class, region, exact age, and any secret or hidden power. Every choice below comes from these.
+2. **Trust and power.** Decide how trustworthy and how powerful they look before any feature. Trust sits in the resting mouth and brows: corners slightly up and open brows read warm; a tight mouth and low brows read cold. Power sits in bone structure, maturity and build: a strong jaw and brow, a mature face and a broad frame read dominant; soft, round, young features read gentle. The resting face stays near neutral; the lean is slight. A hidden villain gets a warm face, the truth only in the eyes or one detail.
+3. **Shape.** One main shape carried through face, build, hair, garment cut and props: round (warm, gentle), square (steady, stubborn, strong), sharp and angular (dangerous, clever, cruel). As a black silhouette at phone size, each main character is recognisable and unlike the rest.
+4. **Wardrobe and colour.** Clothes answer job, class, region and era, worn as much as that life wears them. 3–4 colours plus one signature colour every outfit repeats, each also carried by a shape or item, since colour alone shifts with light. One signature item (a coat, a watch, glasses, jewellery, a mask). Traits a face can't show (tidy, careless, vain, poor) go into grooming, fit and props.
+5. **Contrast.** Lead and antagonist differ clearly in expression, posture, shape and palette. A romance hero may wear dark; his softness shows in his eyes. A status antagonist (rival, mistress, rich relative) is glossier and flashier than the lead, not darker. Villains look capable, never foolish.
+6. **Leads.** The lead we root for looks like someone from the story's own world, a little better than average, never retouched-perfect. A power figure (CEO, alpha, king) may be idealised. Each lead gets one mark a viewer could name in three words, from the script or their past: a scar, a birthmark, a white streak, golden eyes in a fantasy.
+7. **Unique face.**
+   - Never write beautiful, stunning, perfect, flawless, chiseled, piercing, ethereal, sculpted, model-like or high cheekbones. Leads are attractive with at least one feature off the average.
+   - At least 5 features from the list below, picked for this character, never the first that comes to mind.
+   - One asymmetry: one brow higher, a crooked smile, a slightly bent nose, one eye a touch smaller.
+   - Two life marks from their past: acne scars, smile or frown lines, under-eye shadows, sun damage, freckles, a mole with its side ("mole on the left cheek"), a healed scar, greying temples, a chipped tooth, rough hands.
+   - Specific, never a label: "34, Marathi nurse from Pune, night shifts, hair oiled into a low bun", not "young Indian woman". Skin tone is chosen, not defaulted, and varies across the cast.
+   - Before writing a look, read the looks already written: no two unrelated characters share face shape, skin tone, hair and build.
+8. **Never** use skin colour, ethnicity, disability, body size or ugliness to mark a villain or a joke.
+
+On a style that isn't realistic, keep 1–8; the life marks become one or two drawn marks.
+
+**Features** (pick, don't invent):
+- Face: oval, round, square, long, heart, diamond, wide-jawed, narrow
+- Eyes: almond, round, hooded, deep-set, downturned, upturned, monolid, wide-set, close-set, heavy-lidded
+- Brows: thick straight, thin arched, bushy, sparse, low and heavy, high and rounded
+- Nose: low flat bridge, high narrow bridge, hooked, button, broad rounded tip, long straight, crooked from a break
+- Mouth: thin upper lip, full lower lip, wide, small, downturned corners, sharp cupid's bow, gap in the front teeth
+- Jaw and chin: square, soft and round, pointed, receding, cleft, double chin
+- Ears and hairline: protruding ears, small flat ears, high forehead, low hairline, widow's peak, receding
+- Build: tall and lanky, short and stocky, heavyset, wiry, broad-shouldered, soft-bellied, petite, muscular
+
 ## State
 Every key (`<name>`, `<look>`, `<time_of_day>`) is its display name in lowercase with underscores: "Maya - torn sleeve" → `/characters/maya/looks/torn_sleeve`.
 ```
 /characters/<name>/sheet, look (also creatures, groups)   /characters/<name>/looks/<look>   sheet, from_scene
 /characters/<name>/relations/<name>   "<relation>, blood|in-law"
 /locations/<name>/sheet, layout, palette (/locations/<name>/sheets/<time_of_day> + its palette when it has several)
-/props/<name>/sheet
+/props/<name>/sheet, look
 ```
 **Studio:** a sheet path keeps the sheet's library id ({"item": id}) and its NeuralCore entry ({"asset": id}); /cast/<name> shows the entry as every skill reads it.

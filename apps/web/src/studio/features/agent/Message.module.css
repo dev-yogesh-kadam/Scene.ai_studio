@@ -115,7 +115,17 @@ above the message box is where it is answered. */
   background: var(--raised);
   box-shadow: var(--shadow);
   font-size: 12px;
-  animation: pop-in 0.12s var(--ease);
+  /* it grows out of its row, beside it, as a menu does (Popover.module.css .menu) */
+  transform-origin: 0 50%;
+  transition:
+    opacity var(--quick-ms) var(--quick),
+    scale var(--snappy-ms) var(--snappy);
+}
+@starting-style {
+  .agent-spend-card {
+    opacity: 0;
+    scale: var(--pop-scale);
+  }
 }
 .agent-spend-card div {
   display: flex;
@@ -145,12 +155,12 @@ above the message box is where it is answered. */
   margin: 4px 0;
 }
 .agent-auto :global(.icon) {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
 }
+/* an agent's reply reads like a page: --t-reading */
 .turn-reply .md {
-  font-size: 14px;
-  line-height: 1.6;
+  font: var(--t-reading);
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -188,6 +198,12 @@ above the message box is where it is answered. */
 .turn-reply:global(.error) .md {
   color: var(--bad);
 }
+.account-out {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
 .more-btn {
   display: inline-flex;
   align-items: center;
@@ -203,8 +219,8 @@ above the message box is where it is answered. */
   color: var(--text);
 }
 .more-btn :global(.icon) {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 .flip {
   display: inline-flex;
@@ -267,12 +283,6 @@ and is a still that opens on the canvas: clips are played there, not here. */
 .agent-context :global(.grow) {
   flex: 1;
   min-width: 160px;
-}
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
 }
 @keyframes shimmer {
   from {

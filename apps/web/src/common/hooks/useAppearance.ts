@@ -1,7 +1,9 @@
-// Light, dark or the computer's own ('system'), and the Motion setting: 'full', 'calm', or 'system' (what the computer
-// asks for). Kept in this browser for the next visit; public/theme.js applies both before the page paints.
+// Light, dark or the computer's own ('system'), and the Motion setting: 'full', 'calm' (Less), or 'system' (Auto: what
+// the computer asks for). Kept in this browser for the next visit; public/theme.js applies both before the page paints.
+// Nothing kept: the studio moves in full (Task 27, G4: its owner's computer asks for less motion and wants it), the
+// console follows the computer.
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import type { Choice } from '../components/Segmented';
 import { prefs } from '../prefs';
 
@@ -15,7 +17,7 @@ export const THEMES: Choice<Theme>[] = [
 ];
 export const MOTIONS: Choice<Motion>[] = [
   { id: 'full', label: 'Full' },
-  { id: 'calm', label: 'Less' },
+  { id: 'calm', label: 'Less', hint: 'Nothing moves by itself' },
   { id: 'system', label: 'Auto', hint: 'Same as this computer' },
 ];
 
@@ -31,17 +33,36 @@ export function applyTheme(theme: Theme) {
   prefs.set('scene.theme', theme);
 }
 
+/** Keeps the choice (Auto too: with nothing kept the studio moves in full) and applies it at once (theme.js). */
 export function applyMotion(choice: Motion) {
-  if (choice === 'system') prefs.remove('scene.motion');
-  else prefs.set('scene.motion', choice);
+  prefs.set('scene.motion', choice);
   window.sceneMotion?.();
 }
 
+const MOTION_KEPT = new Set<string>(['full', 'calm', 'system']);
+const isStudio = () => document.documentElement.dataset.app === 'studio';
+
 export const themeChoice = () => (prefs.get('scene.theme') || 'system') as Theme;
-export const motionChoice = () => (prefs.get('scene.motion') || 'system') as Motion;
+export const motionChoice = (): Motion => {
+  const kept = prefs.get('scene.motion');
+  return MOTION_KEPT.has(kept) ? (kept as Motion) : isStudio() ? 'full' : 'system';
+};
 
 /** Calm motion (the Motion setting, or the computer's own on Auto) puts every animation at its end at once. */
 export const reducedMotion = () => document.documentElement.dataset.motion === 'calm';
+
+// data-motion on <html> changes when the setting does (theme.js), or the computer's wish on Auto
+function watchMotion(changed: () => void) {
+  if (typeof MutationObserver === 'undefined') return () => {};
+  const watch = new MutationObserver(changed);
+  watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
+  return () => watch.disconnect();
+}
+
+/** Calm motion now, and again whenever it changes: for what moves by itself from code (a loop, a slideshow). */
+export function useCalm() {
+  return useSyncExternalStore(watchMotion, reducedMotion, () => false);
+}
 
 export function useAppearance() {
   const [theme, setTheme] = useState<Theme>(themeChoice);

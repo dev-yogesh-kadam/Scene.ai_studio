@@ -1,0 +1,135 @@
+{
+ "title": "FLUX.2 dev",
+ "description": "FLUX.2 dev text-to-image (FLUX Non-Commercial (outputs usable)). 32B model, larger than VRAM: runs with offloading, slow.",
+ "pick_when": "The best picture overall in the studio's test of all six models (first on a product shot and a street scene, third on a portrait and a poster): finals, hero pictures and client work, and pictures built from several references (up to 16). About a minute a picture.",
+ "output_name": "9.filename_prefix",
+ "labels": {},
+ "required_refs": [],
+ "optional_refs": [],
+ "controls": [
+  {
+   "node": "37",
+   "input": "aspect_ratio",
+   "type": "choice",
+   "choices": [
+    "1:1",
+    "16:9",
+    "9:16",
+    "4:3"
+   ],
+   "label": "Aspect ratio",
+   "primary": true
+  }
+ ],
+ "options": [
+  {
+   "id": "quality",
+   "label": "Quality",
+   "default": "draft",
+   "choices": [
+    {
+     "id": "draft",
+     "label": "Draft",
+     "hint": "fewer steps, fast upscale"
+    },
+    {
+     "id": "final",
+     "label": "Final",
+     "hint": "full steps + SeedVR2 upscale"
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "when": {
+    "quality": "draft"
+   },
+   "set": {
+    "511.steps": 20,
+    "45.switch": false
+   }
+  },
+  {
+   "when": {
+    "quality": "final"
+   },
+   "set": {
+    "511.steps": 30,
+    "45.switch": true
+   }
+  }
+ ],
+ "hide": [
+  "210",
+  "38",
+  "39",
+  "40",
+  "41",
+  "42",
+  "43",
+  "44",
+  "45",
+  "47",
+  "500",
+  "501",
+  "502",
+  "503",
+  "504",
+  "505",
+  "506",
+  "507",
+  "508",
+  "509",
+  "510",
+  "511",
+  "200",
+  "201",
+  "202",
+  "203"
+ ],
+ "pricing": {},
+ "hints": [
+  "32B model, larger than VRAM: runs with offloading, slow.",
+  "Sizes: 1:1 1536x1536, 16:9 2752x1536, 9:16 1536x2752, 4:3 2048x1536 (rendered at the model's native size, then upscaled).",
+  "References 0-16, all optional. Call them 'image 1', 'image 2' ... in the prompt and say what to keep from each (face, outfit, product, style, place)."
+ ],
+ "seed": {
+  "targets": [
+   [
+    "106",
+    "value"
+   ]
+  ],
+  "mode": "random",
+  "min": 0,
+  "max": 4294967295
+ },
+ "family": {
+  "id": "flux",
+  "title": "Text to Image: FLUX",
+  "choice_label": "Speed",
+  "variant": "best",
+  "variant_label": "Best",
+  "variant_hint": "FLUX.2 dev, about 45 s",
+  "default": false,
+  "order": [
+   "fast",
+   "balanced",
+   "best"
+  ]
+ },
+ "refs": {
+  "mode": "dynamic",
+  "min": 0,
+  "max": 16,
+  "node_class": "LoadImage",
+  "node_input": "image",
+  "node_id": "ref_{n}",
+  "target_node": "210",
+  "target_input": "images.image{i}",
+  "first_index": 0,
+  "label": "REFERENCE {n} (character, product, outfit, style or location)",
+  "prompt_tag": "image {n}"
+ }
+}

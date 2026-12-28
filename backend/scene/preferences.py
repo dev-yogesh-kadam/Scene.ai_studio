@@ -8,6 +8,7 @@ import re
 
 AGENT_KEY = "agent_prefs.{}"
 STUDIO_KEY = "studio_prefs.{}"
+MODES = ("lite", "pro", "ultra", "custom")   # the agent's mode button (Task 17); null: worked out from model and effort
 PERMISSIONS = ("all", "videos", "always")   # run at once; ask before videos; ask before every plan (the default)
 NAME = re.compile(r"^[\w./:@ -]{1,120}$")   # a model, a workflow or a skill id; a conversation's id; an effort level
 
@@ -30,13 +31,17 @@ def _names(value, most):
 
 
 def agent(db, user_id):
-    """{"model": name or None (the studio's default), "effort": {model: level}, "permission", "explain": {tab: bool}}."""
+    """{"model": name or None (the studio's default), "effort": {model: level}, "permission", "explain": {tab: bool}}, and
+    "mode": the mode last chosen ("lite", "pro", "ultra" or "custom") when one was: left out when none was (the mode is
+    then worked out from model and effort). "custom" stays Custom in every browser even with a mode's own model and
+    effort."""
     kept = _read(db, AGENT_KEY.format(int(user_id)))
     permission = kept.get("permission")
     return {"model": kept.get("model") if isinstance(kept.get("model"), str) else None,
             "effort": kept.get("effort") if isinstance(kept.get("effort"), dict) else {},
             "permission": permission if permission in PERMISSIONS else "always",
-            "explain": kept.get("explain") if isinstance(kept.get("explain"), dict) else {}}
+            "explain": kept.get("explain") if isinstance(kept.get("explain"), dict) else {},
+            **({"mode": kept["mode"]} if kept.get("mode") in MODES else {})}
 
 
 def set_agent(db, user_id, body):
@@ -51,6 +56,12 @@ def set_agent(db, user_id, body):
         if effort is None:
             raise ValueError("Effort is a level for each model.")
         kept["effort"] = dict(list({**kept["effort"], **effort}.items())[-50:])
+    if "mode" in body:
+        if body["mode"] is not None and body["mode"] not in MODES:
+            raise ValueError("The mode is one of: {}.".format(", ".join(MODES)))
+        kept.pop("mode", None)
+        if body["mode"] is not None:
+            kept["mode"] = body["mode"]
     if "permission" in body:
         if body["permission"] not in PERMISSIONS:
             raise ValueError("The permission is one of: {}.".format(", ".join(PERMISSIONS)))
@@ -72,14 +83,16 @@ def runs_without_approve(prefs, kinds):
 
 def studio(db, user_id):
     """{"workflows": {kind: workflow id}, "kind": the kind Create shows, "project": id or None, "skills": [ids, newest
-    first], "seen": the one-time tips already shown}."""
+    first], "seen": the one-time tips already shown, "hover_play": frames on the canvas play when the pointer rests on
+    them (on unless turned off)}."""
     kept = _read(db, STUDIO_KEY.format(int(user_id)))
     project = kept.get("project")
     return {"workflows": kept.get("workflows") if isinstance(kept.get("workflows"), dict) else {},
             "kind": kept.get("kind") if isinstance(kept.get("kind"), str) else None,
             "project": project if isinstance(project, int) and not isinstance(project, bool) else None,
             "skills": kept.get("skills") if isinstance(kept.get("skills"), list) else [],
-            "seen": kept.get("seen") if isinstance(kept.get("seen"), list) else []}
+            "seen": kept.get("seen") if isinstance(kept.get("seen"), list) else [],
+            "hover_play": kept.get("hover_play") if isinstance(kept.get("hover_play"), bool) else True}
 
 
 def set_studio(db, user_id, body):
@@ -102,6 +115,10 @@ def set_studio(db, user_id, body):
         if not isinstance(skills, list) or not all(isinstance(s, str) and NAME.match(s) for s in skills):
             raise ValueError("Skills are a list of their ids.")
         kept["skills"] = skills[:5]
+    if "hover_play" in body:
+        if not isinstance(body["hover_play"], bool):
+            raise ValueError("Playing frames on hover is on or off.")
+        kept["hover_play"] = body["hover_play"]
     if "seen" in body:   # the one-time tips the user has seen (the canvas's first tip): added to, never taken from
         seen = body["seen"]
         if not isinstance(seen, list) or not all(isinstance(s, str) and NAME.match(s) for s in seen):

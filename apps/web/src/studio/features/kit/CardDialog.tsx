@@ -5,12 +5,13 @@
 import { useState } from 'react';
 import { changeEntry, type CastEntry } from '@scene/shared/api/kit';
 import { Field } from '../../../common/components/AuthForm';
-import { openDialog } from '../../../common/components/Dialog';
+import { DialogHead, openDialog, tell } from '../../../common/components/Dialog';
 import s1 from './Kit.module.css';
 import s2 from './Kit2.module.css';
 import { classesOf, mergeModules } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
+import { Icon } from '../../../common/components/Icon/Icon';
 
 const s = mergeModules(s1, s2);
 const css = classesOf(css0, css1);
@@ -34,6 +35,15 @@ function Card({ entry, entries, close }: { entry: CastEntry; entries: CastEntry[
   const [palette, setPalette] = useState(entry.palette || '');
   const [kin, setKin] = useState<(Kin & { n: number })[]>(() => (entry.relations || []).map((r, n) => ({ ...r, n })));
   const [error, setError] = useState('');
+  const [kept, setKept] = useState(!!entry.source); // in the project's Assets already (a copy of an asset, or saved there)
+  // "Save to project assets" (Task 30): a copy in the project's Assets, for every module; this entry stays as it is
+  const keep = () =>
+    void import('../assets/api')
+      .then(({ saveEntryToAssets }) => saveEntryToAssets(entry.id))
+      .then(
+        () => setKept(true),
+        (e: Error) => tell(e.message),
+      );
   const looks = HAS_LOOKS.includes(type);
   const bases = entries.filter((e) => e.id !== entry.id && e.type === type && !e.look_of);
   const people = entries.filter((e) => e.id !== entry.id && e.type === 'character' && !e.look_of);
@@ -67,7 +77,7 @@ function Card({ entry, entries, close }: { entry: CastEntry; entries: CastEntry[
     setKin((list) => list.map((k) => (k.n === n ? { ...k, ...change } : k)));
   return (
     <>
-      <h2>{entry.name}</h2>
+      <DialogHead title={entry.name} onClose={() => close()} />
       <p className="muted">
         What it shows is written by the agent&apos;s model when it is added. Correct it here: your words win.
       </p>
@@ -166,7 +176,7 @@ function Card({ entry, entries, close }: { entry: CastEntry; entries: CastEntry[
                         aria-label="Remove this relative"
                         onClick={() => setKin((list) => list.filter((x) => x.n !== k.n))}
                       >
-                        ×
+                        <Icon name="close" />
                       </button>
                     </div>
                   ))}
@@ -190,6 +200,11 @@ function Card({ entry, entries, close }: { entry: CastEntry; entries: CastEntry[
       )}
       <p className="error notice">{error}</p>
       <div className={css('dialog-buttons')}>
+        <button className="btn quiet" disabled={kept} onClick={keep}>
+          <Icon name="layers" />
+          {kept ? 'In project assets' : 'Save to project assets'}
+        </button>
+        <span style={{ flex: 1 }} />
         <button className="btn" onClick={() => close()}>
           Cancel
         </button>

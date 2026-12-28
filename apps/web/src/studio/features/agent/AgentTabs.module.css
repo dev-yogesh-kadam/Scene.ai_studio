@@ -1,14 +1,3 @@
-:global(.seg) button.on {
-  background: var(--thumb);
-  color: var(--text);
-  box-shadow: var(--sheen), var(--shadow-s);
-}
-:global(.btn).on {
-  background: var(--agent-soft);
-}
-:global(.btn).on {
-  color: var(--agent);
-}
 /* Global rules of the studio, split by area out of the one stylesheet they were in (app.css, then legacy.css). They
 are global because the markup that uses them names its classes as plain strings (shared controls, the shell, and the
 modules carried over from the classic studio and console). Loaded in their old order: common/styles/global.ts. */
@@ -26,6 +15,21 @@ modules carried over from the classic studio and console). Loaded in their old o
   display: flex;
   flex-direction: column;
 }
+/* The tab list could not be read: said in the panel's place, with Try again (useAgentIndex). */
+.agent-tabs-problem {
+  margin: auto;
+  padding: 24px 16px;
+  max-width: 320px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+.agent-tabs-problem p {
+  margin: 0;
+}
 .agent-tabs-bar {
   display: flex;
   align-items: center;
@@ -38,22 +42,22 @@ modules carried over from the classic studio and console). Loaded in their old o
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 32px;
+  height: 28px;
   padding: 0 6px 0 8px;
   margin-bottom: 6px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-s);
   background: var(--hover);
   color: var(--agent);
   cursor: pointer;
 }
 .agent-history-btn :global(.icon) {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
 }
 .agent-history-btn :global(.icon):last-child {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   color: var(--muted);
 }
 .agent-history-btn:hover,
@@ -78,34 +82,31 @@ modules carried over from the classic studio and console). Loaded in their old o
   align-items: center;
   gap: 4px;
   max-width: 170px;
-  height: 38px;
-  padding: 0 6px 0 12px;
+  height: 28px;
+  margin-bottom: 6px;
+  padding: 0 4px 0 10px;
   color: var(--muted);
-  font-size: 13px;
+  font: var(--t-headline);
   cursor: pointer;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--r-xs);
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
 }
 .agent-tab:hover {
   color: var(--text);
   background: var(--hover);
 }
+/* the open tab: the one selected look (soft accent fill, accent text) */
 .agent-tab.on {
-  color: var(--text);
-}
-.agent-tab.on::after {
-  content: '';
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--agent);
+  background: var(--accent-soft);
+  color: var(--selected);
 }
 /* the tab is its name: the ring goes round the whole tab when the name has the keyboard */
 .agent-tab:has(.agent-tab-name:focus-visible) {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: var(--ring);
+  outline-offset: -3px; /* inside: the scrolling strip would cut it */
 }
 .agent-tab-name:focus-visible {
   outline: none;
@@ -161,7 +162,7 @@ modules carried over from the classic studio and console). Loaded in their old o
 }
 .agent-history-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 4px;
   padding: 2px 6px 2px 2px;
@@ -200,6 +201,18 @@ modules carried over from the classic studio and console). Loaded in their old o
 .agent-history-tools:focus-within {
   opacity: 1;
 }
+/* Whose agent a conversation is (their email), beside what it spent. */
+.agent-owner {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.agent-tab.watch .agent-tab-name {
+  font-style: italic;
+}
 .agent-spend {
   display: inline-flex;
   align-items: center;
@@ -218,8 +231,8 @@ modules carried over from the classic studio and console). Loaded in their old o
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #ffe08a, #e2a93b);
-  box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.25);
+  background: var(--coin);
+  box-shadow: var(--coin-edge);
 }
 /* Global rules of the studio, split by area out of the one stylesheet they were in (app.css, then legacy.css). They
 are global because the markup that uses them names its classes as plain strings (shared controls, the shell, and the
@@ -228,7 +241,7 @@ modules carried over from the classic studio and console). Loaded in their old o
 After Apple's "Designing Fluid Interfaces". Whatever can be pressed answers the moment the pointer goes down, not when
 it lets go. Things that can be dragged lift while they are held; the springs that move them are in js/spring.js. */
 .agent-tab:active {
-  scale: 0.97;
+  scale: var(--press);
 }
 /* The tabs' list for screen readers (it owns the tab names): no room on the page. */
 .tab-owner {

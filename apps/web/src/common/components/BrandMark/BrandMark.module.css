@@ -1,0 +1,21 @@
+/* The name as the logo writes it. Space Grotesk ships with the app (Latin letters, weight 600 only) and is fetched
+   only where the name is shown. */
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('/fonts/SpaceGrotesk-latin.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+.wordmark {
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+  font-weight: 600;
+  font-stretch: normal;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.ai {
+  color: var(--logo-blue-text); /* the text blue: 4.5:1 or more on each theme's ground (the tile keeps --logo-blue) */
+}

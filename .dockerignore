@@ -7,7 +7,6 @@
 node_modules
 **/node_modules
 apps/web/dist
-apps/mobile/dist
 apps/web/test-results
 apps/web/playwright-report
 apps/web/tests/look/shots
@@ -35,6 +34,8 @@ scene.env
 **/backups
 **/storage
 **/*.mp4
+# ...but the landing page's own takes, which the web build imports (Task 24)
+!apps/web/src/common/landing/takes/*.mp4
 **/*.mov
 **/*.zip
 .github

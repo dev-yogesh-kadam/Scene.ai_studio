@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../../common/api';
 import { Field } from '../../../common/components/AuthForm';
-import { openDialog, tell } from '../../../common/components/Dialog';
+import { DialogHead, openDialog, tell } from '../../../common/components/Dialog';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { KIT } from '../../words';
 import { classesOf } from '../../../common/cx';
@@ -163,7 +163,7 @@ function AddToKit({
 
   return (
     <>
-      <h2>{script ? `Add a script to the ${KIT}` : `Add to the ${KIT}`}</h2>
+      <DialogHead title={script ? `Add a script to the ${KIT}` : `Add to the ${KIT}`} onClose={() => close()} />
       <p className="muted">
         The agent finds it by its name in every tab of this project, and Quick actions offers it in the slots it fits.
       </p>
@@ -224,31 +224,34 @@ export async function pickFromKit(kind: string, project = 0) {
     await tell((e as Error).message);
     return null;
   }
-  return openDialog<KitEntry>((close) => (
-    <>
-      <h2>{`From the ${KIT}`}</h2>
-      {entries.length ? (
-        <div className={css('asset-grid')}>
-          {entries.map((entry) => (
-            <button key={entry.id} type="button" className={css('asset')} onClick={() => close(entry)}>
-              <div className={css('asset-thumb')}>
-                <KitThumb entry={entry} />
-              </div>
-              <div className={css('asset-name')}>{entry.name}</div>
-              <div className="muted">{entry.type}</div>
-            </button>
-          ))}
+  return openDialog<KitEntry>(
+    (close) => (
+      <>
+        <DialogHead title={`From the ${KIT}`} onClose={() => close()} />
+        {entries.length ? (
+          <div className={css('asset-grid')}>
+            {entries.map((entry) => (
+              <button key={entry.id} type="button" className={css('asset')} onClick={() => close(entry)}>
+                <div className={css('asset-thumb')}>
+                  <KitThumb entry={entry} />
+                </div>
+                <div className={css('asset-name')}>{entry.name}</div>
+                <div className="muted">{entry.type}</div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="muted">
+            {`Nothing in this module's ${KIT} fits here yet. Add characters, locations and voices in the ${KIT} tab of the canvas.`}
+          </p>
+        )}
+        <div className={css('dialog-buttons')}>
+          <button className="btn" onClick={() => close()}>
+            Close
+          </button>
         </div>
-      ) : (
-        <p className="muted">
-          {`Nothing in this module's ${KIT} fits here yet. Add characters, locations and voices in the ${KIT} tab of the canvas.`}
-        </p>
-      )}
-      <div className={css('dialog-buttons')}>
-        <button className="btn" onClick={() => close()}>
-          Close
-        </button>
-      </div>
-    </>
-  ));
+      </>
+    ),
+    { size: 'l' },
+  );
 }

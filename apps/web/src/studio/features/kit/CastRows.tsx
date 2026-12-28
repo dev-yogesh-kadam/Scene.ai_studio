@@ -12,6 +12,7 @@ import s1 from './Kit.module.css';
 import s2 from './Kit2.module.css';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared3.module.css';
+import { Icon } from '../../../common/components/Icon/Icon';
 
 const s = mergeModules(s1, s2);
 const css = classesOf(css0);
@@ -45,13 +46,66 @@ type Props = {
   onRemove: (entry: CastEntry) => void;
   onCard: (entry: CastEntry) => void;
   onMove: (entry: CastEntry, before: CastEntry | null) => void;
+  /** A copy of a project asset with a newer version there: Update (take) or Keep this one. */
+  onNewer?: (entry: CastEntry, take: boolean) => Promise<unknown> | void;
 };
+
+/** "Newer version in project assets": what the module has and what the project has, Update and Keep this one. Nothing
+ *  changes in the module until someone presses Update (Task 30 Release B). */
+function NewerNotice({ entry, onNewer }: { entry: CastEntry; onNewer?: Props['onNewer'] }) {
+  const newer = entry.newer;
+  const [busy, setBusy] = useState(false);
+  if (!newer) return null;
+  const act = (take: boolean) => {
+    setBusy(true);
+    void Promise.resolve(onNewer?.(entry, take)).finally(() => setBusy(false));
+  };
+  return (
+    <div className={s['kit-newer']} role="status" aria-label={`Newer version of ${entry.name} in project assets`}>
+      <Icon name="info" />
+      <div className={s['kit-newer-main']}>
+        <b>Newer version in project assets</b>
+        <span className="small muted">{`${newer.name} has v${newer.there} there. This module still uses v${newer.here}.`}</span>
+        {newer.edited && <span className="small">{`Updating replaces the changes made here to ${entry.name}.`}</span>}
+        <div className={s['kit-newer-pair']}>
+          <span className={cx(s['memory-thumb'], s['kit-thumb'])}>
+            <KitThumb entry={{ ...entry, id: newer.file_here } as KitEntry} />
+          </span>
+          <span className="small">
+            Here
+            <br />
+            <b>{`v${newer.here}`}</b>
+          </span>
+          <Icon name="arrowright" />
+          <span className={cx(s['memory-thumb'], s['kit-thumb'])}>
+            <KitThumb entry={{ ...entry, id: newer.file_there } as KitEntry} />
+          </span>
+          <span className="small">
+            Project
+            <br />
+            <b>{`v${newer.there}`}</b>
+          </span>
+        </div>
+        {onNewer && (
+          <div className={s['kit-newer-actions']}>
+            <button type="button" className="btn small primary" disabled={busy} onClick={() => act(true)}>
+              <Icon name="retry" /> Update
+            </button>
+            <button type="button" className="btn small quiet" disabled={busy} onClick={() => act(false)}>
+              Keep this one
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 const slide = (row: HTMLElement) => (y: number) => {
   row.style.translate = y ? `0 ${y}px` : '';
 };
 
-export function CastRows({ entries, shown, onChange, onRemove, onCard, onMove }: Props) {
+export function CastRows({ entries, shown, onChange, onRemove, onCard, onMove, onNewer }: Props) {
   const rows = useRef(new Map<number, HTMLDivElement>());
   const was = useRef<{ tops: Map<number, number>; moved: number } | null>(null);
   const [lifted, setLifted] = useState<number | null>(null);
@@ -135,84 +189,91 @@ export function CastRows({ entries, shown, onChange, onRemove, onCard, onMove }:
   const row = (entry: CastEntry) => {
     const links = linksLine(entry, entries);
     return (
-      <div
-        key={entry.id}
-        ref={(node) => {
-          if (node) rows.current.set(entry.id, node);
-          else rows.current.delete(entry.id);
-        }}
-        className={cx(
-          s['kit-row'],
-          !entry.named && s.unnamed,
-          !!entry.always && s.always,
-          lifted === entry.id && s.lifted,
-        )}
-      >
-        <span
-          className={s['kit-grip']}
-          title="Drag to change the order"
-          aria-hidden="true"
-          onPointerDown={(e) => drag(e, entry)}
+      <div key={entry.id} className={cx(entry.newer && s['kit-has-newer'])}>
+        <div
+          ref={(node) => {
+            if (node) rows.current.set(entry.id, node);
+            else rows.current.delete(entry.id);
+          }}
+          className={cx(
+            s['kit-row'],
+            !entry.named && s.unnamed,
+            !!entry.always && s.always,
+            lifted === entry.id && s.lifted,
+          )}
         >
-          ⋮⋮
-        </span>
-        <span className={cx(s['memory-thumb'], s['kit-thumb'])}>
-          <KitThumb entry={entry as KitEntry} />
-        </span>
-        <div className={s['kit-main']}>
-          <div className={s['kit-line']}>
-            <input
-              key={entry.name}
-              className={s['kit-name']}
-              defaultValue={entry.name}
-              maxLength={60}
-              aria-label="Name"
-              onBlur={(e) => {
-                if (e.target.value.trim() && e.target.value !== entry.name) onChange(entry, { name: e.target.value });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-              }}
-            />
-            {!entry.named && (
-              <span className={s['kit-flag']} title="The agent will ask who or what this is">
-                needs a name
-              </span>
-            )}
-          </div>
-          <div className={s['kit-line']}>
-            <TypeSelect value={entry.type} onChange={(type) => onChange(entry, { type })} />
-            {entry.kind !== 'text' && (
-              <label className={s['kit-always']} title="Put it into every shot that has a place for it">
-                <input
-                  type="checkbox"
-                  checked={!!entry.always}
-                  onChange={(e) => onChange(entry, { always: e.target.checked })}
-                />
-                <span>Always on</span>
-              </label>
+          <span
+            className={s['kit-grip']}
+            title="Drag to change the order"
+            aria-hidden="true"
+            onPointerDown={(e) => drag(e, entry)}
+          >
+            ⋮⋮
+          </span>
+          <span className={cx(s['memory-thumb'], s['kit-thumb'])}>
+            <KitThumb entry={entry as KitEntry} />
+          </span>
+          <div className={s['kit-main']}>
+            <div className={s['kit-line']}>
+              <input
+                key={entry.name}
+                className={s['kit-name']}
+                defaultValue={entry.name}
+                maxLength={60}
+                aria-label="Name"
+                onBlur={(e) => {
+                  if (e.target.value.trim() && e.target.value !== entry.name) onChange(entry, { name: e.target.value });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+              />
+              {!entry.named && (
+                <span className={s['kit-flag']} title="The agent will ask who or what this is">
+                  needs a name
+                </span>
+              )}
+            </div>
+            <div className={s['kit-line']}>
+              <TypeSelect value={entry.type} onChange={(type) => onChange(entry, { type })} />
+              {entry.kind !== 'text' && (
+                <label className={s['kit-always']} title="Put it into every shot that has a place for it">
+                  <input
+                    type="checkbox"
+                    checked={!!entry.always}
+                    onChange={(e) => onChange(entry, { always: e.target.checked })}
+                  />
+                  <span>Always on</span>
+                </label>
+              )}
+            </div>
+            <button
+              type="button"
+              className={cx(s['kit-about'], 'small muted')}
+              title="What it shows, how to use it, and how it fits with the rest"
+              onClick={() => onCard(entry)}
+            >
+              {entry.use_note ||
+                entry.about ||
+                (entry.kind === 'image' || entry.kind === 'video' ? 'Being looked at…' : 'Add what it is')}
+            </button>
+            {links && <div className={cx(s['kit-links-line'], 'small muted')}>{links}</div>}
+            {!!entry.source && !entry.look_of && (
+              <div className={cx(s['kit-links-line'], 'small muted')}>
+                <Icon name="layers" /> {`Project asset · v${entry.source_version || 1}`}
+              </div>
             )}
           </div>
           <button
-            type="button"
-            className={cx(s['kit-about'], 'small muted')}
-            title="What it shows, how to use it, and how it fits with the rest"
-            onClick={() => onCard(entry)}
+            className={cx('icon-btn', s['kit-remove'])}
+            title="Take it out of the cast"
+            aria-label={`Take ${entry.name} out of the cast`}
+            onClick={() => onRemove(entry)}
           >
-            {entry.use_note ||
-              entry.about ||
-              (entry.kind === 'image' || entry.kind === 'video' ? 'Being looked at…' : 'Add what it is')}
+            <Icon name="close" />
           </button>
-          {links && <div className={cx(s['kit-links-line'], 'small muted')}>{links}</div>}
         </div>
-        <button
-          className={cx('icon-btn', s['kit-remove'])}
-          title="Take it out of the cast"
-          aria-label={`Take ${entry.name} out of the cast`}
-          onClick={() => onRemove(entry)}
-        >
-          ×
-        </button>
+        <NewerNotice entry={entry} onNewer={onNewer} />
       </div>
     );
   };

@@ -1,17 +1,14 @@
 // Two-step sign-in: after the password, a code from an authenticator app (Google Authenticator, 1Password, Authy…).
+// A group of Settings (Task 26, F4): its line says whether it is on, beside the switch; flipping the switch opens what
+// turning it on (or off) asks for under that line, in the same list.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../../../common/api';
-import { Field } from '../../../common/components/AuthForm';
+import { FieldRow, Group, g } from '../../../common/components/Grouped';
 import { NoticeLine, type Notice } from './SettingsPage';
-import { classesOf } from '../../../common/cx';
-import css0 from '../../../common/components/Shared.module.css';
-import css1 from '../../../common/components/Shared2.module.css';
-import css2 from '../../../common/components/Shared3.module.css';
-import css3 from '../create/CreatePage.module.css';
-import css4 from './TwoStep.module.css';
-const css = classesOf(css0, css1, css2, css3, css4);
+import { Spinner } from '../../../common/components/States';
+import s from './TwoStep.module.css';
 
 type State = { enabled: boolean; recovery_left?: number };
 type Step = { adding: { secret: string; uri: string } } | { saved: string[] } | null;
@@ -19,11 +16,21 @@ type Step = { adding: { secret: string; uri: string } } | { saved: string[] } | 
 const formValue = (e: FormEvent<HTMLFormElement>, name: string) =>
   String(new FormData(e.currentTarget).get(name) ?? '');
 
-function PasswordInput() {
-  return <input name="password" type="password" autoComplete="current-password" aria-label="Your password" required />;
+function PasswordInput({ id, className }: { id?: string; className?: string }) {
+  return (
+    <input
+      id={id}
+      className={className}
+      name="password"
+      type="password"
+      autoComplete="current-password"
+      aria-label="Your password"
+      required
+    />
+  );
 }
 
-function CodeInput({ focus = false }: { focus?: boolean }) {
+function CodeInput({ focus = false, id, className }: { focus?: boolean; id?: string; className?: string }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (focus) input.current?.focus();
@@ -31,6 +38,8 @@ function CodeInput({ focus = false }: { focus?: boolean }) {
   return (
     <input
       ref={input}
+      id={id}
+      className={className}
       name="code"
       type="text"
       inputMode="numeric"
@@ -46,10 +55,13 @@ export function TwoStep() {
   const client = useQueryClient();
   const state = useQuery({ queryKey: ['mfa'], queryFn: () => api<State>('/api/auth/mfa') });
   const [step, setStep] = useState<Step>(null);
+  // the switch was flipped: the form that turns it on (or off) is shown; flipping it back puts the form away
+  const [asking, setAsking] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const fail = (err: unknown) => setNotice({ ok: false, text: (err as Error).message });
   const show = (next: Step) => {
     setNotice(null);
+    setAsking(false);
     setStep(next);
   };
   const reload = () => {
@@ -61,15 +73,19 @@ export function TwoStep() {
     work(e).catch(fail);
   };
 
-  let body: ReactNode;
+  // the line beside the switch, and what opens under it
+  let line: ReactNode = null;
+  let under: ReactNode = null;
   if (step && 'adding' in step) {
-    body = (
+    line = 'In your authenticator app, add an account and type in this key (on this phone, the link opens the app):';
+    under = (
       <>
-        <p>In your authenticator app, add an account and type in this key (on this phone, the link opens the app):</p>
-        <div className={css('secret')}>{step.adding.secret.match(/.{1,4}/g)?.join(' ')}</div>
-        <p className="small">
-          <a href={step.adding.uri}>Open in the authenticator app</a>
-        </p>
+        <div className={g.block}>
+          <div className={s.secret}>{step.adding.secret.match(/.{1,4}/g)?.join(' ')}</div>
+          <p className={s.open}>
+            <a href={step.adding.uri}>Open in the authenticator app</a>
+          </p>
+        </div>
         <form
           onSubmit={run(async (e) => {
             const done = await api<{ recovery_codes: string[] }>('/api/auth/mfa/enable', {
@@ -79,30 +95,30 @@ export function TwoStep() {
             show({ saved: done.recovery_codes });
           })}
         >
-          <Field label="The code the app shows now">
+          <FieldRow label="The code the app shows now">
             <CodeInput focus />
-          </Field>
-          <button className="btn primary" style={{ marginTop: 12 }} type="submit">
-            Confirm and turn on
-          </button>
+          </FieldRow>
+          <div className={g.row + ' ' + g.actions}>
+            <button className="btn small primary" type="submit">
+              Confirm and turn on
+            </button>
+          </div>
         </form>
       </>
     );
   } else if (step && 'saved' in step) {
-    body = (
-      <>
-        <p>
-          On. Keep these recovery codes somewhere safe: each signs you in once if you lose your phone. They are not
-          shown again.
-        </p>
-        <div className={css('secret recovery-codes')}>
+    line =
+      'On. Keep these recovery codes somewhere safe: each signs you in once if you lose your phone. They are not shown again.';
+    under = (
+      <div className={g.block}>
+        <div className={s.secret + ' ' + s.codes}>
           {step.saved.map((x) => (
             <span key={x}>{x}</span>
           ))}
         </div>
-        <div className="row" style={{ marginTop: 12 }}>
+        <div className={s.buttons}>
           <button
-            className="btn"
+            className="btn small"
             onClick={() =>
               void navigator.clipboard
                 .writeText(step.saved.join('\n'))
@@ -111,21 +127,27 @@ export function TwoStep() {
           >
             Copy codes
           </button>
-          <button className="btn" onClick={reload}>
+          <button className="btn small" onClick={reload}>
             Done
           </button>
         </div>
-      </>
+      </div>
     );
   } else if (state.isPending) {
-    body = <p className="muted">Loading…</p>;
+    line = (
+      <span className="muted" role="status">
+        <Spinner size={12} /> Loading…
+      </span>
+    );
   } else if (state.data?.enabled) {
-    body = (
+    line = (
       <>
-        <p>
-          {'On. '}
-          <span className="muted">{`${state.data.recovery_left} recovery codes left.`}</span>
-        </p>
+        {'On. '}
+        <span className="muted">{`${state.data.recovery_left} recovery codes left.`}</span>
+      </>
+    );
+    if (asking)
+      under = (
         <form
           onSubmit={run(async (e) => {
             await api('/api/auth/mfa/disable', {
@@ -135,27 +157,24 @@ export function TwoStep() {
             reload();
           })}
         >
-          <div className={css('grid2')}>
-            <Field label="Your password">
-              <PasswordInput />
-            </Field>
-            <Field label="A code from the app, or a recovery code">
-              <CodeInput />
-            </Field>
+          <FieldRow label="Your password">
+            <PasswordInput />
+          </FieldRow>
+          <FieldRow label="A code from the app, or a recovery code">
+            <CodeInput />
+          </FieldRow>
+          <div className={g.row + ' ' + g.actions}>
+            <button className="btn small quiet danger" type="submit">
+              Turn off
+            </button>
           </div>
-          <button className="btn quiet danger" style={{ marginTop: 12 }} type="submit">
-            Turn off
-          </button>
         </form>
-      </>
-    );
+      );
   } else if (state.data) {
-    body = (
-      <>
-        <p>
-          Off. Turn it on and signing in also asks for a code from an app on your phone, so a stolen password is not
-          enough.
-        </p>
+    line =
+      'Off. Turn it on and signing in also asks for a code from an app on your phone, so a stolen password is not enough.';
+    if (asking)
+      under = (
         <form
           onSubmit={run(async (e) => {
             show({
@@ -166,24 +185,44 @@ export function TwoStep() {
             });
           })}
         >
-          <Field label="Your password">
+          <FieldRow label="Your password">
             <PasswordInput />
-          </Field>
-          <button className="btn" style={{ marginTop: 12 }} type="submit">
-            Turn on
-          </button>
+          </FieldRow>
+          <div className={g.row + ' ' + g.actions}>
+            <button className="btn small" type="submit">
+              Turn on
+            </button>
+          </div>
         </form>
-      </>
-    );
+      );
   }
 
+  const failed = state.isError && !step;
   return (
-    <div className={css('card')}>
-      <div className={css('card-head')}>
-        <h2>Two-step sign-in</h2>
-      </div>
-      {state.isError && !step ? null : body}
-      <NoticeLine notice={state.isError && !step ? { ok: false, text: state.error.message } : notice} />
-    </div>
+    <Group title="Two-step sign-in" titleId="two-step-title">
+      {!failed && (
+        <div className={g.list}>
+          <div className={g.row}>
+            <span className={g.name}>{line}</span>
+            {state.data && (
+              <input
+                type="checkbox"
+                role="switch"
+                className="switch"
+                aria-labelledby="two-step-title"
+                checked={step ? true : asking !== state.data.enabled}
+                disabled={!!step}
+                onChange={() => {
+                  setNotice(null);
+                  setAsking((was) => !was);
+                }}
+              />
+            )}
+          </div>
+          {under}
+        </div>
+      )}
+      <NoticeLine notice={failed ? { ok: false, text: state.error.message } : notice} />
+    </Group>
   );
 }

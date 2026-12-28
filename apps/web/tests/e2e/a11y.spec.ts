@@ -53,7 +53,7 @@ test('the canvas: each tab of the panel, a frame selected, the library drawer', 
   await signIn(page);
   const problems: string[] = [];
   await page.goto(`/canvas/${seeded.ref}`);
-  await expect(page.getByText('4 items')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-picture]')).toHaveCount(4, { timeout: 15_000 });
   const panel = page.getByRole('complementary', { name: 'Make something' });
   for (const tab of ['Quick actions', 'Agent', 'NeuralCore']) {
     await panel.getByRole('button', { name: tab, exact: true }).click();
@@ -83,17 +83,18 @@ test('the windows: the viewer, a question, a new project, sharing', async ({ pag
 
   await page.goto('/projects');
   await settled(page);
-  await page
-    .getByRole('button', { name: /New project|Create your first project/ })
-    .first()
-    .click();
+  await page.getByRole('button', { name: 'New project' }).first().click();
   await expect(page.getByRole('dialog')).toBeVisible();
   problems.push(...(await axe(page, 'new project')));
   await page.keyboard.press('Escape');
 
-  await page.goto(`/canvas/${seeded.ref}`);
-  await expect(page.getByText('4 items')).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('button', { name: /Share/ }).first().click();
+  // sharing is on the project's page: the canvas's bar shows only the module's name
+  await page.goto(`/project/${seeded.ref}`);
+  await settled(page);
+  await page
+    .getByTitle(/Add people to this project|See who is in this project/)
+    .first()
+    .click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await settled(page);
   problems.push(...(await axe(page, 'sharing')));
@@ -140,6 +141,7 @@ const SECTIONS = [
   'agent',
   'skills',
   'showcase',
+  'sitemedia',
   'endpoints',
   'roles',
   'audit',

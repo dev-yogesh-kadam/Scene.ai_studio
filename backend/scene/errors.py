@@ -4,10 +4,8 @@ job it was (the canvas shows a failed job with its reason)."""
 # What a failed job's error means, in words for the admin: (part of the message, explanation). The first match wins.
 PLAIN_ERRORS = [
     ("app was restarted", "The studio app was restarted while this job ran, so it could not finish."),
-    ("studio restarted while this ran on this pc", "The studio app was restarted while this ran on this PC, so it could not finish."),
     ("no provider has a key for", "No provider key in use has this model now. The studio's admin can add one in Servers & APIs → Providers."),
     ("comfyui workflow, which the studio no longer uses", "It was made with a ComfyUI workflow, which the studio no longer uses: make it again with one of the models."),
-    ("is not set up on this pc", "A tool on this PC that the job needs is not set up. The studio's admin can set it up (docs/servers.md)."),
     ("finished but sent no", "The provider finished but sent no picture, video or sound."),
     ("hyperframes", "The motion graphic could not be drawn on this machine."),
     ("ffmpeg", "Joining or cutting the video failed on this machine."),

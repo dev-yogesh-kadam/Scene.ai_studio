@@ -42,12 +42,11 @@ def studio(folder, live=False):
     # As the tests' studio (conftest.client): replay reaches Claude by an API key it never uses; live, Claude Code here.
     connection = {} if live else {"claude_connection": "api_key"}
     settings = Settings(database_url=support.POSTGRES, database_loop_guard=support.LOOP_GUARD,
-                        claude_models="sonnet" if live else "off", storage_dir=str(folder / "storage"),
-                        allow_signup=True, signup_credits=500, first_account_local=False, web_dist_dir=str(web),
-                        local_tools_python=str(folder / "no-local-tools" / "python.exe"), **connection)
+                        claude_models="claude-sonnet-5-5" if live else "off", storage_dir=str(folder / "storage"),
+                        allow_signup=True, first_account_local=False, web_dist_dir=str(web), **connection)
     real = claude.converse
     with TestClient(create_app(settings)) as client:
-        # The models: the tests' fake Scene provider (tests/studio_models.py), as Studio_automation's would be.
+        # The models: the tests' fake model provider (tests/studio_models.py).
         if str(TESTS) not in sys.path:
             sys.path.insert(0, str(TESTS))
         import studio_models

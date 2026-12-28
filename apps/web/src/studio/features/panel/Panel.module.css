@@ -1,20 +1,16 @@
 /* The panel on the right of the canvas: Quick action and the Agent, one at a time. */
 .side-panel {
   position: absolute;
-  right: 12px;
-  top: 60px;
-  bottom: 16px;
+  right: 0;
+  top: 46px; /* under the bar across the top (AppShell.module.css) */
+  bottom: 0;
   width: var(--panel-w, 380px);
-  max-width: calc(100% - 24px);
+  max-width: 100%;
   z-index: 4;
   display: none;
   flex-direction: column;
-  background: var(--material);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  border: 1px solid var(--line-strong);
-  border-radius: 22px;
-  box-shadow: var(--shadow);
+  background: var(--surface);
+  border-left: 1px solid var(--line);
 }
 /* The left edge of the panel, to drag it wider or narrower. */
 .panel-grip {
@@ -37,48 +33,15 @@
   border-radius: 2px;
   background: var(--control);
   opacity: 0;
-  transition: opacity 0.2s var(--ease);
-}
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.panel-head {
-  padding-left: 14px;
-}
-.panel-title {
-  font: 650 14px/20px var(--display);
-  font-stretch: var(--wide);
-  letter-spacing: 0;
-}
-.agent-name {
-  color: var(--agent);
+  transition: opacity var(--quick-ms) var(--quick);
 }
 
-/* Bulk generation, an admin's tab of the canvas panel (components/bulk.js): one prompt to many workflows at once. */
-.panel-bulk {
-  display: grid;
-  gap: 14px;
-  align-content: start;
-  grid-auto-rows: max-content;
-  padding: 4px 2px 20px;
-  overflow: auto;
-}
 [data-panel] > .side-panel {
   display: flex;
 }
 .panel-grip:hover::after,
 [data-resizing] .panel-grip::after {
   opacity: 1;
-}
-.panel-head .tabs button {
-  padding: 0 9px;
-  display: grid;
-  place-items: center;
 }
 /* Quick actions, NeuralCore, the agent: each fills the panel under its head. */
 .panel-quick {
@@ -90,15 +53,90 @@
 /* Full screen: the panel covers the canvas and the conversation reads in a centred column, the tabs stay along the
    top. The panel starts 12 px below the tool bars, with the same 12 px on every other side. */
 [data-full] > .side-panel {
-  top: 70px;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
+  top: 46px; /* under the bar across the top (AppShell.module.css) */
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-left: 0;
   width: auto;
   max-width: none;
   z-index: 6;
 }
 [data-full] > .side-panel > .panel-grip,
-[data-full] > .side-panel > .panel-head {
+[data-full] > .panel-rail {
   display: none;
+}
+
+/* The panel's tabs, a strip of buttons on the canvas: just left of the panel, at the right edge while it is closed. */
+.panel-rail {
+  position: absolute;
+  top: 58px;
+  right: 12px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  background: var(--material);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: var(--glass-edge), var(--shadow-s);
+}
+[data-panel] > .panel-rail {
+  right: calc(var(--panel-w, 380px) + 10px);
+}
+.rail-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+.rail-btn:active {
+  scale: var(--press);
+}
+.rail-btn:hover,
+.rail-btn:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.rail-btn.on {
+  background: var(--accent-soft);
+  color: var(--selected);
+}
+.rail-btn svg {
+  width: 18px;
+  height: 18px;
+}
+/* Its name, to the left of the button. */
+.rail-btn::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  font: 500 12px/1.2 var(--sans);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--quick-ms) var(--quick);
+}
+.rail-btn:hover::after,
+.rail-btn:focus-visible::after {
+  opacity: 1;
 }

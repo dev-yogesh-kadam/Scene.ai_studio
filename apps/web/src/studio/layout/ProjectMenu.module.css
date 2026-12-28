@@ -1,0 +1,56 @@
+/* Modules, in the menu under the logo: its list opens beside the menu, level with it. */
+.sub {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.lit {
+  color: var(--text) !important;
+  background: color-mix(in srgb, var(--text) 9%, transparent) !important;
+}
+.more {
+  width: 16px;
+  height: 16px;
+}
+/* .app-menu places a menu under its button; this one sits to the right of its row, in the same card. */
+.flyout {
+  top: -8px !important;
+  left: calc(100% + 8px) !important;
+  width: 240px !important;
+}
+/* A list opened beside its row only fades in (the menus' fade, without their growing): growing, its box would be off for
+   a moment from the one the pointer heads for (the list stays open while the pointer is on its way to it). */
+.sub .flyout {
+  --pop-scale: none;
+  --pop-scale-out: none;
+}
+/* A long list scrolls: its rows keep their height instead of squeezing to fit. */
+.flyout > * {
+  flex-shrink: 0;
+}
+/* The 8px between the row and its list count as the row's: an invisible bridge, so the pointer crossing them keeps it. */
+.sub.open::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 10px;
+}
+@media (max-width: 860px) {
+  .sub.open::after {
+    display: none;
+  }
+  .flyout {
+    position: static !important;
+    width: auto !important;
+    margin: 2px 0 4px 16px;
+    box-shadow: none;
+  }
+}
+/* The menu holding Modules lets its list show outside it. It only fades in, as its list does: the pointer may set off
+   for the list diagonally across its rows at once, so its rows are where they will stay from the first frame. */
+.holds-flyout {
+  overflow: visible !important;
+  --pop-scale: none;
+}

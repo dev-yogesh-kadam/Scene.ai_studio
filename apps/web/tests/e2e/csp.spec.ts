@@ -63,7 +63,17 @@ test('the console: every section', async ({ page }) => {
     'agent',
   ])
     await visit(page, `${CONSOLE}/${section}`);
-  for (const section of ['library', 'projects', 'moderation', 'skills', 'showcase', 'endpoints', 'roles', 'audit'])
+  for (const section of [
+    'library',
+    'projects',
+    'moderation',
+    'skills',
+    'showcase',
+    'sitemedia',
+    'endpoints',
+    'roles',
+    'audit',
+  ])
     await visit(page, `${CONSOLE}/${section}`);
   await visit(page, `${CONSOLE}/settings`);
   await visit(page, `${CONSOLE}/sessions`);

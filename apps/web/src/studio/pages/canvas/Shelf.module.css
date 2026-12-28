@@ -1,4 +1,6 @@
 .canvas-library {
+  /* the floating panel's own rows are centred (.float): here each row is as wide as the drawer */
+  align-items: stretch;
   position: absolute;
   left: 76px;
   top: 72px;

@@ -1,6 +1,6 @@
 // The size of the build: what a page loads before it can run (its first-load JavaScript and styles: the entry script
-// and every file its page names, as the browser fetches them) and the files loaded later, when needed (Three.js, the
-// canvas, the agent). The landing is part of the studio's first load: its styles' order in the one stylesheet decides
+// and every file its page names, as the browser fetches them) and the files loaded later, when needed (the canvas,
+// the agent). The landing is part of the studio's first load: its styles' order in the one stylesheet decides
 // which rule wins, and a file of its own would load them after the rest. With --check it fails when the studio's first-load JavaScript has grown more than
 // 10% past the size kept in bundle-budget.json; with --save it keeps the size of this build there.
 //
@@ -35,6 +35,14 @@ function firstLoad(site, page) {
   return { js: sum(js.map(sizeOf)), css: sum(css.map(sizeOf)), files: js.length + css.length };
 }
 
+/** The landing's real takes and stills (src/common/landing/takes): loaded as the page shows them, never compressed. */
+function takes(site) {
+  const folder = join(dist, site, '_app');
+  const found = readdirSync(folder).filter((f) => /.(mp4|webp)$/.test(f));
+  const bytes = found.reduce((n, f) => n + readFileSync(join(folder, f)).length, 0);
+  return { bytes, gzip: bytes };
+}
+
 /** A file loaded when needed, found by the start of its name (Vite names a chunk after its module). */
 function chunk(site, start) {
   const folder = join(dist, site, '_app');
@@ -47,9 +55,9 @@ const report = {
   'studio: first load, JavaScript': firstLoad('studio', 'studio.html').js,
   'studio: first load, styles': firstLoad('studio', 'studio.html').css,
   'console: first load, JavaScript': existsSync(join(dist, 'console')) ? firstLoad('console', 'console.html').js : null,
-  'Three.js, the landing 3D set (when idle)': chunk('studio', 'landing3d'),
   'canvas page': chunk('studio', 'CanvasPage'),
   'agent (with the canvas)': chunk('studio', 'AgentTabs'),
+  'landing takes (videos, posters, stills)': takes('studio'),
 };
 console.log('Bundle sizes (minified; gzip as sent)');
 for (const [name, size] of Object.entries(report))

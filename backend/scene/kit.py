@@ -15,6 +15,8 @@ the user in the panel or from a result on the canvas.
 
 A kit belongs to one module (a project's main canvas counts as one): nothing is kept outside a project, and nothing is
 shared between modules or projects. The assets saved before kits existed, with no project, are not used at all.
+A project's Assets (project_assets.py) is a place with a kit of its own; a module takes a copy of an asset into its
+own kit, linked to it (source_asset_id), never the asset itself.
 """
 
 import contextlib
@@ -175,6 +177,8 @@ def _own_look(db, user_id, asset_id):
                  and e["tag"] == row["tag"] and e["name"].lower() == found.group(1).strip().lower()), None)
     if base:
         db.run("UPDATE assets SET look_of = ?, variant = ? WHERE id = ?", (base["id"], found.group(2).strip()[:VARIANT_CHARS], asset_id))
+        from . import project_assets
+        project_assets.bump(db, base["id"])   # a look added to a project's asset: a newer version of it
 
 
 def _where(project):
@@ -190,21 +194,33 @@ def entries(db, user_id, project):
     where, params = _where(project)
     with as_everyone() if keeper != user_id else contextlib.nullcontext():
         # made_review: the review of the picture an entry was made from (a sheet the agent made), so a failed one shows
-        rows = db.all("SELECT id, name, tag, kind, filename, size, about, use_note, origin, made_from, always, position, named, created, facts, public_id, "
-                      "project_id, look_of, variant, from_scene, palette, relations, "
+        # about: a copy of a project asset with none of its own shows its asset's (never read again by a model)
+        rows = db.all("SELECT id, name, tag, kind, filename, size, CASE WHEN about = '' AND source_asset_id IS NOT NULL THEN "
+                      "COALESCE((SELECT s.about FROM assets s WHERE s.id = assets.source_asset_id), '') ELSE about END AS about, "
+                      "use_note, origin, made_from, always, position, named, created, facts, public_id, "
+                      "project_id, look_of, variant, from_scene, palette, relations, source_asset_id, source_version, version, "
                       "(SELECT review FROM generations WHERE generations.id = assets.made_from) AS made_review "
                       "FROM assets WHERE user_id = ? AND " + where + " ORDER BY always DESC, position, created", (keeper, *params))
     return [dict(row, type=TYPES.get(row["tag"], "other")) for row in rows]
 
 
 def keeper_of(db, user_id, project):
-    """Whose kit a project's is for this user: their own, or the owner's of a project shared with them."""
+    """Whose kit a project's is for this user: the id of the person who made the project, under which its kit is kept,
+    for everyone let in (also an organization's Owner who didn't make it); their own id when they are not let in."""
     from . import sharing
     role, _, top = sharing.role_in(db, user_id, project)
-    return top["user_id"] if role and role != "owner" else user_id
+    return top["user_id"] if role else user_id
 
 
 ELSEWHERE = "That item is in another module; attach it here first."
+
+
+def _shut_out(db, user_id, module):
+    """Whether this person is not let into an organization's module (they left, or were removed): what they made there,
+    and its NeuralCore, is not theirs to use. An older project keeps its old rule."""
+    from . import sharing
+    role, _, top = sharing.role_in(db, user_id, module)
+    return bool(top and top.get("org_id")) and role is None
 
 
 def item_in_module(db, user_id, module, item_id, kind=None):
@@ -217,6 +233,8 @@ def item_in_module(db, user_id, module, item_id, kind=None):
     which = " AND kind IN ({})".format(", ".join("?" * len(kinds))) if kinds else ""
     if not module:
         return db.one("SELECT * FROM generations WHERE id = ? AND user_id = ? AND project_id IS NULL" + which, (item_id, user_id, *kinds))
+    if _shut_out(db, user_id, module):
+        return None
     keeper = keeper_of(db, user_id, module)
     with as_everyone() if keeper != user_id else contextlib.nullcontext():
         return db.one("SELECT * FROM generations WHERE id = ? AND user_id IN (?, ?) AND project_id = ?" + which,
@@ -226,6 +244,8 @@ def item_in_module(db, user_id, module, item_id, kind=None):
 def entry_in_module(db, user_id, module, asset_id, kind=None):
     """A NeuralCore entry of this module (a row of assets, kept under keeper_of), or None. There is none outside a project."""
     if isinstance(asset_id, bool) or not isinstance(asset_id, int) or not asset_id or not module:
+        return None
+    if _shut_out(db, user_id, module):
         return None
     keeper = keeper_of(db, user_id, module)
     with as_everyone() if keeper != user_id else contextlib.nullcontext():
@@ -259,7 +279,25 @@ def add(db, folder, user_id, project, data, filename, kind, name, tag="other", a
     None outside a project: a kit belongs to a module and is never kept for all work."""
     if not project:
         return None
-    digest = hashlib.sha1(data).hexdigest()[:10]
+    return _add(db, folder, user_id, project, hashlib.sha1(data).hexdigest()[:10], len(data), lambda target: target.write_bytes(data),
+                filename, kind, name, tag, always, named, about, use_note, made_from, origin)
+
+
+def add_file(db, folder, user_id, project, path, filename, kind, name, tag="other", always=False, named=True, about="",
+             use_note="", made_from=None, origin="kit"):
+    """add() for a file on disk (a library item's), read in pieces and copied by its path: never whole in memory."""
+    import shutil
+    if not project:
+        return None
+    sha = hashlib.sha1()
+    with open(path, "rb") as f:
+        for piece in iter(lambda: f.read(1 << 20), b""):
+            sha.update(piece)
+    return _add(db, folder, user_id, project, sha.hexdigest()[:10], Path(path).stat().st_size,
+                lambda target: shutil.copyfile(path, target), filename, kind, name, tag, always, named, about, use_note, made_from, origin)
+
+
+def _add(db, folder, user_id, project, digest, size, write, filename, kind, name, tag, always, named, about, use_note, made_from, origin):
     stored = "{}_{}".format(digest, safe_name(filename))
     where, params = _where(project)
     # the same content, whatever the file was called (its stored name starts with the content's digest)
@@ -278,10 +316,10 @@ def add(db, folder, user_id, project, data, filename, kind, name, tag="other", a
             db.run("UPDATE assets SET {} WHERE id = ?".format(", ".join(k + " = ?" for k in changes)), (*changes.values(), before["id"]))
         return before["id"]
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / stored).write_bytes(data)
+    write(folder / stored)
     asset = db.run("INSERT INTO assets (user_id, name, tag, kind, filename, size, created, origin, project_id, about, use_note, "
                    "made_from, always, position, named) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                   (user_id, name, tag, kind, stored, len(data), time.time(), origin, project or None, clean_note(about),
+                   (user_id, name, tag, kind, stored, size, time.time(), origin, project or None, clean_note(about),
                     clean_note(use_note), made_from, 1 if always else 0, _next_position(db, user_id, project), 1 if named else 0))
     if named:
         _own_look(db, user_id, asset)
@@ -320,6 +358,13 @@ def update(db, user_id, asset_id, changes):
         fields["position"] = float(changes["position"])
     if fields:
         db.run("UPDATE assets SET {} WHERE id = ?".format(", ".join(k + " = ?" for k in fields)), (*fields.values(), asset_id))
+    # A project's asset whose words of what it shows changed, or that became a look of another: a newer version (of the
+    # asset it is a look of), which the modules with a copy are offered (project_assets.bump). Its name, type or order is not.
+    from . import project_assets
+    if "about" in fields and fields["about"] != (row.get("about") or ""):
+        project_assets.bump(db, asset_id)
+    if fields.get("look_of") and fields["look_of"] != row.get("look_of"):
+        project_assets.bump(db, fields["look_of"])
     if "name" in fields and "look_of" not in changes:
         _own_look(db, user_id, asset_id)
     return entry(db, user_id, asset_id)
@@ -545,18 +590,19 @@ def copy_entry(db, assets_dir, row, user_id, project, origin="copied"):
 
 def copy_entries(db, user_id, source, target):
     """The kit of project `source` again in project `target` (a duplicate of the project): the same entries, sharing
-    their files, which stay until no entry uses them (remove)."""
+    their files, which stay until no entry uses them (remove). Returns {the source's entry id: its copy's}."""
     import json
-    fields = "name, tag, kind, filename, size, about, use_note, origin, made_from, always, position, named, variant, from_scene, palette"
+    fields = "name, tag, kind, filename, size, about, use_note, origin, made_from, always, position, named, variant, from_scene, palette, version"
     new_id, links = {}, []
     for row in db.all("SELECT id, look_of, relations, " + fields + " FROM assets WHERE user_id = ? AND project_id = ? ORDER BY position, id",
                       (user_id, source)):
         row = dict(row)
         old, look_of, relations = row.pop("id"), row.pop("look_of"), row.pop("relations")
-        new_id[old] = db.run("INSERT INTO assets (user_id, " + fields + ", project_id, created) VALUES (?, " + ", ".join("?" * 15) + ", ?, ?)",
+        new_id[old] = db.run("INSERT INTO assets (user_id, " + fields + ", project_id, created) VALUES (?, " + ", ".join("?" * len(fields.split(", "))) + ", ?, ?)",
                              (user_id, *row.values(), target, time.time()))
         links.append((new_id[old], look_of, relations))
     for asset, look_of, relations in links:   # the copies point at each other, never back at the source project's entries
         kept = [dict(r, to=new_id[r["to"]]) for r in relations_of({"relations": relations}) if r["to"] in new_id]
         db.run("UPDATE assets SET look_of = ?, relations = ? WHERE id = ?",
                (new_id.get(look_of), json.dumps(kept) if kept else "", asset))
+    return new_id

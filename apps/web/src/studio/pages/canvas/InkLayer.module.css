@@ -1,0 +1,274 @@
+/* Texts and drawings on the canvas (InkLayer.tsx), over the frames, in canvas units: they zoom with the canvas. The fonts
+   are the app's own files (public/fonts, OFL), loaded only when a text uses them; Noto Sans Devanagari stands behind
+   every one, so Hindi and ₹ always show. --inv is 1 / zoom: the bars and handles keep their size on screen. */
+@font-face {
+  font-family: 'Scene Devanagari';
+  src: url('/fonts/NotoSansDevanagari.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Scene Poppins';
+  src: url('/fonts/Poppins-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Scene Poppins';
+  src: url('/fonts/Poppins-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Scene Anton';
+  src: url('/fonts/Anton-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
+.font-archivo {
+  font-family: Archivo, 'Scene Devanagari', sans-serif;
+}
+.font-poppins {
+  font-family: 'Scene Poppins', 'Scene Devanagari', sans-serif;
+}
+.font-devanagari {
+  font-family: 'Scene Devanagari', sans-serif;
+}
+.font-anton {
+  font-family: 'Scene Anton', 'Scene Devanagari', sans-serif;
+}
+.font-mono {
+  font-family: 'Martian Mono', 'Scene Devanagari', monospace;
+}
+
+/* Above every frame (a free one too), under a frame being dragged. */
+.ink {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 900000;
+}
+.strokes {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+/* The kept strokes: one layer (InkLayer.tsx, Strokes), drawn again only when they change. */
+.kept {
+  contain: layout style;
+}
+/* A stroke takes a press on its line only, and only with Move: the frames under it stay clickable. */
+.strokes path {
+  pointer-events: none;
+}
+[data-tool='move'] .strokes path.hit {
+  pointer-events: stroke;
+  cursor: default;
+}
+.stroke-box {
+  position: absolute;
+  pointer-events: none;
+  outline: calc(1.5px * var(--inv, 1)) dashed var(--accent);
+  outline-offset: calc(3px * var(--inv, 1));
+}
+.text {
+  position: absolute;
+  line-height: 1.25;
+  white-space: pre;
+  overflow-wrap: anywhere;
+  cursor: default;
+  user-select: none;
+  min-width: 0.5em;
+  min-height: 1.25em;
+}
+.text.wraps {
+  white-space: pre-wrap;
+}
+.text.selected {
+  outline: calc(1.5px * var(--inv, 1)) dashed var(--accent);
+  outline-offset: calc(4px * var(--inv, 1));
+}
+.text.hidden {
+  visibility: hidden;
+}
+[data-tool='brush'] .text,
+[data-tool='text'] .text,
+[data-tool='pan'] .text {
+  pointer-events: none;
+}
+/* The box a text is typed in: over the text's own place, the same size and font; it grows as it is typed. */
+.editor {
+  position: absolute;
+  pointer-events: auto;
+}
+.editor .text {
+  position: static;
+  visibility: hidden;
+}
+.editor textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: calc(1.5px * var(--inv, 1)) solid var(--accent);
+  outline-offset: calc(4px * var(--inv, 1));
+  background: transparent;
+  font: inherit;
+  line-height: 1.25;
+  color: inherit;
+  resize: none;
+  overflow: hidden;
+  white-space: inherit;
+  caret-color: var(--accent);
+}
+/* The handle at the right of a selected text: dragged, it sets the width the text wraps at. */
+.width-handle {
+  position: absolute;
+  top: 50%;
+  width: calc(10px * var(--inv, 1));
+  height: calc(28px * var(--inv, 1));
+  margin-top: calc(-14px * var(--inv, 1));
+  border-radius: calc(5px * var(--inv, 1));
+  background: var(--accent);
+  box-shadow: 0 0 0 calc(2px * var(--inv, 1)) var(--canvas);
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+
+/* The bar of a selected text, above it, the same size on screen at every zoom. */
+.text-bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  transform: scale(var(--inv, 1));
+  transform-origin: 0 100%;
+  pointer-events: auto;
+  white-space: nowrap;
+  font: 500 13px/1.2 var(--sans);
+}
+.bar-sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: var(--line-strong);
+}
+.bar-btn {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.bar-btn:hover {
+  background: var(--hover);
+}
+.bar-btn[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+}
+.bar-btn:focus-visible,
+.bar-select:focus-visible,
+.bar-size:focus-visible,
+.swatch:focus-visible {
+  outline: var(--ring);
+  outline-offset: 1px;
+}
+.bar-btn :global(.icon) {
+  width: 18px;
+  height: 18px;
+}
+.bar-select {
+  height: 30px;
+  max-width: 150px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+.bar-size {
+  width: 52px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+}
+.bar-color {
+  width: 30px;
+  height: 30px;
+  padding: 3px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.bar-color:hover {
+  background: var(--hover);
+}
+
+/* The brush's bar, beside the tools while Brush is on: colours, a picker, three thicknesses, the eraser. */
+.brush-bar {
+  position: absolute;
+  left: 76px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 16px;
+}
+.swatch {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent);
+  cursor: pointer;
+}
+.swatch[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px var(--canvas),
+    0 0 0 4px var(--accent);
+}
+.thickness {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.thickness i {
+  display: block;
+  width: 20px;
+  border-radius: 99px;
+  background: var(--text);
+}
+.thickness:hover {
+  background: var(--hover);
+}
+.thickness[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}

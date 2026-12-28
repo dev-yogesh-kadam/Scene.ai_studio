@@ -336,11 +336,14 @@ def subtitle_cues(lines, narrator="narrator", chars=ROW_CHARS):
 
 def words_for(lines, transcript):
     """The lines with the times of their words, from a transcription's JSON text that has them (segments with
-    "words": [{"word" or "text", "start", "end"}], as WhisperX writes). A word goes to the line its middle falls in."""
+    "words": [{"word" or "text", "start", "end"}], as WhisperX writes, or one top-level "words" list, as the Transcribe
+    workflow writes). A word goes to the line its middle falls in."""
     data = json.loads(transcript)
     segments = data.get("segments") if isinstance(data, dict) else data
     words = []
-    for seg in segments if isinstance(segments, list) else []:
+    # The studio's Transcribe workflow (SceneTranscribe) keeps its words in one top-level list, not in each segment.
+    listed = [{"words": data["words"]}] if isinstance(data, dict) and isinstance(data.get("words"), list) else segments
+    for seg in listed if isinstance(listed, list) else []:
         for w in (seg.get("words") or []) if isinstance(seg, dict) else []:
             if isinstance(w, dict) and isinstance(w.get("start"), (int, float)) and isinstance(w.get("end"), (int, float)):
                 words.append({"word": str(w.get("word") or w.get("text") or "").strip(), "start": float(w["start"]), "end": float(w["end"])})
@@ -501,9 +504,12 @@ async def burn_subtitles(video, cues, target, style=None):
     the words, karaoke word by word on cues that keep their words' times)."""
     if not cues:
         raise MediaError("There are no subtitles to burn in.")
+    found = await probe(video)
+    # its sound copied when an MP4 can hold it as it is, else made AAC (Vorbis, AMR, PCM...)
+    sound = ["-c:a", "copy"] if all(c in ("aac", "mp3", "alac", "ac3", "eac3", "opus", "flac") for c in found["audio_codecs"]) \
+        else ["-c:a", "aac", "-b:a", "192k"]
     if style:
-        found = await probe(video)
-        head = ass_head(style, found["width"] // 2 * 2 or 1080, found["height"] // 2 * 2 or 1080)
+        head = ass_head(style, found["display_width"] // 2 * 2 or 1080, found["display_height"] // 2 * 2 or 1080)   # as it plays
         font = _font_file(style["font"])
     else:
         head, font = ASS_HEAD, FONTS / FONT
@@ -512,7 +518,7 @@ async def burn_subtitles(video, cues, target, style=None):
         shutil.copy(font, Path(work) / "fonts" / font.name)
         (Path(work) / "subs.ass").write_text(head + _events(cues, style), encoding="utf-8")
         await _ffmpeg("-loglevel", "error", "-i", Path(video).resolve(), "-map", "0:v:0", "-map", "0:a?",
-                      "-vf", "ass=subs.ass:fontsdir=fonts:shaping=complex", "-r", FPS, *ENCODE, "-c:a", "copy",
+                      "-vf", "scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1,ass=subs.ass:fontsdir=fonts:shaping=complex", "-r", FPS, *ENCODE, *sound,
                       "-movflags", "+faststart", Path(target).resolve(), cwd=work)
     found = await probe(target)
     return {"seconds": found["seconds"], "width": found["width"], "height": found["height"], "cues": len(cues),

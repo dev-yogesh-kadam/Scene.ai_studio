@@ -3,7 +3,7 @@
 import { api } from '../../../common/api';
 import { Segmented } from '../../../common/components/Segmented';
 import { openViewer } from '../../../common/media/Viewer';
-import type { Item } from '../../../common/media/item';
+import { modelOf, type Item } from '../../../common/media/item';
 import { useConsole, useFilters, useSection } from '../shared/context';
 import { Loaded, Pager, Person, SearchBox, Table, bytes, failed, number, stamp, sure } from '../shared/ui';
 import { classesOf } from '../../../common/cx';
@@ -105,7 +105,7 @@ export default function Library() {
             </div>
             <div className={css('card')}>
               <Table
-                head={['Name', 'Type', 'User', 'Project', 'Workflow', 'Settings', 'Size', 'Made']}
+                head={['Name', 'Type', 'User', 'Project', 'Model', 'Settings', 'Size', 'Made']}
                 rows={data.items.map((item) => [
                   <b key="n">{item.name}</b>,
                   KIND[item.kind] || item.kind,
@@ -115,7 +115,11 @@ export default function Library() {
                       None
                     </span>
                   ),
-                  item.settings.workflow_title || item.workflow.split('/')[1].replace(/_/g, ' '),
+                  modelOf(item) || (
+                    <span key="w" className="muted">
+                      {item.workflow.startsWith('upload/') ? 'Uploaded' : '—'}
+                    </span>
+                  ),
                   <span key="s" className="small">
                     {item.summary}
                   </span>,

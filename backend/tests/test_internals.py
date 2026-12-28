@@ -12,7 +12,7 @@ def test_an_admin_and_an_insider_see_the_workings_and_a_user_does_not():
     assert "internals" in staff.AREAS and staff.sees("insider", "internals") and not staff.sees("finance", "internals")
 
 
-def test_the_rows_of_work_say_no_skill_neuralcore_session_or_tokens():
+def test_the_rows_of_work_say_no_session_or_tokens_and_keep_skill_and_neuralcore_names():
     titles = internals._titles()
     rows = [{"type": "activity", "icon": "skill", "text": "Read the skill “Script to Video”"},
             {"type": "activity", "icon": "skill", "text": "Carried on with “Script to Video”, the skill of this run"},
@@ -23,10 +23,13 @@ def test_the_rows_of_work_say_no_skill_neuralcore_session_or_tokens():
             {"type": "thought", "text": "The script-to-video skill wants the sheets first; a short film needs a director's eye."}]
     shown = internals.plain_log(rows, titles)
     texts = [r["text"] for r in shown]
-    assert texts[:4] == ["Used a skill", "Checked the project's references", "Picked up the conversation", "Checked and priced 8 steps"]
-    assert not any("token" in t or "NeuralCore" in t or "Claude" in t or "Script to Video" in t for t in texts)
-    # A skill's id is taken out of a thought; plain words that are also names of skills ("short film", "director") stay.
-    assert "script-to-video" not in texts[4] and "a short film" in texts[4] and "director" in texts[4]
+    # Task 7: the same rows for everyone (none merged or left out); skill names and NeuralCore stay; the session and the
+    # tokens do not.
+    assert texts[:5] == ["Read the skill “Script to Video”", "Carried on with “Script to Video”, the skill of this run",
+                         "Opened NeuralCore: 1 entry", "Picked up the conversation", "Checked and priced 8 steps"]
+    assert not any("token" in t or "Claude" in t for t in texts)
+    # The thought written out is not a user's to read (Task 7): only how long it took.
+    assert texts[5] == "" and len(texts) == 6
 
 
 def test_a_plan_streamed_to_a_user_is_in_plain_words_and_to_an_admin_as_it_is():
@@ -39,6 +42,7 @@ def test_a_plan_streamed_to_a_user_is_in_plain_words_and_to_an_admin_as_it_is():
         return [e async for e in internals.for_user(events(), user)]
 
     plain = asyncio.run(collect({"role": "user"}))
-    assert [e.get("text") for e in plain[:-1]] == ["Used a skill"] and plain[-1]["activity"] == []
+    assert [e.get("text") for e in plain[:-1]] == ["Read the skill “Script to Video”", "Loaded the skill “Script to Video”"]
+    assert plain[-1]["activity"] == []
     whole = asyncio.run(collect({"role": "admin"}))
     assert whole[0]["text"] == "Read the skill “Script to Video”" and whole[-1]["activity"][0]["text"] == "Read 9 tokens"

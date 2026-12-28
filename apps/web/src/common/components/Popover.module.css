@@ -1,29 +1,63 @@
-:global(.seg) button.on {
-  background: var(--thumb);
-  color: var(--text);
-  box-shadow: var(--sheen), var(--shadow-s);
-}
-.menu-sep {
-  height: 1px;
-  margin: 6px 4px;
-  background: var(--line);
-}
-:global(.btn).on {
-  background: var(--agent-soft);
-}
-:global(.btn).on {
-  color: var(--agent);
-}
-/* The menus a pill or the permission button opens. */
-.pop {
-  position: fixed;
-  z-index: 60;
+/* ---------------------------------------------------------------- one menu style (Task 26, F2)
+Every menu of the studio wears these: an opaque surface, --r-m, 6 px in, rows 32 px high, hairline separators, a
+keyboard hint right-aligned in faint. .menu is the look and the one open animation (a menu placed by popover() adds
+.pop, which places it; the app, people, Team and skill menus add .menu to their own boxes); .pop-item is a row. */
+.menu {
   padding: 6px;
   background: var(--raised);
   border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
-  animation: pop-in 0.12s var(--ease);
+  border-radius: var(--r-m);
+  box-shadow: var(--depth-overlay);
+  color: var(--text);
+  /* It grows out of its button (Task 27, G2): from --pop-scale (0.96; none with calm motion: a fade only) and clear, the
+     scale on --snappy and the fade on --quick, from the corner at its button. CSS alone: @starting-style is how it looks
+     the moment it is shown (mounted, or no longer .hidden); allow-discrete keeps it drawn while it leaves. */
+  transform-origin: top left;
+  transition:
+    opacity var(--quick-ms) var(--quick),
+    scale var(--snappy-ms) var(--snappy),
+    display var(--snappy-ms) var(--snappy) allow-discrete;
+}
+@starting-style {
+  .menu {
+    opacity: 0;
+    scale: var(--pop-scale);
+  }
+}
+/* above its button (popover() chose that side): it grows upward from the button */
+.menu[data-side='above'] {
+  transform-origin: bottom left;
+}
+/* It leaves faster than it came, on --quick-out: hidden by its button (.hidden: display none once faded), or let go by
+   popover() (data-leaving, while it waits as long to be taken away). */
+.menu:global(.hidden),
+.menu[data-leaving] {
+  opacity: 0;
+  scale: var(--pop-scale-out);
+  pointer-events: none;
+  transition:
+    opacity var(--quick-out-ms) var(--quick-out),
+    scale var(--quick-out-ms) var(--quick-out),
+    display var(--quick-out-ms) var(--quick-out) allow-discrete;
+}
+.menu-sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--line);
+}
+.menu-hint,
+.pop-item > .menu-hint {
+  flex: none;
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--faint);
+  font: var(--t-callout);
+  white-space: nowrap;
+}
+/* Where popover() puts a menu: by its button, over the page (or inside the window the button is in). */
+.pop {
+  position: fixed;
+  z-index: 60;
   max-width: calc(100vw - 16px);
   /* a long list (the workflows) scrolls inside the window instead of running off its bottom */
   max-height: calc(100vh - 16px);
@@ -41,35 +75,39 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 10px;
+  min-height: 32px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: none;
   color: var(--text);
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
-  font: 13px/1.35 var(--sans);
+  font: var(--t-body);
 }
+/* a wash of the text colour: seen on the menu's raised ground in both themes */
 .pop-item:hover,
-.pop-item:focus-visible,
+.pop-item:focus-visible {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+/* the row that is chosen (the page shown, the model in use): the one selected look (Task 26 Part 1, E5) */
 .pop-item.on {
-  background: var(--hover);
+  background: var(--accent-soft);
+  color: var(--selected);
+}
+.pop-item.on > :global(.icon) {
+  color: var(--selected);
 }
 .pop-item > :global(.icon) {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   flex: none;
   color: var(--muted);
 }
 /* The + menu of a message box or a reference slot: where a file comes from, with what it takes on the right. */
 .add-menu {
   min-width: 230px;
-}
-.add-menu-hint {
-  margin-left: 16px;
-  color: var(--muted);
-  font-size: 12px;
-  font-style: italic;
 }
 .pop-item > span {
   display: grid;
@@ -108,8 +146,8 @@
   background: var(--active);
 }
 .pop-choice.on {
-  background: var(--text);
-  color: var(--bg);
+  background: var(--accent-soft);
+  color: var(--selected);
 }
 .pop-shapes {
   display: flex;
@@ -201,11 +239,17 @@ modules carried over from the classic studio and console). Loaded in their old o
 /* ---------------------------------------------------------------- touch and motion
 After Apple's "Designing Fluid Interfaces". Whatever can be pressed answers the moment the pointer goes down, not when
 it lets go. Things that can be dragged lift while they are held; the springs that move them are in js/spring.js. */
+.pop-item {
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
 .pop-item:active {
-  scale: 0.97;
+  scale: var(--press);
 }
 @media (prefers-contrast: more) {
-  .pop {
+  .menu {
     border-color: var(--text);
   }
 }
@@ -215,10 +259,4 @@ it lets go. Things that can be dragged lift while they are held; the springs tha
 }
 .pop-item:global(.danger):hover {
   background: var(--bad-soft);
-}
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
 }

@@ -34,7 +34,7 @@ def fake_claude(monkeypatch, *outputs):
     """Claude Code prints `outputs` in turn; returns the runs it was started for: {"args", "message", "system"}."""
     runs, left = [], list(outputs)
 
-    async def run(args, line, room, timeout, files=None, program=None):
+    async def run(args, line, room, timeout, files=None, program=None, account=None):
         assert args[args.index("--system-prompt-file") + 1] == "@system_prompt"   # the prompt goes as a file's text
         runs.append({"args": args, "message": json.loads(line)["message"], "system": files["system_prompt"], "room": room})
         out = left.pop(0)
@@ -74,7 +74,7 @@ def test_claude_answers_in_the_agents_shape_with_its_own_tools_off(monkeypatch):
     assert args[args.index("--model") + 1] == "sonnet" and args[args.index("--tools") + 1] == ""   # it only answers
     assert args[args.index("--setting-sources") + 1] == "" and "--strict-mcp-config" in args and "--no-session-persistence" in args
     assert json.loads(args[args.index("--json-schema") + 1])["required"] == ["thought", "concept", "reply", "steps", "direction", "question",
-                                                                             "claims_making", "wants_sound", "go_ahead"]
+                                                                             "claims_making", "wants_sound", "go_ahead", "more_to_make"]
     assert runs[0]["system"].startswith("You plan.")
     assert runs[0]["message"]["content"][-1]["text"].endswith("hi")
     assert brain.claude_limits["status"] == "allowed"
@@ -120,7 +120,7 @@ def test_a_message_with_no_tab_runs_in_a_session_of_its_own_that_is_then_forgott
     brain = brain_with_claude()
     opened = fake_live(monkeypatch, [("tool", "find_assets", {"query": "Mira"}), result(dict(PLAN, reply="Mira is item 7."), session="s-5")])
     forgotten = []
-    monkeypatch.setattr(claude, "forget", lambda s, session: forgotten.append(session))
+    monkeypatch.setattr(claude, "forget", lambda s, session, account=None: forgotten.append(session))
 
     async def find_assets(call):
         return "item 7: Mira"
@@ -258,7 +258,7 @@ def test_a_deleted_tab_lets_its_claude_sessions_go_and_keeps_their_story(tmp_pat
     row = sessions.open_row(state.db, 1, 3, "tab1", "claude/sonnet", 1_000_000)
     sessions.record(state.db, row["id"], "user", "hello")
     forgotten = []
-    monkeypatch.setattr(claude, "forget", lambda s, session: forgotten.append(session))
+    monkeypatch.setattr(claude, "forget", lambda s, session, account=None: forgotten.append(session))
     monkeypatch.setattr(workspace, "_project_id", lambda *a: 3)
     request = SimpleNamespace(app=SimpleNamespace(state=state))
     asyncio.run(workspace.delete_board("agent-tab1", request, 3, {"id": 1}))
@@ -503,7 +503,7 @@ def test_compact_now_goes_on_in_the_same_session(monkeypatch):
     claude.live.clear()
     started = []
 
-    async def run(args, line, room, timeout, files=None, program=None):
+    async def run(args, line, room, timeout, files=None, program=None, account=None):
         started.append((args, line))
         return Run(printed({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "post_tokens": 9_000}},
                            {"type": "result", "subtype": "success", "is_error": False, "session_id": "s-1", "result": ""}))

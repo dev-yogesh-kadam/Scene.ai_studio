@@ -1,0 +1,130 @@
+/* The settings pages' side menu (SettingsMenu.tsx). Studio's tokens only, so both themes follow. */
+
+.frame {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+
+.menu {
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+}
+
+.body {
+  min-width: 0;
+}
+
+.fold {
+  display: none;
+}
+
+.list {
+  display: grid;
+  gap: 18px;
+}
+
+.title {
+  margin: 0 0 6px 10px;
+  color: var(--muted);
+  font: 600 11px/16px var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-s);
+  color: var(--text);
+  font: 450 14px/20px var(--sans);
+  text-decoration: none;
+}
+
+.item svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.item:hover {
+  background: var(--hover);
+}
+
+.item:focus-visible {
+  outline: var(--ring);
+  outline-offset: 1px;
+}
+
+/* The page shown: the one selected look, a soft accent fill with the accent's words (--selected: a shade toward the
+   text, so 4.5:1 on the wash over the page's ground in the light theme too). */
+.item[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--selected);
+  font-weight: 600;
+}
+
+.item[aria-current='page'] svg {
+  color: var(--accent);
+}
+
+/* A phone: the menu folds up under one button that names the page shown. */
+@media (max-width: 860px) {
+  .frame {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .menu {
+    position: static;
+  }
+
+  .fold {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-s);
+    background: var(--surface);
+    color: var(--text);
+    font: 500 14px/20px var(--sans);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .fold span {
+    flex: 1;
+  }
+
+  .fold svg {
+    color: var(--muted);
+  }
+
+  .fold:focus-visible {
+    outline: var(--ring);
+    outline-offset: 1px;
+  }
+
+  .list {
+    display: none;
+    margin-top: 8px;
+    padding: 12px 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-s);
+    background: var(--surface);
+  }
+
+  .list.open {
+    display: grid;
+  }
+
+  .item {
+    min-height: 44px;
+  }
+}

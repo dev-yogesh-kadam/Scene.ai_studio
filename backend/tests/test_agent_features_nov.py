@@ -3,6 +3,7 @@ opinion, the check of every finished result and one retake by itself, Hindi resp
 and boards for the canvas, switched-off resolutions, several questions at once, a chat's own workflows, sounds placed
 by shot, and an entry's fields through book_save. No model, render server or web is used: each is faked."""
 
+from orgs_help import into_quick, org_balance, quick_id  # since 0039 the agent works in Quick creations, not in no project
 import asyncio
 import json
 import time
@@ -17,6 +18,10 @@ from test_agent_review import FAILED, PASSED, model_says
 from test_agent_shots import hosted
 from test_api import register
 from test_claude import ALLOWED, answered, brain_with_claude, fake_claude, printed
+
+
+# Agent tests from before organizations: their requests that name no project go to Quick creations (conftest.in_quick)
+pytestmark = pytest.mark.usefixtures("in_quick")
 
 OTHER = {"name": "Bo", "email": "bo@example.com", "password": "correct horse"}
 
@@ -122,7 +127,7 @@ def test_a_skill_under_way_is_not_left_for_another_unless_handed_on(client, monk
     client.post("/api/agent/plan", json={"instruction": "/script-to-video go"})
     results = [t for t in told(seen) if t.startswith("Result of read_skill")]
     assert "is in use" in results[0]
-    assert "Shot Planner (skill shot-planner" in results[1]   # a craft skill the skill calls for is loaded
+    assert "Craft Director (skill shot-planner" in results[1]   # a craft skill the skill calls for is loaded
 
 
 def test_a_video_with_no_skill_picked_runs_script_to_video_and_nothing_else_loads_by_itself(client, monkeypatch):
@@ -141,14 +146,14 @@ def test_a_video_with_no_skill_picked_runs_script_to_video_and_nothing_else_load
     seen = hosted(monkeypatch, client, {"tool": "read_skill", "op": "director", "query": "0"},
                   {"tool": "read_skill", "op": "product-ad", "query": "0"}, {"tool": "finish", "reply": "ok"})
     plan = client.post("/api/agent/plan", json={"instruction": "make a video from my script and this audio", "run": "s2v-1"}).json()
-    assert any(e["text"].startswith("No skill picked: “Story to Screen") for e in plan["activity"])
+    assert any(e["text"] == "Script to Video · chosen by Studio, the default for making a video" for e in plan["activity"])
     results = [t for t in told(seen) if t.startswith("Result of read_skill")]
-    assert "Shot Planner (skill shot-planner" in results[0] and "is in use" in results[1]
-    assert runs.kept_skill(client.app.state.db, 1, "s2v-1", 0) == "story-to-screen"
+    assert "Craft Director (skill shot-planner" in results[0] and "is in use" in results[1]
+    assert runs.kept_skill(client.app.state.db, 1, "s2v-1", quick_id(client)) == "story-to-screen"
     # a skill the user picked is not replaced by the default
     hosted(monkeypatch, client, {"tool": "finish", "reply": "ok"})
     plan = client.post("/api/agent/plan", json={"instruction": "/product-ad make a video for our shoes"}).json()
-    assert not any(e["text"].startswith("No skill picked") for e in plan["activity"])
+    assert not any("chosen by Studio" in e["text"] for e in plan["activity"])
 
 
 # ---------------------------------------------------------------- 5: explain mode
@@ -248,28 +253,32 @@ def test_a_finished_shot_is_checked_in_the_background_and_retaken_once_when_allo
     assert client.get("/api/agent/preferences").json() == {"retry_once": False, **others}
     # off: checked and kept, nothing made again
     item, job = shot(client, me["id"], "job0")
+    into_quick(client, item)   # in a project: the review and its retake run only there
     verdict = client.portal.call(aftercare.after, state, job, 0)
     assert verdict["passed"] is False and verdict["by"] == "auto" and "retake_job" not in verdict
     # on: one retake, charged like any render, take 2 of the same shot with its number
     assert client.put("/api/agent/preferences", json={"retry_once": True}).json() == {"retry_once": True, **others}
     item, job = shot(client, me["id"], "job1")
-    before = state.credits.balance(me["id"])
+    into_quick(client, item)   # in a project: the review and its retake run only there
+    before = org_balance(client)   # Task 5: the organization's
     verdict = client.portal.call(aftercare.after, state, job, 0)
     assert "retake_job" in verdict, verdict
     retake = state.db.one("SELECT * FROM jobs WHERE id = ?", (verdict["retake_job"],))
     made = json.loads(retake["settings"])
     assert made["shot"] == {"id": "s1", "take": 2} and made["shot_number"] == 4 and made["auto_retake"] is True
-    assert state.credits.balance(me["id"]) == before - verdict["retake_credits"] > 0 or verdict["retake_credits"] == 0
+    assert org_balance(client) == before - verdict["retake_credits"] > 0 or verdict["retake_credits"] == 0
     # the panel finds the verdict and the retake, and reviews nothing again
     found = client.post("/api/agent/review", json={"item": item}).json()
     assert found["retaken"]["job"] == verdict["retake_job"] and found["retake"] is None
     # a retake that fails too is not retried: its verdict says it failed twice
     item, job = shot(client, me["id"], "job2", take=2)
+    into_quick(client, item)   # in a project: the review and its retake run only there
     verdict = client.portal.call(aftercare.after, state, job, 0)
     assert verdict["passed"] is False and review.load(state.db.one("SELECT review FROM generations WHERE id = ?", (item,)))["twice"] is True
     # one that passed is left as it is; one checked already is not checked again
     model_says(monkeypatch, client, PASSED)
     item, job = shot(client, me["id"], "job3")
+    into_quick(client, item)   # in a project: the review and its retake run only there
     assert client.portal.call(aftercare.after, state, job, 0)["passed"] is True
     assert client.portal.call(aftercare.after, state, job, 0) is None
 
@@ -388,7 +397,7 @@ def test_a_chat_pinned_to_a_workflow_plans_on_it(client, monkeypatch):
     hosted(monkeypatch, client, {"tool": "finish", "reply": "One.", "steps": [dict(STEP, workflow="video/somewhere_else")]})
     plan = client.post("/api/agent/plan", json={"instruction": "a dog", "workflows": ["video/@seedance_2_5"]}).json()
     said = [e.get("text", "") for e in plan["activity"]]
-    assert any(t.startswith("Uses the workflows chosen for this chat: ") for t in said)
+    assert any(t.startswith("Uses the models chosen for this chat: ") for t in said)
     assert any("which this chat does not use: it is made on" in t for t in said)
     assert plan["steps"][0]["settings"]["workflow"] == "video/@seedance_2_5"
 
@@ -400,8 +409,20 @@ def test_a_chat_pin_of_a_generation_server_model_is_left_out(client, monkeypatch
     hosted(monkeypatch, client, {"tool": "finish", "reply": "One.", "steps": [STEP]})
     plan = client.post("/api/agent/plan", json={"instruction": "a dog", "workflows": ["video/generation_video#kling_4_0"]}).json()
     said = [e.get("text", "") for e in plan["activity"]]
-    assert not any(t.startswith("Uses the workflows chosen for this chat") for t in said), said
+    assert not any(t.startswith("Uses the models chosen for this chat") for t in said), said
     assert plan["steps"][0]["settings"]["workflow"] == "video/@seedance_2_5"
+
+
+def test_a_chat_pin_of_a_retired_model_falls_back_to_the_agent_choosing(client, monkeypatch):
+    """A tab pinned to a ComfyUI workflow retired on 22 December 2026 (video/@video_lipsync): it is offered no more, so
+    the pin is left out and video is not narrowed to nothing. The default video model, if retired too, is ignored."""
+    register(client)
+    client.app.state.settings.default_workflow = "video/@magi2_text_to_video"
+    hosted(monkeypatch, client, {"tool": "finish", "reply": "One.", "steps": [STEP]})
+    plan = client.post("/api/agent/plan", json={"instruction": "a dog", "workflows": ["video/@video_lipsync"]}).json()
+    said = [e.get("text", "") for e in plan["activity"]]
+    assert not any(t.startswith("Uses the models chosen for this chat") for t in said), said
+    assert plan["steps"] and plan["steps"][0]["settings"]["workflow"] == "video/@seedance_2_5"
 
 
 # ---------------------------------------------------------------- 17: an entry's fields through book_save

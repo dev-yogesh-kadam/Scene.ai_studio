@@ -5,6 +5,7 @@ The key is SCENE_SECRET_KEY when it is set, else the file secret_key_file names 
 made on first start. It is never in the database or the backups: keep a copy of it somewhere safe, since without it
 the stored secrets can't be read (they are then entered again in the console and the studio's Settings)."""
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 MARK = "enc1:"   # what a sealed value starts with; one without it is from before secrets were sealed
 _box = None
+_raw = b""   # the key itself, for keys derived from it (derived())
 
 
 def configure(key_file):
@@ -28,14 +30,24 @@ def configure(key_file):
             except OSError:
                 pass
         key = key_file.read_text(encoding="ascii").strip()
-    _box = Fernet(key.encode("ascii"))
+    global _raw
+    _raw = key.encode("ascii")
+    _box = Fernet(_raw)
 
 
 def _fernet():
-    global _box
+    global _box, _raw
     if _box is None:   # not configured (a test calling straight in): a key for this process alone
-        _box = Fernet(Fernet.generate_key())
+        _raw = Fernet.generate_key()
+        _box = Fernet(_raw)
     return _box
+
+
+def derived(purpose):
+    """A key of its own for one purpose (signing the providers' links: provider_links.py), made from the secret key:
+    the same after a restart, different for each purpose, and telling nothing of the secret key itself."""
+    _fernet()
+    return hashlib.sha256(b"scene.ai:" + str(purpose).encode("utf-8") + b":" + _raw).digest()
 
 
 def seal(text):

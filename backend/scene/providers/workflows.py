@@ -9,11 +9,11 @@ credits) works on it unchanged:
 - the prompt (or a speech's text), the length and every other free value as a primitive node linked into it (the
   prompt is titled "Prompt", the length "Duration (seconds)", which gives them their roles);
 - every choice (an enum, a yes/no) as an option of the presets, with a rule per choice that writes it into the node;
-- every file input (marked "x-file", v1.file_fields) as a reference slot: a first or last frame as its own slot, a
+- every file input (marked "x-file", contract.file_fields) as a reference slot: a first or last frame as its own slot, a
   list of reference pictures as the presets' list of references, other lists as numbered slots.
 
 The queue sends such a job through the provider (jobs.py, _run_provider): the graph is built as any workflow's
-(workflows.build_prompt), and the provider node's inputs are its `input`, files uploaded first (POST /v1/files).
+(workflows.build_prompt), and the provider node's inputs are its `input`, files uploaded first (the adapter's upload).
 A model offered by several providers is one workflow: the router picks the provider and key for each job. A model with
 a prompt, a length and a first frame makes long videos of several clips (jobs._run_provider_chain), each starting on
 the last frame of the one before."""
@@ -25,12 +25,13 @@ import time
 
 from ..db import as_everyone, offload
 from . import registry
-from .base import CAPABILITY_FOLDERS
-from .v1 import file_fields
+from .base import CAPABILITY_FOLDERS, MODEL_KINDS
+from .contract import file_fields
 
 PROVIDER_NODE = "100"
 PROVIDER_CLASS = "ProviderJob"
 MARK = "@"            # a provider model's workflow id is <folder>/@<model id>
+COMFY = "x-comfy"     # a ComfyUI model's input_schema names its workflow file here (providers/comfyui.py)
 FRESH = 5             # seconds the models and the switch are kept between reads
 LIST_MOST = 9         # reference slots of a list whose length the model does not say
 SEEN = "models_seen"  # the workflow ids of the models offered so far (a JSON list): ProviderWorkflows._hold_new
@@ -75,6 +76,8 @@ def build(model):
         return None
     schema = model.get("input_schema") or {}
     limits = model.get("limits") or {}
+    if schema.get(COMFY):
+        return _comfy(wid, model, schema[COMFY], limits)
     properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
     order = [n for n in schema.get(registry.ORDER) or [] if n in properties]   # the provider's order (jsonb keeps none)
     properties = {n: properties[n] for n in order + [n for n in properties if n not in order]}
@@ -119,7 +122,9 @@ def build(model):
                 profile["refs"] = {"mode": "dynamic", "max": most, "min": 1 if name in required else 0,
                                    "node_class": "LoadImage", "node_input": "image", "node_id": "ref_{n}",
                                    "label": "REFERENCE {n}", "target_node": PROVIDER_NODE,
-                                   "target_input": name + "#{n}", "first_index": 1, "prompt_tag": "image {n}"}
+                                   "target_input": name + "#{n}", "first_index": 1,
+                                   # how the prompt names each picture: the provider's own (Seedance: "@Image{n}")
+                                   "prompt_tag": str(spec.get("x-tag") or "image {n}")}
                 continue
             for n in range(1, most + 1):
                 nid = node("ProviderOptional" + kind.capitalize(), {kind: "none"}, "{} {}".format(label.rstrip("s"), n))
@@ -171,10 +176,42 @@ def build(model):
         sink[name] = [nid, 0]
     if "Prompt" not in [n["_meta"]["title"] for n in nodes.values()]:
         profile["prompt_optional"] = True
+    if limits.get("no_chain"):   # a paid model: one clip a job (a failed clip of a chain would refund those paid for)
+        profile["no_chain"] = True
+    if limits.get("bill_by") in ("audio", "video"):   # as long as its voice track (or video): billed by its measured length
+        profile["pricing"] = {"source": limits["bill_by"]}
+    if limits.get("rights"):   # asked before every job (a face and a voice made to speak): the studio's confirmation
+        profile["confirm"] = [{"message": str(limits["rights"]), "when": {}}]
     said = price_words(model.get("pricing") or {})
     if said:
         profile["hints"].append("The provider's price: " + said + ".")
     return {"id": wid, "nodes": nodes, "info": {}, "profile": profile, "approximate": False}
+
+
+def _comfy(wid, model, name, limits):
+    """A ComfyUI workflow (providers/comfyui.py) as the studio runs it: its own graph and presets, as the studio's
+    workflow files always were, with the provider's facts. The job sends the graph the studio builds from them
+    (jobs._provider_clip_once), so it has no ProviderJob node. Never made of several clips: a clip of a chain would need
+    the chain's ProviderJob inputs (its first frame), so the agent plans long videos shot by shot."""
+    from .comfyui import load
+    found = load(name)
+    if found is None:
+        return None
+    profile = copy.deepcopy(found["profile"])
+    for key in ("patch_nodes", "capability", "outputs", "seconds", "typical_seconds", "timeout_seconds", "limits"):
+        profile.pop(key, None)
+    profile.setdefault("title", model.get("name") or name)
+    profile["no_chain"] = True
+    profile["provider"] = {"model": model["model_id"], "capability": model["capability"], "limits": limits, "pricing": {},
+                           "typical_seconds": model.get("typical_seconds"), "can_cancel": True, "files": {},
+                           "prompt_chars": 0, "comfy": True}
+    return {"id": wid, "nodes": copy.deepcopy(found["nodes"]), "info": copy.deepcopy(found["info"]), "profile": profile,
+            "approximate": False}
+
+
+def is_comfy(wf):
+    """Whether a workflow is a ComfyUI workflow, whose job is the graph itself."""
+    return bool(((wf or {}).get("profile") or {}).get("provider", {}).get("comfy"))
 
 
 MARKS = "model_marks"   # {workflow id: {"featured": bool, "new": bool}}: what the console set (marks(), set_mark())
@@ -236,7 +273,10 @@ def set_mark(db, workflow, featured, new):
 
 
 def price_words(pricing):
-    """The provider's price list in a few words ("6 credits a second at 480p, 10 at 720p"), or ""."""
+    """The provider's price list in a few words ("6 credits a second at 480p, 10 at 720p"), or "". A price in dollars
+    per video token or a second (OpenRouter) is ours to set in studio credits: "" (the console's Pricing shows our cost)."""
+    if pricing.get("unit") in ("video_token", "second", "megapixel_second", "image") and "usd" in pricing:
+        return ""   # dollars (OpenRouter): the studio sets its own price in credits
     credits = pricing.get("credits")
     unit = {"second": "a second", "job": "a job", "image": "a picture"}.get(str(pricing.get("unit") or ""), "")
     if isinstance(credits, dict) and credits:
@@ -293,10 +333,27 @@ def limits_problem(wf, schema, settings, video_seconds=None):
         from ..comfy import workflows as studio_workflows
         asked = studio_workflows.context(schema, settings).get("duration")
         low, high = seconds.get("min"), seconds.get("max")
+        allowed = seconds.get("allowed") if isinstance(seconds.get("allowed"), list) else None
+        if asked is not None and allowed and asked not in allowed:   # only these lengths (Veo: 4, 6 or 8 s)
+            words = ", ".join("{:g}".format(n) for n in allowed[:-1]) + " or {:g}".format(allowed[-1]) if len(allowed) > 1                 else "{:g}".format(allowed[0])
+            return "{} makes clips of {} seconds; this one asks for {:g}.".format(name, words, asked)
         if asked is not None and ((low is not None and asked < low) or (high is not None and asked > high)):
             return "{} makes clips of {:g} to {:g} seconds; this one asks for {:g}.".format(name, low or 0, high or asked, asked)
+    # The longest video an upscaler takes (RelayVSR's 20 s): the job's source video, measured when it was queued.
+    longest, source = limits.get("max_source_seconds"), settings.get("source_seconds")
+    if isinstance(longest, (int, float)) and isinstance(source, (int, float)) and source > longest + 0.05             and limits.get("bill_by") == "audio":
+        return "{} takes voice tracks up to {:g} seconds; this one is {:.0f} s. Shorten it to {:g} s or less.".format(
+            name, longest, source, longest)
+    if isinstance(longest, (int, float)) and isinstance(source, (int, float)) and source > longest + 0.05:
+        return ("{} takes videos up to {:g} seconds; this one is {:.1f} s. Trim it to {:g} s or less, or upscale it in "
+                "parts.").format(name, longest, source, longest)
     refs = settings.get("refs") or {}
     kinds = {r["id"]: r["kind"] for r in schema["refs"]}
+    frame_slots = {schema["slots"].get("first_frame"), schema["slots"].get("last_frame")} - {None}
+    if limits.get("frames_or_refs") and any(refs.get(s) for s in frame_slots) and any(
+            given and kinds.get(slot) == "image" and slot not in frame_slots for slot, given in refs.items()):
+        # OpenRouter uses only the frames when both are sent: refused before the job is charged
+        return "{} takes either a first/last frame or reference pictures, not both.".format(name or "This model")
     for kind, limit in (("image", "max_reference_images"), ("audio", "max_reference_audios")):
         most = limits.get(limit)
         listed = [slot for slot, given in refs.items() if given and kinds.get(slot) == kind
@@ -304,6 +361,11 @@ def limits_problem(wf, schema, settings, video_seconds=None):
         if isinstance(most, int) and not isinstance(most, bool) and len(listed) > most:
             what = "reference pictures" if kind == "image" else "reference sounds"
             return "{} takes {} {}; this job gives {}.".format(name, "no" if not most else "at most {}".format(most), what, len(listed))
+        least = limits.get("min_" + limit[4:]) if kind == "image" else None
+        if isinstance(least, int) and not isinstance(least, bool) and len(listed) < least:
+            # an edit model (Remove Background, K3 Edit, Recraft Styles): its picture is needed before credits are taken
+            return "{} works on {} you give it: add {}.".format(
+                name, "a picture" if least == 1 else "{} or more pictures".format(least), "one" if least == 1 else "them")
     videos = [slot for slot, given in refs.items() if given and kinds.get(slot) == "video"]
     clips = limits.get("reference_clips") if isinstance(limits.get("reference_clips"), dict) else {}
     most = limits.get("max_reference_videos", clips.get("max_clips"))
@@ -339,11 +401,13 @@ class ProviderWorkflows:
         self.found = {}   # workflow id -> wf
 
     def _read(self):
+        if not MODEL_KINDS:   # no model provider kind: nothing is offered
+            return {}
         with as_everyone():
             rows = self.db.all(
                 "SELECT m.* FROM provider_models m JOIN provider_keys k ON k.id = m.key_id JOIN providers p ON p.id = m.provider_id "
-                "WHERE p.active = 1 AND k.active = 1 AND k.status <> 'invalid' AND p.kind IN ('scene_provider_v1', 'local_tools') "
-                "ORDER BY p.priority, p.id, k.priority, k.id")
+                "WHERE p.active = 1 AND k.active = 1 AND k.status <> 'invalid' AND p.kind IN ({}) "
+                "ORDER BY p.priority, p.id, k.priority, k.id".format(", ".join("?" * len(MODEL_KINDS))), tuple(MODEL_KINDS))
         found = {}
         for row in rows:
             for field in ("input_schema", "limits", "pricing"):

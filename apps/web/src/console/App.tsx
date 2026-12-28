@@ -67,7 +67,6 @@ function ConsoleSignIn({ message, onSignedIn }: { message: string; onSignedIn: (
   }, []);
   return (
     <SignInSet
-      scene="deep"
       heading={
         <>
           Admin

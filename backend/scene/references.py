@@ -28,8 +28,10 @@ CONVERTED = {".heic", ".heif", ".avif"}
 # What the user brings that is words, filed as "text": a script (.docx, .pdf, .txt, .md), a transcript (.srt, .json) or
 # a sheet a spreadsheet exports (.csv, .tsv: a shot tracker, an asset sheet). A Word document or a PDF is kept as the
 # plain text of it.
-TEXT_SUFFIXES = {".srt", ".json", ".txt", ".md", ".docx", ".pdf", ".csv", ".tsv", ".svg"}   # an SVG: a logo, as its markup
+# An SVG: a logo, as its markup. A .cube: a colour LUT for the film tool's grade (looks.py), checked as one when it comes in.
+TEXT_SUFFIXES = {".srt", ".json", ".txt", ".md", ".docx", ".pdf", ".csv", ".tsv", ".svg", ".cube"}
 MAX_TEXT_BYTES = 5 * 1024 * 1024
+MAX_CUBE_BYTES = 8_000_000                 # looks.LUT_BYTES_MOST: a 65-point cube is about 7 MB of text
 MAX_DOCX_BYTES = 25 * 1024 * 1024          # a Word file with pictures in it is larger than its words
 MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_PDF_PAGES = 500
@@ -112,8 +114,8 @@ async def read_text_upload(upload):
     says. At most 5 MB of text."""
     label = upload.filename or "The file"
     suffix = Path(upload.filename or "").suffix.lower()
-    docx, pdf = suffix == ".docx", suffix == ".pdf"
-    most = MAX_DOCX_BYTES if docx else MAX_PDF_BYTES if pdf else MAX_TEXT_BYTES
+    docx, pdf, cube = suffix == ".docx", suffix == ".pdf", suffix == ".cube"
+    most = MAX_DOCX_BYTES if docx else MAX_PDF_BYTES if pdf else MAX_CUBE_BYTES if cube else MAX_TEXT_BYTES
     if (upload.size or 0) > most:
         raise HTTPException(413, "{} is larger than {} MB.".format(label, most // (1024 * 1024)))
     data = await upload.read()
@@ -134,6 +136,12 @@ async def read_text_upload(upload):
         data.decode("utf-8-sig")
     except UnicodeError:
         raise HTTPException(400, "{} is not a text file.".format(label))
+    if cube:   # a LUT: plain ASCII, and a 3D LUT HyperFrames can read, or it is refused now rather than at a render
+        from .looks import LookError, check_lut_text
+        try:
+            check_lut_text(data.decode("utf-8-sig"))
+        except LookError as error:
+            raise HTTPException(400, "{}: {}".format(label, error))
     if suffix == ".svg":   # a logo: kept as its markup, with nothing in it that runs or reaches out
         from .logo import LogoError, clean_svg
         try:

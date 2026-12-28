@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <!-- One credit: the studio's Clapper Gate on its own, in its sky blue, without a tile or a coin around it. -->
+  <!-- One credit: the studio's Viewfinder on its own (two corners and the dot), in the logo's blue, without a tile or
+       a coin around it. Drawn bolder than in the tile, since a credit is shown small. -->
   <defs>
     <linearGradient id="credit-blue" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#9fd6ff"/><stop offset="1" stop-color="#3a86e0"/>
+      <stop offset="0" stop-color="#8db0ff"/><stop offset="1" stop-color="#2e6bff"/>
     </linearGradient>
   </defs>
-  <path d="M5.5 12.5l35-7.2" stroke="url(#credit-blue)" stroke-width="5.6" stroke-linecap="round"/>
-  <rect x="5.5" y="19" width="37" height="24" rx="5" fill="none" stroke="url(#credit-blue)" stroke-width="5.2"/>
-  <rect x="17.5" y="24.5" width="13" height="13" rx="2.2" fill="url(#credit-blue)"/>
+  <path d="M7.2 20.64V12.8Q7.2 7.2 12.8 7.2H20.64" fill="none" stroke="url(#credit-blue)" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M40.8 27.36V35.2Q40.8 40.8 35.2 40.8H27.36" fill="none" stroke="url(#credit-blue)" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="24" cy="24" r="6.6" fill="url(#credit-blue)"/>
 </svg>

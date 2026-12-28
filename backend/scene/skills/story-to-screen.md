@@ -1,6 +1,6 @@
 id: story-to-screen
-title: Story to Screen
-version: 3
+title: Script to Video
+version: 5
 desc: Script, idea or brief → video, images or a detailed script
 description: Use when the user wants a script, idea or brief turned into a video, a set of images or a detailed script ("script to video"). Runs the craft skills in order (narrative → look-book → shot-planner → blocking → continuity → prompter) and owns every choice between them: the questions, the models, and what each skill is given. Not for a single image or one-off clip.
 words: \b(script[- ]to[- ]video|(turn|make|convert) (this|my|the) (script|story|audio|brief|idea|screenplay) (in)?to (a )?(video|film|movie|images|pictures|storyboard))\b
@@ -22,7 +22,7 @@ This skill is also given to a message that asks for a video when the user picked
 ## 1 — Input
 First, before anything else, AskUserQuestion: "What are you starting from?" with the options Idea, Brief, Script, Broken script. Skip it when the message already carries the material; its kind is then read from it. Then take what they paste or upload, as given. Images the user attached go to look-book as `characters`, `locations`, `props`. Voice samples they attach are saved per speaker.
 
-**Studio:** an attached sound is a fifth kind, Audio (an episode, a voiceover, a song with words), the studio's own. It is never an option of the question (a question here takes four): a message with a sound attached already carries its material. Transcribe it (Transcribe audio, on this PC: `audio/@transcribe`, speaker labels on; the script as SCRIPT when there is one), then transcript into /s2v/input/lines. The speakers take the script's names (transcript with "value"), anyone else a short working name, the narrator "narrator". The lines are the script, of kind Script, so step 3 keeps it word for word; the audio's length is the runtime (/s2v/input/runtime), and the audio is kept for the cut (/s2v/input/audio). A voice sample is kept as a NeuralCore entry of type voice ("Maya's voice").
+**Studio:** an attached sound is a fifth kind, Audio (an episode, a voiceover, a song with words), the studio's own. It is never an option of the question (a question here takes four): a message with a sound attached already carries its material. Transcribe it (Transcribe audio: `audio/@transcribe`, speaker labels on; the script as SCRIPT when there is one), then transcript into /s2v/input/lines. The speakers take the script's names (transcript with "value"), anyone else a short working name, the narrator "narrator". The lines are the script, of kind Script, so step 3 keeps it word for word; the audio's length is the runtime (/s2v/input/runtime), and the audio is kept for the cut (/s2v/input/audio). A voice sample is kept as a NeuralCore entry of type voice ("Maya's voice").
 
 Save `/s2v/input`: kind, script, voices/<name>. **Studio:** an audio input also keeps lines, runtime and audio there.
 
@@ -31,14 +31,14 @@ The mode the user picked in the chat decides the models, and the models decide t
 
 | Video model | Prompter | Continuity |
 |---|---|---|
-| `seedance_2_5` | seedance-2-5-shots | Board, Chain, Recall |
+| `seedance_2_5`, `seedance_2_5_flash`, `seedance_2_6`, `seedance_2_6_flash` | seedance-2-5-shots | Board, Recall |
 | `seedance_2_0`, `seedance_2_0_fast`, `seedance_2_0_mini` | seedance-2-shots | Board, Recall |
 | `wan_3_0`, `wan_3_0_prime` | wan-3-shots | Board, Chain, Recall |
 | `minimax_h3`, `minimax_h3_max` | minimax-h3-shots | Board, Recall |
 
-A video model with no prompter: tell the user which models this skill supports and stop. Chain is left out where video-to-video is weak (Seedance 2.0) or missing (MiniMax).
+A video model with no prompter: tell the user which models this skill supports and stop. Chain is left out where video-to-video is weak (Seedance 2.0) or missing (MiniMax). **Studio:** Seedance (2.0, 2.5 and 2.6) takes no reference video and no reference sound here, so it has no Chain and no voice slots.
 
-**Studio:** every model is a workflow of its own, `<kind>/@<model id>` (`video/@seedance_2_5`, `image/@seedream-5-0-pro`), made by a provider; the workflows the chat chose are the turn's note of available models, and a model in the table is its row's whatever the chat calls it. The other video models the studio lists (Seedance 2.5 Flash, Kling 4, Gemini Omni, Grok Imagine, Happy Horse, FLUX 3 Max) have no prompter: the stop above names the table's models. A model the studio does not list (switched off in the console) is not offered.
+**Studio:** every model is a workflow of its own, `<kind>/@<model id>` (`video/@seedance_2_5`, `image/@seedream-5-0-pro`), made by a provider; the workflows the chat chose are the turn's note of available models, and a model in the table is its row's whatever the chat calls it. The other video models the studio lists (Kling 4, Gemini Omni, Grok Imagine, Happy Horse, FLUX 3 Max) have no prompter: the stop above names the table's models. A model the studio does not list (switched off in the console) is not offered.
 
 One AskUserQuestion round:
 1. **Convert the script into:** Video, Images, Detailed script.
@@ -55,22 +55,31 @@ Save `/s2v/setup`: output, aspect_ratio, resolution, continuity, style_preset, s
 ## 3 — Story
 A full script (`kind` Script) for Video or Images skips this step: save `/s2v/input/script` word for word at `/script/story`. Otherwise, AskUserQuestion: "How long should the story run?" with the options 1 min, 3 min (Default), 5 min, 8 min; skip it when the user already named a length. Save the answer as `/s2v/input/runtime`, then load **narrative** with `script`: `/s2v/input/script` and `runtime`: `/s2v/input/runtime`. It posts the story in chat and saves it at `/script/story`. Detailed script ends here.
 
+**Studio: copyright.** Video and Images, before step 4: load **copyright-guard** with `script`: `/script/story`. Nothing flagged: go on to step 4 without a question. Something flagged: it posts its table and asks its one question.
+- **Yes:** `/copyright/script` is the story for every later step, wherever this skill says `/script/story`; `/script/story` stays as written. With an audio input, the spoken lines stay as recorded: say that the recording still has the original names; only looks and prompt words change.
+- **No:** the script stays as written.
+
+Either way the studio's own content check still runs on every plan.
+
 ## 4 — Assets
 Load **look-book** with:
-- `script`: `/script/story`;
+- `script`: `/script/story` (`/copyright/script` when copyright-guard changed it);
 - `style`: `/s2v/setup/style_preset` and `/s2v/setup/style_prompt`;
 - `characters`, `locations`, `props`: the user's images.
 
 It asks the references question and saves the sheets at `/characters`, `/locations`, `/props`.
 
+**Studio:** when `/copyright` says `changed`, load copyright-guard again with the sheets for its sheet check (§4) before step 5.
+
 ## 5 — Plan
 Load **shot-planner** with:
-- `story`: `/script/story`;
+- `story`: `/script/story` (`/copyright/script` when copyright-guard changed it);
 - `characters`, `locations`, `props`: the sheet paths look-book saved;
 - `style`: `/s2v/setup/style_prompt`;
-- `aspect_ratio`: `/s2v/setup/aspect_ratio`.
+- `aspect_ratio`: `/s2v/setup/aspect_ratio`;
+- `lines`: `/s2v/input/lines`, when there is an audio input.
 
-It saves the plan at `/director`. Every scene's beats and shots are saved before step 6 starts.
+It saves the plan at `/director`, each scene with its `seconds`. Every scene's beats and shots are saved before step 6 starts.
 
 ## 6 — Clips
 Video only. One clip per scene, one generation each, packed from `/director/scenes/<n>/shots`. A scene longer than the video model's longest clip in `video_create_edit` splits at shot cuts into the fewest near-equal clips. A flashback beat starts its own clip. A scene under 4 s joins the next scene's clip (the last scene joins the one before). Clips are numbered across the whole piece. **Studio:** a clip's lengths are the video model's own, its "duration_seconds" (Seedance 2.5 and Wan 3: up to 30 s; Seedance 2.0 and MiniMax H3: up to 15 s). With an audio input, a clip holds whole lines: it starts and ends on its lines' times (/s2v/input/lines), its shots fitted to them (the timing tool works the frames out), and a clip break falls between two lines.
@@ -113,7 +122,7 @@ Video and Images. Load **blocking** with `plan`: `/director/scenes`, `clips`: `/
 
    | Prompter field | From |
    |---|---|
-   | `anchor` | every `/anchors/<k>` whose `clips` holds n, in order: its image and positions |
+   | `anchor` | every `/anchors/<k>` whose `clips` holds n, in order: its image, positions and `from_shot` (the scene's shot its staging begins on). When a scene is split into several clips, `from_shot` is turned into this clip's own shot number: a staging that began in an earlier clip starts at Shot 1 |
    | `opening`, `end_state` | continuity's when it wrote them, else the clip's |
    | `locks` | the clip's, plus continuity's |
    | `style` | `/s2v/setup/style_prompt` word for word, then the era and world from `/director/episode` |
@@ -121,13 +130,16 @@ Video and Images. Load **blocking** with `plan`: `/director/scenes`, `clips`: `/
    | `shot_number` | n |
    | `aspect_ratio`, `resolution` | `/s2v/setup` |
    | `audio` | on |
+   | `copyright_map` | `/copyright/never_say`, when copyright-guard changed the script |
    | `mode`, `direction`, `source_video`, `grid` | continuity (Board: its grid and highest panel; Recall: its grid and `panel_lines`) |
 
    Save the video at `/s2v/clips/<n>/video`.
 
-   **Studio:** each clip is one "generate" step on the chosen video model (`video/@seedance_2_5` unless the chat chose another) with "save_to" "/s2v/clips/<n>/video" (its library id is then at /s2v/clips/<n>/video/item, so the previous video is "$state:/s2v/clips/<n-1>/video/item"), "shot_number" n and "check" naming what must not go wrong in it. The prompter puts every picture in the model's numbered reference pictures through "uses" (ref_1, ref_2 … in order: the anchor first, then the sheets the clip's `cast` names), each cited as its "references" say (@Image1 …); each speaker's voice sample in a reference audio slot (@Audio1 …); under Chain the previous video in its Reference video slot (@Video1). With an audio input, the clip's lines are its `dialogue_clips`: each line's own stretch of the recording (film slice at the line's times, "pad" 2 for a line under 2 s), in dialogue order, wired as the prompter's §4 says, so the lips follow the recording in the clip itself; a recording with music or noise under the voice is sliced from its separated voice (Separate voice, `audio/@separate_voice`). Where the prompter leaves a scene's clips unwired (over the model's sounds), the clip is lip-synced after it is made: a "generate" step on Lip sync (`video/@lip_sync`) with the clip and its stretch of the recording in its Voice track, and that step's video is the clip's. Narrator lines are never put in a clip: they go under the cut.
+   **Studio:** each clip is one "generate" step on the chosen video model (`video/@seedance_2_5` unless the chat chose another) with "save_to" "/s2v/clips/<n>/video" (its library id is then at /s2v/clips/<n>/video/item, so the previous video is "$state:/s2v/clips/<n-1>/video/item"), "shot_number" n and "check" naming what must not go wrong in it. The prompter puts every picture in the model's numbered reference pictures through "uses" (ref_1, ref_2 … in order: the anchor first, then the sheets the clip's `cast` names), each cited as its "references" say (@Image1 …); each speaker's voice sample in a reference audio slot (@Audio1 …); under Chain the previous video in its Reference video slot (@Video1). Seedance has neither slot here: no voice sample, no `dialogue_clips` and no @Video1; its spoken lines are written in the prompt, and a scene that must keep a recorded voice is lip-synced after the clip is made (below). With an audio input, on a model with reference audio slots, the clip's lines are its `dialogue_clips`: each line's own stretch of the recording (film slice at the line's times, "pad" 2 for a line under 2 s), in dialogue order, wired as the prompter's §4 says, so the lips follow the recording in the clip itself; a recording with music or noise under the voice is sliced from its separated voice (Separate voice, `audio/@separate_voice`). Where the prompter leaves a scene's clips unwired (over the model's sounds), the clip is lip-synced after it is made: a "generate" step on Lip sync (`video/@lip_sync`) with the clip and its stretch of the recording in its Voice track, and that step's video is the clip's. Narrator lines are never put in a clip: they go under the cut.
 
 Under Chain and Board, a scene's first clip waits on nothing and can go out alongside the others.
+
+**Studio:** a clip or picture the provider refuses for copyright: load copyright-guard with `blocked` (its prompt, references and error) and follow its §5, one fix as that shot's retake, inside the studio's own retake rules, never an extra try.
 
 ## 9 — The cut (Studio)
 Video only, once every clip is kept: one "assemble" step with the kept clips in order (music only when the user wants it). With an audio input, the film tool's op film with the clips and /s2v/input/audio instead, so the recording plays under the pictures; subtitles if asked.
@@ -141,6 +153,7 @@ story-to-screen       /s2v/input                 kind, script, runtime, voices/<
                       /s2v/clips/<n>             scene_n, goal, cast, location, opening, shots, end_state, locks, duration, video
                       /s2v/frames/<scene>_<shot>/image
 narrative   /script/story
+copyright-guard   /copyright (status, never_say, script)   /copyright/entities/<slug>   /copyright/blocks/<n>
 look-book  /characters/<name>      /locations/<name>      /props/<name>
 shot-planner        /director/episode       /director/scenes/<n>   /director/scenes/<n>/beats/<b>   /director/scenes/<n>/shots/<m>
 blocking          /anchors/<k>

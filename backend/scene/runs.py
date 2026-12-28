@@ -155,6 +155,54 @@ def delete(db, user_id, run, path, trusted=False):
     return db.change("DELETE FROM run_state WHERE user_id = ? AND run = ? AND (path = ? OR " + where + ")", (user_id, run, path, *params))
 
 
+def _drop_private_skills(db, user_id, run):
+    """In a run forked from someone else's: the owner's private skill is never carried over. The skill it followed is
+    left out when it is not one of the studio's (a private skill's id), and so are the marks of the private skills the
+    conversation had (/studio/.../added_skills)."""
+    from . import skills
+    where, params = _under(SKILL)
+    for row in db.all("SELECT path, value FROM run_state WHERE user_id = ? AND run = ? AND (path = ? OR " + where + ")",
+                      (user_id, run, SKILL, *params)):
+        value = json.loads(row["value"]) if isinstance(row["value"], str) else row["value"]
+        if not isinstance(value, str) or skills.find(value) is None:
+            db.run("DELETE FROM run_state WHERE user_id = ? AND run = ? AND path = ?", (user_id, run, row["path"]))
+    db.run("DELETE FROM run_state WHERE user_id = ? AND run = ? AND path LIKE ?", (user_id, run, MARKS + "/%/added_skills"))
+
+
+def copy(db, user_id, source, target, owner=None):
+    """A forked agent tab: every path of run `source` copied to `target` (its skill, attachments, marks and a skill's
+    own state), so the copy goes on where the original stood. Its Claude sessions are marked "fork": the copy's first
+    message resumes the original's session with --fork-session, which gives the copy a session of its own and leaves
+    the original's as it was. Returns how many paths were copied. `target` must be a run with nothing in it yet.
+
+    `owner`: the run is someone else's (a conversation forked from another member of a shared project; the caller has
+    checked). Its paths are copied to the user, but never its Claude sessions: those live in the owner's Claude Code
+    folder and subscription, so the copy's first message starts a session of the user's own, with the turns as history."""
+    source, target = clean_run(source), clean_run(target)
+    if owner and int(owner) != int(user_id):
+        from .db import as_everyone
+        where, params = _under(THREADS)
+        with as_everyone(), db.transaction():
+            db.run("INSERT INTO run_state (user_id, run, path, value, writer, updated) "
+                   "SELECT ?, ?, path, value, writer, updated FROM run_state WHERE user_id = ? AND run = ? "
+                   "AND path <> ? AND NOT " + where, (user_id, target, owner, source, THREADS, *params))
+            _drop_private_skills(db, user_id, target)
+        return db.one("SELECT COUNT(*) AS n FROM run_state WHERE user_id = ? AND run = ?", (user_id, target))["n"]
+    with db.transaction():
+        db.run("INSERT INTO run_state (user_id, run, path, value, writer, updated) "
+               "SELECT user_id, ?, path, value, writer, updated FROM run_state WHERE user_id = ? AND run = ?",
+               (target, user_id, source))
+        where, params = _under(THREADS)
+        rows = db.all("SELECT path, value FROM run_state WHERE user_id = ? AND run = ? AND " + where, (user_id, target, *params))
+        for row in rows:
+            thread = json.loads(row["value"])
+            if isinstance(thread, dict) and thread.get("id"):
+                thread["fork"] = True
+                db.run("UPDATE run_state SET value = ? WHERE user_id = ? AND run = ? AND path = ?",
+                       (json.dumps(thread), user_id, target, row["path"]))
+        return db.one("SELECT COUNT(*) AS n FROM run_state WHERE user_id = ? AND run = ?", (user_id, target))["n"]
+
+
 LISTED = 100   # runs listed at most (the newest): one per agent conversation, so a user of a year has thousands
 
 

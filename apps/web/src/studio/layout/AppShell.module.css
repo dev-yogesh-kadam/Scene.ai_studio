@@ -1,90 +1,321 @@
-.app-menu-wrap {
-  position: fixed;
-  top: 14px;
-  left: 14px;
-  z-index: 50;
+/* The studio's frame (AppShell.tsx, Task 23): the sidebar as part of the window on the pages in the menu, and one
+   quiet bar across the top everywhere else. Studio's tokens only, so both themes follow. The interface defers to the
+   work: colour marks only what leads, glass only on what floats over it (the bar). */
+
+/* ---------------------------------------------------------------- the sidebar: full height, flush left */
+.shell.studio.railed .sidebar {
+  width: 220px;
+  height: 100vh;
+  height: 100dvh;
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 10px 8px;
+  gap: 1px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  /* its menus (the organization's, the account's) reach past its edge: only the pages scroll, on a very short window */
+  overflow: visible;
 }
-.app-menu-button {
+.shell.studio.railed .view {
+  padding-top: 40px;
+}
+.shell.studio .sidebar .nav {
+  min-height: 0;
+  overflow-y: auto;
+  gap: 1px;
+  margin-bottom: 0;
+}
+.shell.studio .sidebar .nav a {
+  height: 32px;
+  flex: none;
+  gap: 9px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.shell.studio .sidebar .nav a svg {
+  color: var(--muted);
+}
+.shell.studio .sidebar .nav a:hover {
+  background: var(--hover);
+}
+/* the page shown: the accent's soft wash, its name and icon in the accent (4.5:1 and more on the sidebar's ground) */
+.shell.studio .sidebar .nav a.on {
+  background: var(--accent-soft);
+  color: var(--selected);
+  font-weight: 600;
+  box-shadow: none;
+}
+.shell.studio .sidebar .nav a.on svg {
+  color: var(--accent);
+}
+.shell.studio .sidebar .nav-label {
+  padding: 12px 9px 4px;
+  color: var(--faint);
+  font: 600 11px/14px var(--sans);
+}
+.shell.studio .sidebar > .menu-sep {
+  margin: 6px 4px;
+}
+
+/* The first row: the organization shown, and its switcher under it. */
+.side-org {
   position: relative;
+  margin-bottom: 6px;
+}
+.app-menu.org-menu {
+  top: calc(100% + 4px);
+  width: 280px;
+}
+
+/* The foot: the balance as plain words, and your account. */
+.side-foot {
+  margin-top: auto;
+  display: grid;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.side-credits {
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 44px;
-  padding: 0 8px 0 7px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--material);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  color: var(--muted);
+  gap: 6px;
+  border: 0;
+  background: none;
+  font: inherit;
   cursor: pointer;
-  box-shadow: var(--shadow-s);
-  transition:
-    background 0.2s var(--ease),
-    color 0.2s;
 }
-.app-menu-button:hover,
-.app-menu-button[aria-expanded='true'] {
+.side-credits {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+.side-credits:hover {
   background: var(--hover);
   color: var(--text);
 }
-.app-menu-button img {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  box-shadow: 0 4px 14px -4px rgba(255, 255, 255, 0.3);
+.side-credits .credit-word {
+  order: -1;
+  margin-right: auto;
+  text-transform: capitalize;
 }
-.app-menu-button :global(.icon) {
-  width: 18px;
-  height: 18px;
+.side-credits b {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.shell.studio .sidebar .who-chip {
+  width: 100%;
+  height: 36px;
+  padding: 0 6px;
+  gap: 9px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+}
+.shell.studio .sidebar .who-chip .avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+.shell.studio .sidebar .who-name {
+  max-width: none;
+}
+/* the account's menu opens upward from the foot */
+.shell.studio.railed .account-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: auto;
+  transform-origin: bottom left;
+}
+
+/* ---------------------------------------------------------------- one quiet bar across the top (no sidebar) */
+.topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
+  background: var(--material);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border-bottom: 1px solid var(--line);
+  box-shadow: var(--glass-edge);
+}
+/* A narrow window that scrolls: the bar scrolls away with the page, so nothing that sticks to the top (Home's bar)
+   slides under it. The canvas does not scroll: there it stays. */
+@media (max-width: 860px) {
+  .shell.studio:not(.on-canvas) .topbar {
+    position: absolute;
+  }
+}
+.app-menu-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.topbar-slot {
+  display: contents;
+}
+/* Every control in the bar is 34px. The logo is the menu's button (Task 29): the logo, a small chevron, and the dot
+   that says jobs are running. */
+.logo-btn {
+  position: relative;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 0 4px 0 5px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+.logo-btn:hover,
+.logo-btn[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+.logo-btn:active {
+  scale: var(--press);
+}
+.logo-btn :global(.icon) {
+  width: 14px;
+  height: 14px;
 }
 .app-menu-badge {
   position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 10px;
-  height: 10px;
+  top: 3px;
+  left: 23px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--bg);
+  box-shadow: 0 0 0 2px var(--surface);
 }
+.bar-logo {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 6px;
+}
+/* The balance in the bar (Task 29): the coin, the number, and the word where there is room. 34px high like the bar's
+   other controls (no token for it). */
+.bar-credits {
+  position: relative;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--muted);
+  font: var(--t-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    color var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
+}
+.bar-credits:hover,
+.bar-credits[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+.bar-credits:active {
+  scale: var(--press);
+}
+.bar-credits b {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1100px) {
+  .bar-credit-word {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .bar-credits {
+    padding: 0 var(--sp-1);
+  }
+}
+/* The module's name opens only the modules: under it (its left is set when it opens). */
+.app-menu.modules-menu {
+  width: 240px;
+}
+.topbar .who-chip {
+  position: relative;
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+}
+.topbar .who-chip .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 11px;
+}
+/* in the bar only the face shows; the name is still the button's, for a screen reader */
+.topbar .who-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- the menus and your account
+Where a menu of the shell sits; its look, rows and animation are the one menu style (Popover.module.css .menu). */
 .app-menu {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
+  z-index: 60;
   width: 280px;
   max-height: calc(100vh - 80px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 18px;
-  background: var(--raised);
-  box-shadow: var(--shadow);
-  animation: pop-in 0.14s var(--ease);
-}
-.app-menu > a {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 38px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 500;
-  text-decoration: none;
-  cursor: pointer;
-  text-align: left;
-}
-.app-menu > a:hover,
-.app-menu a:focus-visible {
-  color: var(--text);
-  background: var(--hover);
 }
 .app-menu .working {
   margin: 0 0 4px;
@@ -95,98 +326,15 @@
   gap: 8px;
   margin: 0 2px 6px;
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 12px;
   font-weight: 500;
   text-decoration: none;
 }
-.shell.railed .app-menu-wrap {
-  display: none;
-}
-.credit-badge {
-  position: fixed;
-  top: 14px;
-  right: 16px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 14px 6px 8px;
-  border-radius: 999px;
-  background: var(--material);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-s);
-  font: 400 12px/16px var(--sans);
-  color: var(--muted);
-}
-.credit-badge b {
-  color: var(--text);
-  font: 650 15px/1 var(--display);
-  font-stretch: var(--wide);
-  letter-spacing: -0.02em;
-}
-.shell.on-canvas .credit-badge {
-  display: none;
-}
-.app-menu-wrap {
-  display: flex;
-  align-items: center;
-  gap: 0;
-}
-.shell.on-canvas .topbar-right {
-  display: none;
-}
-.topbar-right {
-  position: fixed;
-  top: 14px;
-  right: 16px;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.topbar-right .credit-badge {
-  position: static;
-}
-.top-btn,
-.who-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: var(--material);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  color: var(--text);
-  font: 500 13px/1 var(--sans);
-  text-decoration: none;
-  cursor: pointer;
-  box-shadow: var(--shadow-s);
-}
-.top-btn:hover,
-.who-chip:hover,
-.who-chip[aria-expanded='true'] {
-  background: var(--hover);
-}
-.top-btn :global(.icon) {
-  width: 16px;
-  height: 16px;
-}
-.who-chip {
-  padding: 0 14px 0 4px;
-}
-.who-name {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sidebar .working {
+  margin: 0 0 4px;
 }
 .account-wrap {
   position: relative;
@@ -195,25 +343,37 @@
   left: auto;
   right: 0;
 }
-@media (max-width: 860px) {
-  .who-name,
-  .top-btn span {
-    display: none;
-  }
-  .topbar-right {
-    top: 10px;
-    right: 10px;
-  }
-  .topbar-right .credit-badge {
-    padding: 6px 10px 6px 6px;
-  }
+/* under the account's button at the right of the bar: it grows from that corner */
+.app-menu.account-menu {
+  transform-origin: top right;
 }
-.sidebar .working {
-  margin: 0 0 4px;
+.who-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 3px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: 500 13px/1 var(--sans);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background var(--quick-ms) var(--quick),
+    scale var(--quick-ms) var(--quick);
 }
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px) scale(0.97);
-  }
+.who-chip:hover,
+.who-chip[aria-expanded='true'] {
+  background: var(--hover);
+}
+.who-chip:active {
+  scale: var(--press);
+}
+.who-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

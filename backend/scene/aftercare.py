@@ -125,6 +125,11 @@ async def after(state, job, wait=None):
     user allows it and it failed. Returns the verdict, or None when there was nothing to check."""
     await asyncio.sleep(WAIT if wait is None else wait)
     user_id = job["user_id"]
+    # Claude's review runs for the job's saved payer, whose job was charged (payer.py: no balance asked again); a job
+    # with none (made before organizations) has none, and its review is refused on a paid API key.
+    from . import claude
+    from .credits import Payer
+    claude.PAYER.set(Payer(job["org_id"], user_id, job.get("project_id"), prepaid=True) if job.get("org_id") else None)
     with as_everyone():   # outside any request: every statement names the user itself
         rows = await state.db.aall("SELECT * FROM generations WHERE job_id = ? AND user_id = ? ORDER BY id", (job["id"], user_id))
         item = next((r for r in rows if r["kind"] in REVIEWED), None)
@@ -182,6 +187,12 @@ async def retake_now(state, user_id, item, verdict):
     from .api.studio import price
     from .api.workspace import _retake
     from .comfy import workflows
+    from . import sharing
+    if item["project_id"]:   # the same rule as every route that makes something: an organization's project, a creator or more
+        if not await offload(sharing.in_org_project, state.db, item["project_id"]):
+            return {"retake_not_made": sharing.OLDER}
+        if not await offload(sharing.may_make, state.db, user_id, item["project_id"]):
+            return {"retake_not_made": "you can no longer make things in this project"}
     planned = await _retake(state, {"id": user_id}, item, verdict, None)
     if planned is None:
         return {"retake_not_made": "the review gave no new prompt, or the workflow is gone"}
@@ -190,13 +201,13 @@ async def retake_now(state, user_id, item, verdict):
         wf = await state.catalog.load(settings["workflow"])
         schema = workflows.describe(wf)
         quote = await price(state, wf, settings, user_id)
-        over = await offload(state.credits.cap_problem, user_id, quote["credits"])
-        if over:
-            return {"retake_not_made": over}
-        if not await offload(state.credits.charge, user_id, quote["credits"], "generation"):
-            return {"retake_not_made": "there are not enough credits for it"}
-        job_id = await offload(state.jobs.add, user_id, settings["name"], wf["id"], settings, workflows.summary(schema, workflows.context(schema, settings)),
-                                quote["minutes"] * 60 if quote["minutes"] else None, quote["credits"], item["project_id"], quote["seconds"])
+        # paid by the project's organization, for this person, with their limits: as any render (credits.charge)
+        payer = await offload(state.credits.payer_for, {"id": user_id}, item["project_id"])
+        ctx = workflows.context(schema, settings)
+        workflows.job_facts(schema, settings, ctx)   # what the info panel shows: the options that apply to this take
+        job_id = await offload(state.jobs.add, user_id, settings["name"], wf["id"], settings, workflows.summary(schema, ctx),
+                                quote["minutes"] * 60 if quote["minutes"] else None, quote["credits"], item["project_id"], quote["seconds"],
+                                payer=payer, note="Retake")
     except (HTTPException, workflows.WorkflowError, ValueError, KeyError) as error:
         return {"retake_not_made": str(getattr(error, "detail", None) or error)}
     state.notify(user_id)

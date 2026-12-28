@@ -1,6 +1,6 @@
 // What makes the long landing page feel like one shot, for the landing itself and the sign-in pages over it: sections
-// rise in as they come into view, the bar with the doors slides down once the first screen is passed, and the
-// monitor's moving parts rest while it is out of sight. With the Motion setting on calm, or the system asking for less
+// rise in as they come into view, the bar with the doors slides down once the first screen is passed, and the first
+// screen's moving parts rest while it is out of sight. With the Motion setting on calm, or the system asking for less
 // motion, everything simply stands in place.
 
 import {
@@ -15,16 +15,14 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { calmNow } from './words';
+import { stillNow } from './words';
 import { classesOf } from '../cx';
 import css0 from './Landing.module.css';
 import css1 from './Landing3.module.css';
 import css2 from './Landing4.module.css';
-import css3 from './Landing5.module.css';
-import css4 from './Landing6.module.css';
-import css5 from './Landing8.module.css';
-import css6 from './LandingRoot.module.css';
-const css = classesOf(css0, css1, css2, css3, css4, css5, css6);
+import css3 from './Landing8.module.css';
+import css4 from './LandingRoot.module.css';
+const css = classesOf(css0, css1, css2, css3, css4);
 
 type Shared = { barOn: boolean; setBar: (on: boolean) => void; next: RefObject<HTMLElement | null>; moving: boolean };
 const Page = createContext<Shared | null>(null);
@@ -47,8 +45,8 @@ export function LandingRoot({
 }) {
   const [barOn, setBar] = useState(false);
   const next = useRef<HTMLElement>(null);
-  const [calm] = useState(calmNow);
-  const animated = moving && !calm;
+  const [still] = useState(stillNow);
+  const animated = moving && !still;
   return (
     <Page.Provider value={{ barOn, setBar, next, moving: animated }}>
       <div className={css('la' + (className ? ' ' + className : '') + (animated ? ' la-anim' : ''))}>{children}</div>
@@ -57,8 +55,7 @@ export function LandingRoot({
 }
 
 export const useLandingBar = () => usePage().barOn;
-export const useSetBar = () => usePage().setBar;
-/** Where the section after the monitor is to be remembered, for the cue that scrolls on to it. */
+/** Where the part after the first screen is to be remembered, for the cue that scrolls on to it. */
 export const useNextSection = () => usePage().next;
 
 /** Something that rises in as it comes into view; `d` is its place in a row, which delays it a little. */
@@ -98,32 +95,14 @@ export function Rv<T extends ElementType = 'div'>({
   );
 }
 
-/** The monitor at rest while out of sight, the bar over the page once it has gone by, and its layers leaning away from
- *  the pointer, nearer ones more (the CSS reads --px and --py). Returns whether it is out of sight. */
+/** The first screen (the landing's hero, a sign-in page's monitor) watched as the page scrolls: the bar over the page
+ *  once it has mostly gone by. Returns whether it is out of sight, for its moving parts to rest. */
 export function useMonitorLife(monitor: RefObject<HTMLElement | null>, active = true) {
   const { setBar } = usePage();
   const [off, setOff] = useState(false);
   useEffect(() => {
     const node = monitor.current;
     if (!node || !active) return;
-    let raf = 0;
-    const move = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse' || raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        const box = node.getBoundingClientRect();
-        node.style.setProperty('--px', (((e.clientX - box.left) / box.width) * 2 - 1).toFixed(3));
-        node.style.setProperty('--py', (((e.clientY - box.top) / box.height) * 2 - 1).toFixed(3));
-      });
-    };
-    const leave = () => {
-      node.style.setProperty('--px', '0');
-      node.style.setProperty('--py', '0');
-    };
-    if (!calmNow()) {
-      node.addEventListener('pointermove', move);
-      node.addEventListener('pointerleave', leave);
-    }
     const watch = new IntersectionObserver(
       ([e]) => {
         setOff(!e.isIntersecting);
@@ -132,26 +111,15 @@ export function useMonitorLife(monitor: RefObject<HTMLElement | null>, active = 
       { threshold: [0, 0.25] },
     );
     watch.observe(node);
-    return () => {
-      cancelAnimationFrame(raf);
-      node.removeEventListener('pointermove', move);
-      node.removeEventListener('pointerleave', leave);
-      watch.disconnect();
-    };
+    return () => watch.disconnect();
   }, [monitor, active, setBar]);
   return off;
 }
 
-/** The cue that scrolls on to what comes next: `reelEnd()` says where the reel ends when it is running, else the first
- *  section. */
-export function Cue({ reelEnd }: { reelEnd?: () => number | null }) {
+/** The cue that scrolls on to the first part under the sign-in form. */
+export function Cue() {
   const { next } = usePage();
-  const onward = () => {
-    const behavior = calmNow() ? 'auto' : 'smooth';
-    const top = reelEnd?.() ?? null;
-    if (top !== null) window.scrollTo({ top, behavior });
-    else next.current?.scrollIntoView({ behavior });
-  };
+  const onward = () => next.current?.scrollIntoView({ behavior: stillNow() ? 'auto' : 'smooth' });
   return (
     <button type="button" className={css('la-cue la-mono')} onClick={onward}>
       Scroll

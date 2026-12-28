@@ -8,17 +8,18 @@ import { cx } from '../../../common/cx';
 import type { AgentChat } from './chat';
 import { Tags } from './PlanStep';
 import { CheckLine, ReviewNote } from './Review';
-import { reviewShown, usedTake } from './shots';
+import { modelName, reviewShown, usedTake } from './shots';
 import { Head, Keyframe, Rating, RollBar, TakePick, aspect, openLarge, progressOf, secondsOf } from './TakeParts';
 import type { Run, Step, Take } from './types';
 import s from './ResultGrid.module.css';
+import mt from '../../../common/components/MediaTile.module.css';
 
 /** ⓘ on a tile: how it was made. */
 function InfoButton({ chat, run, step, roll }: { chat: AgentChat; run: Run; step: Step; roll: boolean }) {
   return (
     <button
       type="button"
-      className={cx(s['tile-btn'], s.info)}
+      className={cx(mt.over, s['tile-btn'], s.info)}
       title="How it was made"
       aria-label="How it was made"
       onClick={(e) =>
@@ -62,7 +63,7 @@ function Tile({ chat, run, step, take, video }: { chat: AgentChat; run: Run; ste
     );
   const id = take.made as number;
   return (
-    <div className={s['res-tile']} style={aspect(take, step)}>
+    <div className={cx(s['res-tile'], mt.tile)} style={aspect(take, step)}>
       <button
         type="button"
         className={s['tile-media']}
@@ -80,7 +81,7 @@ function Tile({ chat, run, step, take, video }: { chat: AgentChat; run: Run; ste
       <InfoButton chat={chat} run={run} step={step} roll={video} />
       <button
         type="button"
-        className={cx(s['tile-btn'], s.open)}
+        className={cx(mt.over, s['tile-btn'], s.open)}
         title="Open it large"
         aria-label="Open it large"
         onClick={() => void openLarge(id)}
@@ -88,7 +89,7 @@ function Tile({ chat, run, step, take, video }: { chat: AgentChat; run: Run; ste
         <Icon name="expand" />
       </button>
       <span className={s['tile-rate']}>
-        <Rating chat={chat} take={take} />
+        <Rating chat={chat} take={take} over={mt.over} />
       </span>
     </div>
   );
@@ -109,7 +110,7 @@ export function Grid({
   const takes = steps.map((x) => (video ? usedTake(x) : x));
   const done = takes.filter((t) => t.made).length;
   const states = steps.map((x, i) => progressOf(chat, takes[i], x).state);
-  const models = [...new Set(steps.map((x) => x.workflow_title).filter(Boolean))].join(', ');
+  const models = [...new Set(steps.map((x) => modelName(x)).filter(Boolean))].join(', ');
   const ends = (take: Take, step: Step) => {
     const t = secondsOf(take, step);
     return [...new Set([0, Math.max(0, t - 0.2)].map((x) => Math.round(x * 10) / 10))];

@@ -1,6 +1,6 @@
 // One step of a plan waiting for approval (or one that was turned down), as a numbered row: its prompt on one line with
-// edit and open beside it, and the assets it uses under it. Opened, the whole prompt, the step's settings as pills, why
-// the agent chose them, and a way to leave it out.
+// edit and open beside it, the assets it uses under it, and under them its settings as pills, always shown
+// (StepSettings.tsx). Opened, the whole prompt, why the agent chose what it did, and a way to leave it out.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -8,7 +8,8 @@ import { Icon } from '../../../common/components/Icon/Icon';
 import { Still } from '../../../common/components/Still';
 import { cx } from '../../../common/cx';
 import { KIT } from '../../words';
-import { changeStep, toggleSkip } from './actions';
+import { toggleSkip } from './actions';
+import { changeStep } from './cardChanges';
 import type { AgentChat } from './chat';
 import { SoundPlayer } from './SoundPlayer';
 import { Settings } from './StepSettings';
@@ -215,7 +216,8 @@ export function PlanStep({ chat, run, step }: { chat: AgentChat; run: Run; step:
         {step.open && !step.editing && (
           <div className={s['approval-more']}>
             <div className={s['approval-name']}>
-              {proposed && step.menu ? <Settings chat={chat} run={run} step={step} /> : <Tags step={step} />}
+              {/* waiting for approval, the settings are the pills under the pictures: not shown twice */}
+              {proposed && step.menu && step.settings ? <span /> : <Tags step={step} />}
               {proposed && run.steps.length > 1 && (
                 // Leave a shot out of the plan, or put it back. A shot that a later one starts on cannot be left out.
                 <button
@@ -258,7 +260,13 @@ export function PlanStep({ chat, run, step }: { chat: AgentChat; run: Run; step:
           </div>
         )}
         {step.skipped ? <span className={s['approval-left']}>Left out</span> : <Refs step={step} />}
-        {step.error && <p className="small error">{'Not changed: ' + step.error}</p>}
+        {proposed && step.menu && step.settings && !step.editing && <Settings chat={chat} run={run} step={step} />}
+        {!proposed && step.error && <p className="small error">{'Not changed: ' + step.error}</p>}
+        {step.cardError && (
+          <p className="small error" role="alert">
+            {'Not changed: ' + step.cardError}
+          </p>
+        )}
       </div>
     </li>
   );

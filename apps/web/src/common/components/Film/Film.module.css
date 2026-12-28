@@ -43,7 +43,7 @@ then. Nothing circles the edge. The sheen moves by transform only, which the bro
   stroke-linecap: round;
 }
 .flight-plane {
-  transition: opacity 0.3s;
+  transition: opacity var(--quick-ms) var(--quick);
 }
 .flight-plane path {
   fill: none;
@@ -93,7 +93,7 @@ made glowing. Used under a running result in the agent panel and on a developing
   height: 18px;
   padding: 5px 4px;
   border-radius: 5px;
-  background: rgba(0, 0, 0, 0.28);
+  background: color-mix(in srgb, var(--media-shade) 36%, transparent);
 }
 .reel::before,
 .reel::after {
@@ -102,7 +102,7 @@ made glowing. Used under a running result in the agent panel and on a developing
   left: 4px;
   right: 4px;
   height: 2px;
-  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.22) 0 3px, transparent 3px 7px);
+  background: repeating-linear-gradient(90deg, var(--media-line) 0 3px, transparent 3px 7px);
 }
 .reel::before {
   top: 1px;
@@ -113,10 +113,10 @@ made glowing. Used under a running result in the agent panel and on a developing
 .reel i {
   flex: 1;
   border-radius: 1.5px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--media-edge);
   transition:
-    background 0.5s var(--ease),
-    box-shadow 0.5s var(--ease);
+    background var(--smooth-ms) var(--smooth),
+    box-shadow var(--smooth-ms) var(--smooth); /* a frame of the reel lights up as the job moves on: content */
 }
 .reel i.lit {
   background: var(--agent);
@@ -162,7 +162,7 @@ made glowing. Used under a running result in the agent panel and on a developing
 @keyframes reel-next {
   0%,
   100% {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--media-edge);
   }
   50% {
     background: var(--agent);

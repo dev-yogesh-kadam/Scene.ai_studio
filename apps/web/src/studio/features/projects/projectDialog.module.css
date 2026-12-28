@@ -1,9 +1,4 @@
-.project-dialog {
-  width: min(92vw, 480px);
-}
-.project-dialog h2 {
-  font-size: 21px;
-}
+/* The width and the title row are the one window layout's (Dialog.module.css, size s). */
 .project-dialog textarea {
   min-height: 0;
 }

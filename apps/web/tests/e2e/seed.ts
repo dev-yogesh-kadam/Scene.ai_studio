@@ -6,9 +6,19 @@ import { done, makeImage } from './signin';
 
 export type Seeded = { id: number; ref: string; items: Record<string, number> };
 
+/** The signed-in person's first organization (since 0039 projects are made only in one), made when they have none. */
+export async function orgOf(page: Page) {
+  const found = (await (await page.request.get('/api/orgs')).json()) as { orgs: { ref: string; name: string }[] };
+  if (found.orgs.length) return found.orgs[0];
+  const made = await page.request.post('/api/orgs', { data: { name: 'Test team' } });
+  expect(made.ok(), await made.text()).toBe(true);
+  return (await made.json()) as { ref: string; name: string };
+}
+
 export async function project(page: Page, name: string) {
-  const answer = await page.request.post('/api/projects', { data: { name } });
-  expect(answer.ok()).toBe(true);
+  const org = await orgOf(page);
+  const answer = await page.request.post('/api/projects', { data: { name, org: org.ref } });
+  expect(answer.ok(), await answer.text()).toBe(true);
   return (await answer.json()) as { id: number; ref: string };
 }
 
