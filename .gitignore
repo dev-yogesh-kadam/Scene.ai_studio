@@ -94,3 +94,6 @@ NVIDIA Corporation/
 *.log
 playwright-report/
 coverage/
+
+# ...and the Home page's own videos (built in by Vite)
+!apps/web/src/studio/pages/home/art/*.mp4
