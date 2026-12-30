@@ -185,7 +185,7 @@ async def remove_watcher(item_id: int, person: int, request: Request, user: dict
     row = await offload(_own, request, user, item_id, "viewer")
     if not row["project_id"]:
         raise HTTPException(404, "They don't have access to this video.")
-    await offload(sharing.require, state.db, user, row["project_id"], "manager")
+    await offload(sharing.require_people, state.db, user, row["project_id"])
     if not await offload(watch.take_back, state.db, row["id"], person):
         raise HTTPException(404, "They don't have access to this video.")
     await offload(audit.record, request, user, "Removed access to a video", row["name"], "user {}".format(person))

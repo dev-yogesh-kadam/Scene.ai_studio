@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { madeByModel } from './db';
+import { addGuest, madeByModel } from './db';
 import { project } from './seed';
 import { signIn } from './signin';
 
@@ -200,7 +200,7 @@ test('by keyboard: Info opens the viewer, More opens its menu and Escape gives t
   await expect(page.getByRole('dialog', { name: 'Share Lantern river' })).toBeVisible();
 });
 
-test("a viewer's bar: Info, Share and Download only", async ({ browser, page }) => {
+test("a viewer's bar: Info, Share and Download only", async ({ page }) => {
   const person = {
     email: `bar-viewer-${Date.now()}@local.test`,
     name: 'Bar viewer',
@@ -208,10 +208,8 @@ test("a viewer's bar: Info, Share and Download only", async ({ browser, page }) 
   };
   const made = await page.request.post('/api/auth/register', { data: person });
   expect(made.ok(), await made.text()).toBe(true);
-  const ownerPage = await owner(browser);
-  await ownerPage.request.post(`/api/projects/${place.id}/members`, {
-    data: { people: [{ email: person.email, role: 'viewer' }] },
-  });
+  // added from outside before Task 33 (part 4): a guest keeps the place; a project's Add now takes only its organization's people
+  addGuest(place.id, person.email, 'viewer');
   await openCanvas(page);
   await frame(page).click();
   await expect(bar(page)).toBeVisible();

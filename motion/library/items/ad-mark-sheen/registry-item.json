@@ -1,0 +1,25 @@
+{
+  "name": "ad-mark-sheen",
+  "type": "hyperframes:component",
+  "title": "Mark Sheen",
+  "description": "Logo: the logo picture (or, with none, the name as a wordmark) in gold, silver, copper or graphite opens from its centre while settling, then one metallic sheen crosses it and it holds. Slots: plate (a shot or a picture), logo (a logo picture with a see-through ground, optional).",
+  "tags": ["ad", "logo", "wordmark", "metal", "gold", "silver", "sheen", "shine", "premium", "end card", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["logo"],
+  "fits": ["any"],
+  "needs": ["a logo", "words", "a video plate"],
+  "seconds": [2.5, 7],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "name", "type": "string", "label": "The name (used when there is no logo)", "default": "AUREL"},
+    {"id": "metal", "type": "enum", "label": "Metal", "default": "gold", "options": ["gold", "silver", "copper", "graphite"]},
+    {"id": "angle", "type": "number", "label": "Angle of the sheen (degrees)", "default": 115, "min": 60, "max": 160},
+    {"id": "sheen_at", "type": "number", "label": "When the sheen starts (s)", "default": 1, "min": 0.75, "max": 6},
+    {"id": "ground", "type": "color", "label": "Ground when there is no plate", "default": "#17181b"},
+    {"id": "font", "type": "enum", "label": "Typeface of the name", "default": "Cormorant Garamond", "options": ["Cormorant Garamond", "Playfair Display", "Fraunces", "Bebas Neue", "Montserrat", "Archivo Black"]}
+  ],
+  "files": [
+    {"path": "ad-mark-sheen.html", "target": "compositions/ad/ad-mark-sheen.html", "type": "hyperframes:composition"}
+  ]
+}

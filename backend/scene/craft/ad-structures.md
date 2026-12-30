@@ -59,4 +59,4 @@ emotion, one motif, one line at the end. Best for: launches, anniversaries, a pl
 - Copying a famous ad's idea or characters: learn the structure, never the expression.
 - Claims the user did not give ("best coffee in Mumbai", "100% organic"): never invent them.
 
-See also: `skills/product-ad.md`, `skills/brand-motion.md` for motion-graphics ads, `pacing`, `product-shots`.
+See also: `skills/ad-film.md`, `skills/motion-graphics.md` for motion-graphics ads, `pacing`, `product-shots`.

@@ -4,3 +4,75 @@
 .status-dot.critical {
   background: var(--status-critical);
 }
+/* Task 56: Where the time went */
+.steps {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.step-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(60px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.step-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+.step-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.step-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.step-row.longest .step-bar span {
+  background: var(--status-critical);
+}
+.step-row.gap .step-name,
+.step-row.gap .step-len {
+  color: var(--muted);
+  font-style: italic;
+}
+.step-row.gap .step-bar span {
+  background: var(--muted);
+}
+.step-len {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.step-note {
+  grid-column: 1 / -1;
+  margin-top: -2px;
+}
+.step-mark,
+.step-outcome {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.step-outcome {
+  background: color-mix(in srgb, var(--status-critical) 15%, transparent);
+}
+.step-total {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  margin-bottom: 8px;
+}
+.steps-plain {
+  margin: 0 0 4px;
+  padding-left: 18px;
+}

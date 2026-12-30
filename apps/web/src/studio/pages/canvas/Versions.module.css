@@ -1,0 +1,42 @@
+/* Earlier versions of a canvas (Versions.tsx): a quiet list, each version's time and who saved it, Restore on the
+   right. */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line, rgba(127, 127, 127, 0.2));
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.time {
+  font-size: 14px;
+}
+.quiet {
+  color: var(--muted);
+  font-size: 13px;
+}
+.problem {
+  color: var(--bad);
+  font-size: 13px;
+}
+.note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}

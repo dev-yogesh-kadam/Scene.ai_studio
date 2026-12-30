@@ -1,9 +1,11 @@
 // The All projects page: every project as a card with its newest item as the thumbnail. Opening one goes to its page.
+// Recently deleted (Task 55) lists the projects and modules this person deleted, to restore for 30 days.
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../../../common/api';
+import { approvedInIt } from '../../../common/media/approval';
 import { ask, tell } from '../../../common/components/Dialog';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { Spill } from '../../../common/components/Spill';
@@ -11,7 +13,9 @@ import { Still } from '../../../common/components/Still';
 import { ago } from '../../../common/format';
 import { EmptyCover } from '../../features/projects/ProjectCover';
 import { projectDialog } from '../../features/projects/projectDialog';
-import { inShown, useCurrentOrg } from '../../orgs';
+import { RecentlyDeleted, useBin } from '../../features/trash/RecentlyDeleted';
+import { movedToBin } from '../../features/trash/undoNote';
+import { inShown, mayCreate, useCurrentOrg, viewOnly } from '../../orgs';
 import { placePath } from '../../place';
 import { useProjects } from '../library/LibraryPage';
 import { Welcome } from '../home/Welcome';
@@ -48,13 +52,18 @@ export default function ProjectsPage() {
   const query = useProjects();
   const shownOrg = useCurrentOrg();
   const [typed, setTyped] = useState('');
+  const [binOpen, setBinOpen] = useState(false);
+  const bin = useBin();
   const words = typed.trim().toLowerCase();
   // the organization shown now (or the older projects): only a view, the server decides what each may open
   const projects = ((query.data ?? []) as Project[])
     .filter((p) => !p.parent_id && inShown(p, shownOrg))
     .sort((a, b) => (b.updated || b.created) - (a.updated || a.created));
   const lit = projects.find((p) => p.cover_id && p.cover_kind !== 'audio'); // the cover of the one worked on last
-  const reload = () => void client.invalidateQueries({ queryKey: ['projects'] });
+  const reload = () => {
+    void client.invalidateQueries({ queryKey: ['projects'] });
+    void client.invalidateQueries({ queryKey: ['trash'] });
+  };
 
   // A project opens on its page (its kit and its modules); "Open all work" opens the canvas of everything.
   const open = (p: Project | null) => {
@@ -84,9 +93,13 @@ export default function ProjectsPage() {
       title: `Delete "${p.name}"?`,
       danger: true,
       confirm: 'Delete project',
-      message: `Its ${p.items} items, its modules and its NeuralCore are deleted with it, for good. This can't be undone.`,
+      message: `Its ${p.items} items, its modules and its NeuralCore go with it.${approvedInIt(p.approved)} You can restore it for 30 days from Recently deleted.`,
     });
-    if (sure) await api('/api/projects/' + p.id, { method: 'DELETE' }).then(reload, (e: Error) => tell(e.message));
+    if (sure)
+      await api('/api/projects/' + p.id, { method: 'DELETE' }).then(
+        () => (reload(), movedToBin({ projects: [p.id], done: reload })),
+        (e: Error) => tell(e.message),
+      );
   };
   const act = (fn: () => void) => (e: MouseEvent) => {
     e.stopPropagation(); // a button on a card must not also open the card
@@ -96,7 +109,8 @@ export default function ProjectsPage() {
   // in no organization and nothing from before: Welcome, as on Home (Task 25)
   if (shownOrg.none && !shownOrg.older) return <Welcome />;
   let body;
-  if (shownOrg.error) body = <ErrorBanner error={shownOrg.error} onRetry={shownOrg.retry} />;
+  if (binOpen) body = <RecentlyDeleted show="projects" />;
+  else if (shownOrg.error) body = <ErrorBanner error={shownOrg.error} onRetry={shownOrg.retry} />;
   else if (query.isError) body = <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />;
   else if (!query.data)
     body = (
@@ -105,6 +119,8 @@ export default function ProjectsPage() {
       </div>
     );
   else if (!projects.length && shownOrg.isOlder) body = <EmptyState icon="folder">No older projects.</EmptyState>;
+  else if (!projects.length && shownOrg.current && !mayCreate(shownOrg.current.role))
+    body = <EmptyState icon="folder">{'No project yet. ' + viewOnly(shownOrg.current.name)}</EmptyState>;
   else if (!projects.length) {
     body = (
       <EmptyState
@@ -206,6 +222,22 @@ export default function ProjectsPage() {
       {shownOrg.none && shownOrg.older && <Welcome inline />}
       <div className={css('page-head')}>
         <h1>{shownOrg.isOlder ? 'Older projects' : shownOrg.current ? shownOrg.current.name : 'All projects'}</h1>
+        {shownOrg.current?.as_admin && (
+          <span
+            data-testid="studio-admin-mark"
+            title="Not a member: here as its Owner"
+            style={{
+              padding: '2px 8px',
+              borderRadius: 'var(--r-s)',
+              border: '1px solid var(--accent)',
+              color: 'var(--accent)',
+              font: 'var(--t-callout)',
+              fontWeight: 600,
+            }}
+          >
+            You are here as Studio admin
+          </span>
+        )}
         <div className={'row' + (projects.length ? '' : ' hidden')}>
           <input
             type="text"
@@ -223,6 +255,10 @@ export default function ProjectsPage() {
             >
               Open older work
             </button>
+          ) : shownOrg.current && !mayCreate(shownOrg.current.role) ? (
+            <span className="muted small" data-testid="view-only">
+              {viewOnly(shownOrg.current.name)}
+            </span>
           ) : (
             <>
               <button
@@ -239,6 +275,21 @@ export default function ProjectsPage() {
           )}
         </div>
       </div>
+      {binOpen || bin.data?.projects.length ? (
+        <div className="row" style={{ marginBottom: 12 }}>
+          <button className="btn small quiet" aria-pressed={binOpen} onClick={() => setBinOpen(!binOpen)}>
+            {binOpen ? (
+              <>
+                <Icon name="arrowleft" /> Projects
+              </>
+            ) : (
+              <>
+                <Icon name="trash" /> Recently deleted ({bin.data?.projects.length})
+              </>
+            )}
+          </button>
+        </div>
+      ) : null}
       <div>{body}</div>
     </>
   );

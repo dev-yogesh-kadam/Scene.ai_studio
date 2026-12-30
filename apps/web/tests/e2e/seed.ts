@@ -69,3 +69,26 @@ export async function canvasBoard(page: Page, projectId: number) {
   };
   return answer.data;
 }
+
+/** A click on an empty spot of the canvas, as a person does before using its keys: on a fresh canvas with the Agent
+ *  tab open, the agent's message box has the cursor (AgentTabs.tsx), so keys are typed there until the canvas is
+ *  clicked. The spot is one where the canvas itself is under the pointer (no frame, button, bar, panel or note). */
+export async function clickEmptyCanvas(page: Page) {
+  const spot = await page.evaluate(() => {
+    const stage = document.querySelector('[data-tool]');
+    if (!stage) return null;
+    const box = stage.getBoundingClientRect();
+    const busy =
+      'button, a, input, textarea, [contenteditable], [data-picture], [role="toolbar"], [role="complementary"], [role="dialog"], [role="group"]';
+    for (let fy = 0.9; fy > 0.1; fy -= 0.05)
+      for (let fx = 0.15; fx < 0.9; fx += 0.05) {
+        const x = box.left + box.width * fx;
+        const y = box.top + box.height * fy;
+        const under = document.elementFromPoint(x, y);
+        if (under && stage.contains(under) && !under.closest(busy)) return { x, y };
+      }
+    return null;
+  });
+  expect(spot, 'an empty spot of the canvas').not.toBeNull();
+  await page.mouse.click(spot!.x, spot!.y);
+}

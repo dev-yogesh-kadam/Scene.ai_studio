@@ -9,9 +9,12 @@ people; these limit work. Both hold at the same time.
 - A limit is not a balance: setting one moves and reserves no credits, and the limits together may be more than the
   organization has.
 - They stop everybody, the organization's Owner and Studio admins too (credits._fits asks `fits` on every charge,
-  whatever `cap` says). Only the organization's Owner and Admins set them (`set_limits`, checked on the server): a
-  project's owner or manager who is only a Member can't, or they could lift their own budget.
-- Everyone who can make things in the project sees them and what is left (`overview`); a guest sees neither.
+  whatever `cap` says). Manager and above set them (Task 35 fix 4, `may_set_here`, checked on the server): a Studio
+  admin in every project, the organization's Owner in each of its projects, a Manager in the projects they made or are
+  in the people list of (never only because a project is opened to the whole organization). A project's owner or manager who is only a Creator can't, or they
+  could lift their own budget.
+- Everyone in the organization who is in the project sees them and what is left (`overview`), Creators and Viewers too
+  (Task 35 fix 4: they see, never change); a guest sees neither.
 - Used is what the project's organization paid there, less refunds (`credit_events` with that organization and module,
   `project_id`, or project, `top_id`): work paid from old personal credits doesn't count. A deleted module's use stays
   in its project's total (its events keep `top_id`); a copied module starts at 0 (a new id).
@@ -32,8 +35,8 @@ MODULE_LEFT = "{name} has {left} credits left. This needs {need}."
 MODULE_REACHED = "{name} has reached its credit limit."
 PROJECT_LEFT = "This project has {left} credits left. This needs {need}."
 PROJECT_REACHED = "This project has reached its credit limit."
-ONLY_ADMINS = "Only the organization's Owner and Admins set credit limits."
-NOT_SEEN = "Only people who can make things in this project see its credit limits."
+ONLY_ADMINS = "Only the organization's Owner and the project's Managers set credit limits."
+NOT_SEEN = "Only people of this project's organization who are in it see its credit limits."
 
 
 def _n(amount):
@@ -141,23 +144,43 @@ def _bar(limit, used):
     return {"limit": int(limit), "used": used, "left": left, "state": state}
 
 
-def may_see(db, user, project_id):
-    """(the project's row with role, may set) when this person sees the project's limits: someone who can make things
-    there, in the organization (a guest sees none). (None, False) otherwise."""
+def may_set_here(org_role, role, added=False):
+    """Whether someone with this organization role (a Studio admin: "owner") and this role in the project sets its
+    credit limits (Task 35 fix 4): the Owner in every project; a Manager where role_in makes them its manager or owner
+    and they made the project or are in its people list (`added`): a project only opened to the whole organization is
+    not theirs to budget. Creators and Viewers never."""
+    if org_role == "owner":
+        return True
+    return org_role == "manager" and added and role is not None and sharing.RANK[role] >= sharing.RANK["manager"]
+
+
+def added_to(db, user_id, top):
+    """Whether this person made the project (`top`, its row) or is in its people list (project_members)."""
+    if top["user_id"] == user_id:
+        return True
+    with as_everyone():
+        return db.one("SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ?", (top["id"], user_id)) is not None
+
+
+def may_see(db, user, project_id, looking=False):
+    """(the project's row with role, may set) when this person sees the project's limits: someone in the project and in
+    its organization (a guest sees none) who can make things there, or, `looking`, a Viewer too. (None, False)
+    otherwise."""
     role, here, top = sharing.role_in(db, user["id"], project_id)
-    if top is None or not top.get("org_id") or role is None or sharing.RANK[role] < sharing.RANK["creator"]:
+    if top is None or not top.get("org_id") or role is None or sharing.RANK[role] < sharing.RANK["viewer" if looking else "creator"]:
         return None, False
-    org_role = orgs.role_of(db, top["org_id"], user["id"])
+    org_role = orgs.acting_role(db, top["org_id"], user["id"])   # a Studio admin: as the Owner
     if org_role is None:
         return None, False
-    return dict(top, role=role, org_role=org_role), org_role in ("owner", "admin")
+    return dict(top, role=role, org_role=org_role), may_set_here(org_role, role,
+                                                                 org_role == "manager" and added_to(db, user["id"], top))
 
 
 def overview(db, user, project_id):
     """The credit limits of a project, its own canvas and every module, for someone who may see them (may_see), or None.
     One query for the modules and one for the use: {"may_set", "project": {limit, used, left, state, "new_modules"},
     "modules": {id: {limit, used, left, state}}}. Use is over all time."""
-    top, may_set = may_see(db, user, project_id)
+    top, may_set = may_see(db, user, project_id, looking=True)
     if top is None:
         return None
     with as_everyone():
@@ -194,7 +217,7 @@ def here(db, user, project_id):
 
 
 def set_limits(db, user, project_id, body):
-    """Set limits of a project, all or nothing, for its organization's Owner or an Admin (checked here, inside the
+    """Set limits of a project, all or nothing, for Manager and above (may_set_here, checked here, inside the
     transaction): {"modules": [ids] or "all", "limit": n or None} (each module, or the project's own canvas by the
     project's id, gets that limit), {"project": n or None}, {"new_modules": n or None}. Returns (the top project's row,
     [(what, its id, its name, before, after)] of what changed)."""
@@ -215,7 +238,10 @@ def set_limits(db, user, project_id, body):
         raise HTTPException(400, "Name a limit to change: modules, project or new_modules.")
     changed = []
     with db.transaction(), as_everyone():
-        if orgs.role_of(db, top["org_id"], user["id"]) not in ("owner", "admin"):
+        # checked again here, inside the change: the organization role and the project role now (Task 35 fix 4)
+        role, _, _ = sharing.role_in(db, user["id"], project_id)
+        acting = orgs.acting_role(db, top["org_id"], user["id"])
+        if not may_set_here(acting, role, acting == "manager" and added_to(db, user["id"], top)):
             raise HTTPException(403, ONLY_ADMINS)
         rows = db.all("SELECT id, name, canvas_name, parent_id, credit_limit FROM projects WHERE id = ? OR parent_id = ?",
                       (top["id"], top["id"]))
@@ -255,7 +281,7 @@ def set_limits(db, user, project_id, body):
 
 def told(db, top_id, org_id):
     """Who is told a project's limits changed: the organization's people who see them there (may_see)."""
-    return [person for person in orgs.user_ids(db, org_id) if may_see(db, {"id": person}, top_id)[0] is not None]
+    return [person for person in orgs.user_ids(db, org_id) if may_see(db, {"id": person}, top_id, looking=True)[0] is not None]
 
 
 def words(value):

@@ -2,6 +2,8 @@
 // passes it on to the team's Slack channel (bug_reports.py). The server checks everything again and adds what it knows
 // itself (who, the project, the canvas, recent failed jobs); the page adds the path, the build, the window's size and
 // how long the studio takes to answer (ping), measured in the background while the form is open.
+// Task 33: opened from the agent's report card (See what is sent), it comes filled in with the server's draft and
+// names the card ("offer_id"): the person may change it and attach pictures; sending it sends that card, once.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import { reasonOf } from '@scene/shared/api/client';
@@ -30,9 +32,50 @@ const ACCEPT = 'image/*,video/*,.heic,.heif,.avif,.mkv';
 type Facts = { types: string[] };
 type Attached = { id: number; file: File; kind: 'image' | 'video'; url: string };
 export type Sent = { id: number; number: string };
+/** The agent's card this form sends (Task 33), with its draft. */
+export type Prefill = { offer: number; title: string; type: string; description: string };
 
-export function bugReportDialog(projectId?: number) {
-  return openDialog<Sent>((close) => <BugReport projectId={projectId} close={close} />, {
+type Facts33 = {
+  name: string;
+  email: string;
+  browser: string;
+  project: string;
+  module: string;
+  canvas: { total: number } | null;
+  failed_jobs: { id: string; model: string; at: number; error: string }[];
+};
+
+/** Task 33: what the studio adds to an agent's card's report, shown read only, so what is shown is what is sent. */
+function AddedFacts({ offer }: { offer: number }) {
+  const [facts, setFacts] = useState<Facts33 | null>(null);
+  useEffect(() => {
+    api<Facts33>(`/api/bug-offers/${offer}/facts`)
+      .then(setFacts)
+      .catch(() => setFacts(null));
+  }, [offer]);
+  if (!facts) return null;
+  const lines = [
+    `From: ${facts.name} · ${facts.email}`,
+    `Page: ${location.pathname}`,
+    facts.browser && `Browser: ${facts.browser}`,
+    facts.project && `Project: ${facts.project}${facts.module ? ' › ' + facts.module : ''}`,
+    facts.canvas && `Canvas: ${facts.canvas.total} items`,
+    ...facts.failed_jobs.map((j) => `Failed job ${j.id}: ${j.model}, ${j.error}`),
+  ].filter(Boolean) as string[];
+  return (
+    <section className={css('bug-facts')} aria-label="Also sent with the report" data-testid="bug-facts">
+      <p className="muted">Also sent with it (added by the studio):</p>
+      <ul>
+        {lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function bugReportDialog(projectId?: number, prefill?: Prefill) {
+  return openDialog<Sent>((close) => <BugReport projectId={projectId} prefill={prefill} close={close} />, {
     label: 'Report a bug',
   });
 }
@@ -100,10 +143,11 @@ function usePing() {
 }
 
 /** The report, sent with its progress told (fetch can't tell an upload's). */
-function post(form: FormData, onProgress: (share: number) => void) {
+function post(form: FormData, onProgress: (share: number) => void, offer?: number) {
   return new Promise<Sent>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/bug-reports');
+    // an agent's card (Task 33): named in the address too, so a card sent from another window answers with its number
+    xhr.open('POST', '/api/bug-reports' + (offer ? `?offer=${offer}` : ''));
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total) onProgress(e.loaded / e.total);
     };
@@ -123,11 +167,19 @@ function post(form: FormData, onProgress: (share: number) => void) {
   });
 }
 
-function BugReport({ projectId, close }: { projectId?: number; close: (value?: Sent | null) => void }) {
+function BugReport({
+  projectId,
+  prefill,
+  close,
+}: {
+  projectId?: number;
+  prefill?: Prefill;
+  close: (value?: Sent | null) => void;
+}) {
   const [types, setTypes] = useState<string[]>([]);
-  const [title, setTitle] = useState('');
-  const [type, setType] = useState('');
-  const [description, setDescription] = useState('');
+  const [title, setTitle] = useState(prefill?.title ?? '');
+  const [type, setType] = useState(prefill?.type ?? '');
+  const [description, setDescription] = useState(prefill?.description ?? '');
   const [files, setFiles] = useState<Attached[]>([]);
   const [problem, setProblem] = useState('');
   const [progress, setProgress] = useState<number | null>(null); // while sending
@@ -144,7 +196,12 @@ function BugReport({ projectId, close }: { projectId?: number; close: (value?: S
       .catch((e: Error) => setProblem(e.message));
   }, []);
 
-  const typed = !sent && !!(title.trim() || type || description.trim() || files.length);
+  // the agent's draft is kept on its card: closing it unchanged asks nothing
+  const typed =
+    !sent &&
+    (prefill
+      ? title !== prefill.title || type !== prefill.type || description !== prefill.description || !!files.length
+      : !!(title.trim() || type || description.trim() || files.length));
   const ready = !!(title.trim() && type && description.trim()) && progress === null;
 
   // Closing with something typed asks first: Cancel, and Escape (the dialog's own "cancel")
@@ -227,11 +284,12 @@ function BugReport({ projectId, close }: { projectId?: number; close: (value?: S
     const measured = ping();
     if (measured) form.set('ping', JSON.stringify(measured));
     if (projectId) form.set('project_id', String(projectId));
+    if (prefill) form.set('offer_id', String(prefill.offer));
     for (const f of files) form.append('files', f.file, f.file.name);
     setProblem('');
     setProgress(0);
     try {
-      setSent(await post(form, setProgress));
+      setSent(await post(form, setProgress, prefill?.offer));
     } catch (e) {
       setProblem((e as Error).message); // everything typed stays
     } finally {
@@ -322,6 +380,7 @@ function BugReport({ projectId, close }: { projectId?: number; close: (value?: S
             {description.length.toLocaleString()} / {DESCRIPTION_MOST.toLocaleString()}
           </div>
         )}
+        {prefill && <AddedFacts offer={prefill.offer} />}
         <Field label="Files">
           <div
             className={css('bug-drop' + (over ? ' over' : ''))}

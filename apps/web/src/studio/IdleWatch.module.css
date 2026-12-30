@@ -1,0 +1,67 @@
+/* The warning before the idle sign-out (IdleWatch.tsx): the studio's window look (Dialog.module.css) over a dimmed page,
+   above everything else, the one button focused. */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--scrim);
+}
+.box {
+  width: min(calc(100vw - 32px), 420px);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xl);
+  background: var(--material);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  color: var(--text);
+  padding: var(--sp-5);
+  box-shadow: var(--glass-edge), var(--depth-overlay);
+}
+.box h2 {
+  font: var(--t-title2);
+  font-stretch: var(--wide);
+  letter-spacing: -0.015em;
+  margin: 0 0 8px;
+}
+.box p {
+  margin: 0 0 8px;
+}
+.count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.quiet {
+  color: var(--muted);
+  font-size: 13px;
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: var(--sp-4);
+}
+
+/* "Your unsent text was put back" (RestoreTyped): one quiet line at the bottom, with Discard. */
+.restored {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--material);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  color: var(--text);
+  font-size: 13px;
+  box-shadow: var(--glass-edge), var(--depth-overlay);
+}

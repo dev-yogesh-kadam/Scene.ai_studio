@@ -65,7 +65,7 @@ def test_a_model_that_stops_with_nothing_is_asked_to_carry_on(client, monkeypatc
     assert plan["reply"] == "Named them." and len(seen) == 2
     told = [m["content"] for m in seen[-1] if m["role"] == "user"]
     assert any("You were thinking" in t and "name the speakers" in t for t in told)
-    assert any(e["text"].startswith("The model stopped with nothing to show") for e in plan["activity"])
+    assert any(e["text"] == "Carrying on with the work" for e in plan["activity"])   # Task 38: plain words in Studio
 
 
 def test_a_long_run_that_only_says_what_it_will_do_is_asked_to_do_it(client, monkeypatch):
@@ -86,7 +86,7 @@ def test_a_long_run_that_only_says_what_it_will_do_is_asked_to_do_it(client, mon
     plan = client.post("/api/agent/plan", json={"instruction": "go", "run": "pm-3"}).json()
     assert plan["reply"] == "Named the speakers." and len(seen) == 3
     assert any("you finished without doing it" in m["content"] for m in seen[1] if m["role"] == "user")
-    assert any(e["text"].startswith("The model said what it would do but did not do it") for e in plan["activity"])
+    assert any(e["text"] == "Carrying on with the work" for e in plan["activity"])   # Task 38: plain words in Studio
     # once it has done something, a reply about what comes next is a reply
     seen = hosted(monkeypatch, client, {"tool": "state_write", "path": "/motion/status", "value": '"anchor next"'},
                   {"tool": "finish", "reply": "Saved. Next I will plan the anchor.", "steps": []})

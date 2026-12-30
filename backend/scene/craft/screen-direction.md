@@ -48,7 +48,7 @@ break it on purpose and it becomes a jolt you control.
 - **Sound bridge:** the next scene's sound starts under the last shot of this one.
 
 ## Breaking it on purpose
-- A jump cut (same framing, time skipped) for impatience, a montage of waiting, social-video energy.
+- A jump cut (same framing, time skipped) for impatience, a montage of waiting, social video energy.
 - A crossed axis for disorientation in a fight or a nightmare — once, and only if the scene is about losing control.
 
 ## Traps

@@ -1,6 +1,7 @@
 // The smoke test run at every stop of the React migration, over HTTP only, against a studio of its own
 // (support/studio.mjs): sign in, Home, Canvas, the model list, and the admin console on its own port with none of its
-// files on the studio's. (No model provider: no job is made.)
+// files on the studio's, and one picture made by the tests' fake model provider (backend/tests/fake_studio.py, Task
+// 44): queued, made, charged once to the organization, shown in the Library.
 //
 //   node apps/web/tests/smoke/smoke.mjs                 the web app's build (build apps/web first)
 //
@@ -19,7 +20,7 @@ function check(name, ok, detail = '') {
 
 let studio = null;
 try {
-  studio = await startStudio();
+  studio = await startStudio({ fake: { seconds: 1 } });
   console.log(`studio ${studio.base}, console ${studio.console}, data in ${studio.home}`);
   await run(studio);
 } catch (error) {
@@ -106,10 +107,64 @@ async function run(studio) {
     check(`Canvas's data: ${path.split('?')[0]}`, answer.status === 200, `status ${answer.status}`);
   }
 
-  // The model list answers. No model provider is set up in this studio (Studio_automation was removed on 2026-12-19),
-  // so no job is made here: the image job comes back with a fake of the next model provider.
+  // The model list answers, with the fake provider's picture models
   const listed = await me.call('/api/workflows');
   check('the model list answers', listed.status === 200, `status ${listed.status}`);
+  const picture = (listed.data.workflows || []).find((w) => w.kind === 'image');
+  check('a picture model is offered (the fake provider)', !!picture, picture ? picture.id : 'none');
+
+  // The admin gives the organization credits and every model (a new one starts on ComfyUI models only), in the console
+  const desk = client(studio.console);
+  const deskIn = await desk.call('/api/console/login', {
+    method: 'POST',
+    json: { email: 'smoke-admin@local.test', password: PASSWORD },
+  });
+  check('the admin signs in to the console', deskIn.status === 200, `status ${deskIn.status}`);
+  const funded = await desk.call(`/api/admin/organizations/${org.data.ref}/credits`, {
+    method: 'POST',
+    json: { amount: 1000, note: 'Smoke test' },
+  });
+  check('the organization is given credits', funded.status === 200, `status ${funded.status}`);
+  const models = await desk.call(`/api/admin/organizations/${org.data.ref}/models`, {
+    method: 'PUT',
+    json: { source: 'both' },
+  });
+  check('the organization may use every model', models.status === 200, `status ${models.status}`);
+
+  // One picture: queued, made, charged once, in the Library
+  if (picture) {
+    const before = await me.call(`/api/orgs/${org.data.ref}/credits`);
+    const schema = await me.call(`/api/workflows/${picture.id}`);
+    const prompt = (schema.data.controls || []).find((c) => c.role === 'prompt');
+    check("the picture model's form has a prompt", schema.status === 200 && !!prompt, `status ${schema.status}`);
+    const job = await me.call('/api/jobs', {
+      method: 'POST',
+      body: formOf({ workflow: picture.id, values: { [prompt?.id || 'prompt']: 'a red kite over a beach' }, project_id: id }),
+    });
+    check('a picture is queued', job.status === 200 && job.data.id, `status ${job.status} ${JSON.stringify(job.data)}`);
+    let status = '';
+    for (let i = 0; i < 60 && job.data.id; i++) {
+      const jobs = await me.call('/api/jobs');
+      status = (jobs.data.jobs || []).find((j) => j.id === job.data.id)?.status || '';
+      if (['done', 'failed', 'cancelled'].includes(status)) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    check('the picture is made', status === 'done', `status ${status}`);
+    const after = await me.call(`/api/orgs/${org.data.ref}/credits`);
+    const charged = before.data.balance - after.data.balance;
+    check(
+      'it is charged once, the price the job said',
+      job.data.credits > 0 && charged === job.data.credits,
+      `price ${job.data.credits}, balance ${before.data.balance} -> ${after.data.balance}`,
+    );
+    const library = await me.call(`/api/library?job=${encodeURIComponent(job.data.id)}`);
+    const items = Array.isArray(library.data) ? library.data : library.data.items || [];
+    check(
+      'it is shown in the Library',
+      library.status === 200 && items.length === 1 && items[0].job_id === job.data.id,
+      `status ${library.status}, ${items.length} items`,
+    );
+  }
 
   // The admin console: its sign-in page on its own port, none of its files on the studio's
   const outside = client(studio.console);
@@ -136,6 +191,13 @@ async function run(studio) {
     const answer = await studioSide.call(path);
     check(`console file is 404 on the studio's port: ${path}`, answer.status === 404, `status ${answer.status}`);
   }
+}
+
+// A job's settings as the Create page sends them (multipart, one field "settings").
+function formOf(settings) {
+  const form = new FormData();
+  form.append('settings', JSON.stringify(settings));
+  return form;
 }
 
 // The page's own script: /_app/studio-<hash>.js.

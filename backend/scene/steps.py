@@ -220,7 +220,7 @@ WORDS = {
     "preset_search": ("bulb", lambda c: "Looking up presets" + _quoted("for", c), lambda c: "Looked up presets" + _quoted("for", c)),
     "craft_search": ("bulb", lambda c: "Reading the craft notes" + _quoted("for", c), lambda c: "Read the craft notes" + _quoted("for", c)),
     "web_fetch": ("search", lambda c: "Reading a page on the web", lambda c: "Read a page on the web"),
-    "skill_draft": ("skill", lambda c: "Drafting a skill", lambda c: "Drafted a skill"),
+    "skill_draft": ("skill", lambda c: "Making your skill", lambda c: "Made your skill"),
     "second_opinion": ("bulb", lambda c: "Asking for a second opinion", lambda c: "Got a second opinion"),
     "workflow_info": ("plan", lambda c: "Reading the workflow {}".format(_field(c, "op", 80)).strip(), lambda c: "Read the workflow {}".format(_field(c, "op", 80)).strip()),
     "voices": ("bulb", lambda c: "Looking up voices", lambda c: "Looked up voices"),
@@ -239,6 +239,13 @@ WORDS = {
 
 
 SAFE = True   # safe=SAFE: the row's own words are a user's too (names, counts, file names in the project)
+
+
+class Quiet(str):
+    """safe=Quiet("Preparing the questions"): a row whose text is the studio's own note on how it steered the model
+    ("The run has no brief yet, so the model was asked to ..."). Everyone in Studio's chat reads these plain words, an
+    admin and an Insider too (internals.Reader: the row is marked "quiet"); the text stays whole in the server's own
+    copy, for the console's session view (Task 38)."""
 
 
 def safe_words(safe, text, default):
@@ -377,6 +384,8 @@ class Steps:
                 "at": self._at(), "seconds": 0}
         if why:
             made["why"] = why
+        if isinstance(safe, Quiet):
+            made["quiet"] = True
         self.began[made["id"]] = time.monotonic()
         if state == "running" and self.drafting:   # work again after a reply was written (it was sent back): the steps show
             self.draft, self.drafting = "", False
@@ -393,6 +402,8 @@ class Steps:
             row["text"] = short(text)
         if safe is not None:
             row["safe"] = short(safe_words(safe, row["text"], row.get("safe")))
+            if isinstance(safe, Quiet):
+                row["quiet"] = True
         if icon:
             row["icon"] = icon
         if why:

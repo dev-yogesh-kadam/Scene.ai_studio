@@ -103,10 +103,10 @@ def _kit_per_module(db):
 
 # The tables whose rows get a number of their own; an INSERT into one of them returns it. A migration that adds such a
 # table adds it here (test_schema checks this against the database).
-ID_TABLES = {"access_requests", "agent_calls", "invites", "agent_plans", "alerts", "assets", "audit_log", "boards", "bug_reports", "claude_events", "claude_sessions",
-             "conversation_messages", "conversations",
-             "client_errors", "credit_events", "credit_packages", "endpoints", "generations", "limit_requests", "moderation", "organizations", "projects",
-             "provider_keys", "providers", "servers", "user_skills", "users", "workflow_versions"}
+ID_TABLES = {"access_requests", "agent_calls", "invites", "agent_plans", "alerts", "assets", "audit_log", "board_versions", "boards", "bug_reports", "claude_events", "claude_sessions",
+             "bug_offers", "conversation_messages", "conversations", "invite_asks",
+             "client_errors", "credit_events", "credit_packages", "endpoints", "generations", "limit_requests", "moderation", "org_skills", "organizations", "projects",
+             "item_states", "provider_keys", "providers", "servers", "skill_uses", "user_skills", "users", "workflow_versions"}
 
 @functools.lru_cache(maxsize=1024)
 def postgres_sql(sql):

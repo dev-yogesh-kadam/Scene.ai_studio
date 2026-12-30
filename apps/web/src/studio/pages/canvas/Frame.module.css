@@ -447,3 +447,60 @@ stack peek out behind the one on top, dimmed, and the switch on top brings anoth
     opacity: 0;
   }
 }
+
+/* Task 57: a frame's state (Ready for review, Changes requested, Approved), readable at normal zoom; the filter dims
+   the others and moves nothing */
+.state-mark {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 52px);
+  padding: 1px 8px;
+  border-radius: 999px;
+  pointer-events: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--canvas) 82%, transparent);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  color: var(--text);
+  font: 600 11px/18px var(--sans);
+}
+.state-mark svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+.state-mark i {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--muted);
+}
+.state-below {
+  top: 32px;
+}
+.state-review {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.state-changes {
+  box-shadow: 0 0 0 1px var(--warn);
+}
+.state-approved {
+  background: var(--ok);
+  box-shadow: none;
+  color: var(--canvas);
+}
+.state-approved i {
+  color: var(--canvas);
+}
+.frame.stack-behind .state-mark {
+  visibility: hidden;
+}
+.frame.dimmed {
+  opacity: 0.22;
+  filter: saturate(0.3);
+}

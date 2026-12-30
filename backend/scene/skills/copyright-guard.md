@@ -1,76 +1,82 @@
 id: copyright-guard
 title: Craft Copyright Guard
-version: 1
-desc: Finds what in a script points at protected work and, on your yes, changes its names and looks
-description: Use when a script, story or scene may point at protected work (a famous film or show scene, a franchise character, a real person, an iconic place or design, a song) so its images or videos could be refused, or a generation was already refused for copyright. Asks the user once; on yes, changes the flagged names, looks and prompt words, with the story and every line otherwise as written. Building block: works inside any workflow. Never triggers on its own: load only when the user or another skill explicitly calls for it.
+version: 2
+owner: Scene.ai Studio
+mark: SAI-CG-8M2T
 craft: true
-words: (?!)
+stage: 3 Story
+desc: Finds what in a story points at someone else's protected work and, on the user's yes, makes it original
+description: Use when a story or scene may point at protected work (a known film or show scene, a franchise character, a real person, a famous place or design, a song), so pictures or clips could be refused, or when a generation was already refused for copyright. Asks the user once; on yes, gives the flagged things new names and truly different looks while the events and lines stay as written.
 ---
-# Copyright Guard
+# Craft Copyright Guard
+Scene.ai Studio · craft skill · SAI-CG-8M2T
 
-Image and video models refuse prompts and references that point at protected work. This skill finds what in a script points there and, when the user says yes, changes its names and looks, never what happens.
+Picture and video models refuse prompts and references that point at protected work. This skill finds those points in a story and, when the user agrees, replaces them with original names and designs. It never changes what happens.
 
-```
-1 Find and verify → 2 Ask → 3 Changes → 4 Sheets → 5 After a block
-```
+## What this skill never does
+- It never turns off or goes around Studio's own checks. The content check and the word list run on every plan and job whatever the user answers here, and the admin's settings decide last.
+- A brand, logo, product or person that the user supplied (their own picture, their NeuralCore entry, their own company) is theirs: it is Clear and is never flagged.
+- A changed design must be a really different design. This skill is not a way to dress up a famous character, person or work so that a filter misses it. If the user wants the famous character itself, say in one sentence that Studio cannot make it and continue with the rest.
 
-**Inputs** (never ask for one, except the §2 question):
-- `script`: a script, story or scene, or its state path. Required.
-- `characters`, `locations`, `props`: sheet paths, once the sheets exist.
-- `changes`: yes or no, when the caller already knows. Missing: ask (§2).
-- `blocked`: a refused generation: its prompt, references and error.
+## Needs
+Never ask for these (only the one question in step 2). Read `/copyright` first on every pass and build on it.
+- `script`: the story path. Required.
+- `characters`, `locations`, `props`: the sheet paths, once sheets exist (then run step 4).
+- `changes`: yes or no, when the caller already knows.
+- `blocked`: a refused generation: its prompt, references and error (then run step 5).
 
-With `script` alone, run §1–3; with sheets, §4; with `blocked`, §5. Every pass reads `/copyright` first and builds on it.
+## Steps
 
-**Studio: what this skill never does.**
-- It never switches off or gets round the studio's own checks. The content check and the word list run on every plan and every job whatever the user answers here, and the admin's settings have the last word.
-- A brand, logo, product or person the user supplied themselves (their attached picture, their NeuralCore entry, their own brand or company) is theirs: Clear, never flagged.
-- It changes a design so it is truly a different one. It is never used to disguise a famous character, person or work so that a check or a provider's filter misses it. When the user wants the famous character itself, say in one sentence that the studio can't make it, and go on with the rest.
+### 1. Find and judge
+List every candidate in the story:
+- anything named: a character, a person, a place, a title, a brand, a song, a line of lyrics;
+- a design that belongs to one work: a costume, an emblem, a robot, creature or vehicle, a signature prop;
+- an unnamed place or thing whose description matches one famous example;
+- a scene that replays a famous scene: its place, people and lines together.
 
-## 1. Find and verify
-List every candidate in the script:
-- a named character, person, place, title, brand, song or quoted lyric;
-- a design one work owns: a costume, a mark or emblem, a robot, creature or vehicle, a signature prop;
-- an unnamed place or thing whose description fits one famous instance (a castle school of magic on a lake);
-- a scene that replays a famous film or show scene: its place, people and lines together.
+Judge each from what you know. There is no web search here; use `web_fetch` only on a link the user gave.
+- **Flagged**: protected and recognisable: a franchise character, a real person, a title, a branded design, a famous place or scene.
+- **Clear**: common types of people and places, figures in the public domain, ordinary names, anything the user owns.
+- Not sure: Flagged. For a flagged screen character, note who played the part and that actor's known look.
 
-Give each a verdict from what you know; `web` search only the ones you are unsure of. **Studio:** there is no web search: judge from what you know, and web_fetch a page only when the user gave its link. **Flagged:** protected and recognizable: a franchise character, a real person, a title, a branded design, an iconic place or scene. **Clear:** generic archetypes and place types, public-domain figures, common names. Still unsure: flagged. For a flagged screen character, note who played them and that actor's known look.
+### 2. Ask
+Nothing flagged: save status `clear` and stop, without a question.
 
-## 2. Ask
-Nothing flagged: save status `clear` and stop.
+Otherwise post one `csv` block, header `Original,Type,Verdict,Change`, one row per candidate, with the change step 3 would make. Then, unless `changes` was given, one `question`: "Parts of this script come from <work> and could get pictures or clips refused. Shall I change their names and looks so the piece is original?" Options: "Yes" (names, looks and prompt words change; events and every other word stay) and "No" (all stays as written; some generations may be refused).
 
-Otherwise post one block fenced exactly ```csv with header `Original,Type,Verdict,Change`, one row per candidate, the change §3 would make. Then, unless `changes` is given, AskUserQuestion, its only tool call in that response: "Parts of this script come from <work> and can get renders refused. Change their names and looks to avoid copyright?" with the options "Yes" (names, looks and prompt words change; the story and every line otherwise stay word for word) and "No" (everything stays as written; some renders may be refused).
+Yes: status `changed`, go to step 3. No: status `kept`, change nothing.
 
-Yes: status `changed`, run §3. No: status `kept`; nothing changes.
+### 3. Make it original
+**Names.** Each flagged name gets a new one of the same flavour and period that is clearly different and does not sound like the old one. Replace it everywhere (telling, dialogue, titles) and touch nothing else in any line. Save the changed story at `/copyright/script`; `/script/story` stays as written. With an audio input the recording cannot change: tell the user in one line that the voices still say the original names, and change only looks and prompt words.
 
-## 3. Changes
-**Names:** each flagged name gets a replacement of the same flavour and era, clearly distinct, never a sound-alike. Apply it everywhere (story, dialogue, titles) and change nothing else in any line. Save the changed script at `/copyright/script`. **Studio:** the original stays at `/script/story`, untouched. With an audio input, the spoken lines don't change: say in one line that the recording still has the original names, and change only the looks and the prompt words.
+**Looks.** One fixed description for each flagged subject, written only as what it is (never "not like X"):
+- **Screen character**: keep what the story itself states: the type, role, age, build, kind of clothing, family of colours, an animal's breed. Give a face unlike the actor's in 2 or 3 things they are known for (hair, face shape, facial hair), and redesign each signature costume piece, mark or emblem until it is no longer that one.
+- **Real person**: keep the profession, period, build and the story's clothing. A face that is not theirs.
+- **Designed character** (robot, creature, mascot): keep its job and size. New outline, colours and signature parts.
+- **Place**: keep the kind of place the story needs. New architecture, materials, palette and main view.
+- **Prop or brand**: a plain design with no logo.
 
-**Look**, one fixed description per flagged subject, in positive terms only:
-- **Screen character:** keep what the script states, the archetype, role, age, build, wardrobe type, palette family and an animal's breed. Change the face away from the actor who played them, on 2–3 traits they are known for (hair colour or cut, face shape, facial hair), and each signature costume piece, mark or emblem by the smallest step that breaks it.
-- **Real person:** keep profession, era, build and the script's wardrobe; a face that is not theirs.
-- **Designed character** (robot, creature, mascot): keep its job and size; change its silhouette, colours and signature parts.
-- **Place:** keep the type the story needs; change its architecture, materials, palette and signature view.
-- **Prop or brand:** a generic design, no logo.
+**Never-say list.** Words no picture or video prompt may contain, each with what to write instead (`original → replacement`): every renamed original, the work's title and franchise, its studio, its actors, any song, score or composer, and "in the style of" any of them. Music is described by mood, speed and instruments.
 
-**Never say:** the words no image or video prompt may contain, each with what a prompt says instead (`original → substitute`): every renamed original, the work's title and franchise, its studio, its actors' names, song, score and composer names, and "in the style of" any of them. Music is described by mood, tempo and instruments.
+### 4. Check the sheets
+Only when status is `changed`. `look` "deep" at each sheet of a flagged subject. Does it show the step 3 look with none of the original's signature traits? Save `sheet_ok` for each; for a miss, write what still points at the original and the change that fixes it.
 
-## 4. Sheets
-Status `changed` only. `view_image` every sheet of a flagged subject: does it show its §3 look, with none of the original's signature traits? Save `sheet_ok` per subject, and for each miss, list what still points at the original and the change that fixes it.
+### 5. After a refusal
+A refusal arrives as the generation's failure. This step is the one change of approach inside Studio's normal retake, never an extra try, so paid tries do not increase.
+- Status `kept`: ask the step 2 question once more; on Yes run step 3 first.
+- Then compare the refused prompt and its references with `/copyright` and fix the first cause that fits, one per retake:
+  1. A never-say word is in the prompt: use its replacement.
+  2. A reference shows a flagged subject, or one step 1 missed: move its look one more step from the original and remake its sheet.
+  3. The clip holds a whole famous scene: split it at a cut so no single clip holds it all.
+- The same shot refused twice: stop rewording and offer another way in a `question`.
 
-## 5. After a block
-Status `kept`: ask the §2 question once more; on Yes, run §3 before the fixes below. Then read the refused prompt and its references against `/copyright` and fix the first cause that fits, one per retry:
-1. A never-say word in the prompt: its substitute instead.
-2. A reference of a flagged subject, or of one missed in §1: its look moves one more step from the original, and its sheet is remade.
-3. The clip holds a whole famous scene: split it at a cut, so no one clip holds all of it.
-
-Save each at `/copyright/blocks/<n>`.
-
-**Studio:** a refusal comes back as the render's failure (on a paid model: the content filter refused it, and nothing more is tried). This step is the change of approach of the retake the studio's own rules already make, never a try beside it, so the number of paid tries does not grow: one fix per retake, and when the same shot is refused twice, stop rewording and offer another way in "question".
-
-## State
+## Saves
 ```
 /copyright                   status (clear | changed | kept), never_say, script
-/copyright/entities/<slug>   original, type, verdict, evidence, played_by, look, replacement, sheet_ok
+/copyright/entities/<slug>   original · type · verdict · evidence · played_by
+                             look · replacement · sheet_ok
 /copyright/blocks/<n>        generation, cause, fix
 ```
+
+## Next
+Back to the header skill. Prompters read only `/copyright/never_say`; this skill is not needed in context between its passes.

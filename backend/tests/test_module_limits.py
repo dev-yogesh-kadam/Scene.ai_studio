@@ -65,7 +65,7 @@ def put_limits(client, who, project_id, **body):
 
 
 def test_a_modules_limit_stops_at_its_exact_edge_and_0_and_no_limit(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 5000)
     ep = module(client, film, "Episode 202")
@@ -91,7 +91,7 @@ def test_a_modules_limit_stops_at_its_exact_edge_and_0_and_no_limit(client):
 
 
 def test_a_projects_limit_counts_its_own_canvas_and_every_module(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 5000)
     one, two = module(client, film, "One"), module(client, film, "Two")
@@ -118,7 +118,7 @@ def test_a_projects_limit_counts_its_own_canvas_and_every_module(client):
 
 
 def test_twenty_charges_at_once_in_one_module_and_in_two_modules_never_pass_a_limit(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 100000)
     one, two = module(client, film, "One"), module(client, film, "Two")
@@ -151,26 +151,30 @@ def test_twenty_charges_at_once_in_one_module_and_in_two_modules_never_pass_a_li
     money_check(client)
 
 
-def test_the_owner_and_a_studio_admin_are_stopped_by_a_module(client):
-    north, _, film = team(client)
+def test_the_owner_is_stopped_by_a_module_and_a_studio_admin_is_not(client):
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 1000)
     ep = module(client, film, "Episode 1")
     limit(client, ep, credit_limit=50)
-    ada = payer(client, north, ADMIN, ep)   # the Owner, and a Studio admin
+    ada = payer(client, north, ADMIN, ep)   # the Owner
     with pytest.raises(OverCap):
         credits.charge(ada, 100, "generation")
-    with pytest.raises(OverCap):   # what a Studio admin decides (the console's run again) skips a person's limits, not this
+    with pytest.raises(OverCap):   # what the console decides (run again) skips a person's limits, not this
         credits.charge(ada, 100, "generation", cap=False)
     as_(client, ADMIN)
     refused = post_job(client, project_id=ep)
     assert refused.status_code == 429 and refused.json()["detail"] == "Episode 1 has 5 credits left. This needs 10."   # Task 8: the words say credits (10 stored units each)
     assert refused.json()["limit"]["period"] == "module"
     assert org_balance(client, north) == 1000
+    # a Studio admin (Task 32): no limit of a person, project or module stops them; the balance still does
+    with as_everyone():
+        db_of(client).run("UPDATE users SET role = 'admin' WHERE email = ?", (ADMIN["email"],))
+    assert credits.charge(ada, 100, "generation") and org_balance(client, north) == 900
 
 
 def test_a_persons_day_and_a_modules_limit_each_stop_alone(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 1000)
     ep = module(client, film, "Ep")
@@ -188,7 +192,7 @@ def test_a_persons_day_and_a_modules_limit_each_stop_alone(client):
 
 
 def test_a_refund_goes_back_to_its_module_after_a_move_a_delete_and_the_person_leaving(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 1000)
     one, two, three = module(client, film, "One"), module(client, film, "Two"), module(client, film, "Three")
     jobs = client.app.state.jobs
@@ -219,7 +223,7 @@ def test_a_refund_goes_back_to_its_module_after_a_move_a_delete_and_the_person_l
 
 
 def test_a_deleted_modules_use_stays_in_its_projects_total_and_a_copy_starts_at_0(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 1000)
     ep = module(client, film, "Ep")
@@ -240,6 +244,8 @@ def test_a_deleted_modules_use_stays_in_its_projects_total_and_a_copy_starts_at_
 
 def test_a_plan_approved_stopped_halfway_and_refunded_counts_in_its_module(studio):
     client = studio
+    with as_everyone():   # an ordinary Owner: a Studio admin passes a module's limit (Task 32)
+        db_of(client).run("UPDATE users SET role = 'user'")
     ref = client.get("/api/orgs").json()["orgs"][0]["ref"]
     grant(client, ref, 100000)
     quick = client.post("/api/orgs/{}/quick".format(ref)).json()["id"]
@@ -267,7 +273,7 @@ def test_a_plan_approved_stopped_halfway_and_refunded_counts_in_its_module(studi
 
 
 def test_an_agent_message_counts_in_its_module(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 1000)
     ep = module(client, film, "Ep")
@@ -283,7 +289,7 @@ def test_an_agent_message_counts_in_its_module(client):
 
 
 def test_every_way_to_start_paid_work_stops_at_a_module(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 5000)
     ep = module(client, film, "Episode 202")
     as_(client, ADMIN)
@@ -321,7 +327,7 @@ def test_every_way_to_start_paid_work_stops_at_a_module(client):
 
 
 def test_only_the_owner_and_admins_set_limits_and_a_guest_sees_none(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     register(client, **DAN, org=False)
     as_(client, CAT)   # Cat, only a Member, makes a project of her own: she is its owner
     hers = client.post("/api/projects", json={"name": "Cat's film", "org": north}).json()["id"]
@@ -329,8 +335,9 @@ def test_only_the_owner_and_admins_set_limits_and_a_guest_sees_none(client):
     assert refused.status_code == 403 and refused.json()["detail"] == module_limits.ONLY_ADMINS
     with as_everyone():
         assert db_of(client).one("SELECT credit_limit FROM projects WHERE id = ?", (hers,))["credit_limit"] is None
-    assert put_limits(client, BOB, hers, modules=[hers], limit=500).status_code == 200   # an Admin may
-    assert put_limits(client, ADMIN, hers, project=2000, new_modules=50).status_code == 200   # the Owner may
+    assert put_limits(client, BOB, hers, modules=[hers], limit=500).status_code in (403, 404)   # a Manager may not (Task 32)
+    assert put_limits(client, ADMIN, hers, modules=[hers], limit=500).status_code == 200   # the Owner may
+    assert put_limits(client, ADMIN, hers, project=2000, new_modules=50).status_code == 200
     as_(client, CAT)   # she sees them, and what is left
     seen = client.get("/api/projects/{}/credit-limits".format(hers)).json()
     assert seen["may_set"] is False and seen["modules"][str(hers)]["limit"] == 500 and seen["project"]["limit"] == 2000
@@ -349,15 +356,15 @@ def test_only_the_owner_and_admins_set_limits_and_a_guest_sees_none(client):
 
 
 def test_setting_many_at_once_is_all_or_nothing_and_audited(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     ids = [module(client, film, "Ep {}".format(i)) for i in range(3)]
     _, _, other = team_project(client, north)
-    bad = put_limits(client, BOB, film, modules=ids + [other], limit=300)   # one is another project's: nothing changes
+    bad = put_limits(client, ADMIN, film, modules=ids + [other], limit=300)   # one is another project's: nothing changes
     assert bad.status_code == 400
     with as_everyone():
         assert {r["credit_limit"] for r in db_of(client).all("SELECT credit_limit FROM projects WHERE parent_id = ?", (film,))} == {None}
-    assert put_limits(client, BOB, film, modules=[ids[0]], limit="x").status_code == 400
-    done = put_limits(client, BOB, film, modules="all", limit=300)
+    assert put_limits(client, ADMIN, film, modules=[ids[0]], limit="x").status_code == 400
+    done = put_limits(client, ADMIN, film, modules="all", limit=300)
     assert done.status_code == 200
     assert all(v["limit"] == 300 for v in done.json()["modules"].values()) and len(done.json()["modules"]) == 4
     with as_everyone():
@@ -366,7 +373,7 @@ def test_setting_many_at_once_is_all_or_nothing_and_audited(client):
     # lowering one below what it used: allowed; new work stops there
     grant(client, north, 500)
     assert client.app.state.credits.charge(payer(client, north, CAT, ids[0]), 200, "generation")
-    assert put_limits(client, BOB, film, modules=[ids[0]], limit=100).status_code == 200
+    assert put_limits(client, ADMIN, film, modules=[ids[0]], limit=100).status_code == 200
     with pytest.raises(OverCap) as stopped:
         client.app.state.credits.charge(payer(client, north, CAT, ids[0]), 1, "generation")
     assert stopped.value.detail == "Ep 0 has reached its credit limit."
@@ -378,7 +385,7 @@ def team_project(client, north):
 
 
 def test_new_modules_start_with_the_projects_limit_for_new_modules(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     assert put_limits(client, ADMIN, film, new_modules=750).status_code == 200
     ep = module(client, film, "Ep")
     with as_everyone():
@@ -390,7 +397,7 @@ def test_new_modules_start_with_the_projects_limit_for_new_modules(client):
 
 def test_older_projects_have_no_limits(client):
     from orgs_help import older_project
-    team(client)
+    team(client, admin=False)
     old = older_project(client, ADMIN["email"])
     assert put_limits(client, ADMIN, old, modules=[old], limit=5).status_code == 409
 
@@ -398,8 +405,8 @@ def test_older_projects_have_no_limits(client):
 # ---------------------------------------------------------------- asking for more
 
 
-def test_a_member_asks_for_more_of_a_module_and_an_admin_sets_a_new_limit(client):
-    north, _, film = team(client)
+def test_a_member_asks_for_more_of_a_module_and_the_owner_sets_a_new_limit(client):
+    north, _, film = team(client, admin=False)
     grant(client, north, 5000)
     ep = module(client, film, "Episode 202")
     limit(client, ep, credit_limit=300)
@@ -409,10 +416,12 @@ def test_a_member_asks_for_more_of_a_module_and_an_admin_sets_a_new_limit(client
     asked = client.post("/api/orgs/{}/requests".format(north), json={"period": "module", "project_id": ep, "amount": 200, "note": "the finale"})
     assert asked.status_code == 200, asked.text
     assert asked.json()["mine"]["scope"]["name"] == "Episode 202"
-    as_(client, BOB)   # an Admin sees it, with what would still stop her
+    as_(client, BOB)   # a Manager decides no request (Task 32)
+    assert client.get("/api/orgs/{}/requests".format(north)).json()["waiting"] == []
+    as_(client, ADMIN)   # the Owner sees it, with what would still stop her
     waiting = client.get("/api/orgs/{}/requests".format(north)).json()["waiting"]
     assert len(waiting) == 1 and waiting[0]["period"] == "module" and waiting[0]["scope"]["limit"] == 300
-    assert waiting[0]["scope"]["used"] == 50 and waiting[0]["scope"]["left"] == 250   # everybody's use, read by an Admin
+    assert waiting[0]["scope"]["used"] == 50 and waiting[0]["scope"]["left"] == 250   # everybody's use, read by the Owner
     assert waiting[0]["still_stops"] == []   # 300 left today, the balance enough for 200
     set_limits(client, north, member_day=150)
     waiting = client.get("/api/orgs/{}/requests".format(north)).json()["waiting"]
@@ -432,16 +441,15 @@ def test_a_member_asks_for_more_of_a_module_and_an_admin_sets_a_new_limit(client
     assert again.status_code == 409
 
 
-def test_the_owner_and_admins_set_it_themselves_and_a_module_with_no_limit_has_nothing_to_ask(client):
-    north, _, film = team(client)
+def test_the_owner_sets_it_herself_and_a_module_with_no_limit_has_nothing_to_ask(client):
+    north, _, film = team(client, admin=False)
     grant(client, north, 5000)
     ep = module(client, film, "Ep")
     as_(client, CAT)
     assert client.post("/api/orgs/{}/requests".format(north), json={"period": "module", "project_id": ep, "amount": 5}).status_code == 409
     limit(client, ep, credit_limit=0)
-    for who in (ADMIN, BOB):
-        as_(client, who)
-        assert client.post("/api/orgs/{}/requests".format(north), json={"period": "module", "project_id": ep, "amount": 5}).status_code == 409
+    as_(client, ADMIN)
+    assert client.post("/api/orgs/{}/requests".format(north), json={"period": "module", "project_id": ep, "amount": 5}).status_code == 409
     as_(client, CAT)   # a project of another organization's id: no such project
     assert client.post("/api/orgs/{}/requests".format(north), json={"period": "module", "project_id": 999999, "amount": 5}).status_code == 404
     project = client.post("/api/orgs/{}/requests".format(north), json={"period": "project", "project_id": ep, "amount": 5})
@@ -449,7 +457,7 @@ def test_the_owner_and_admins_set_it_themselves_and_a_module_with_no_limit_has_n
 
 
 def test_a_waiting_request_goes_with_its_deleted_module(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 5000)
     ep = module(client, film, "Ep")
     limit(client, ep, credit_limit=0)
@@ -463,8 +471,8 @@ def test_a_waiting_request_goes_with_its_deleted_module(client):
 # ---------------------------------------------------------------- analytics
 
 
-def test_analytics_shows_everybodys_use_to_admins_and_a_members_own_rows(client):
-    north, _, film = team(client)
+def test_analytics_shows_everybodys_use_to_the_owner_and_a_members_own_rows(client):
+    north, _, film = team(client, admin=False)
     grant(client, north, 5000)
     ep = module(client, film, "Episode 202")
     limit(client, ep, credit_limit=125)
@@ -473,8 +481,7 @@ def test_analytics_shows_everybodys_use_to_admins_and_a_members_own_rows(client)
     assert post_job(client, project_id=ep).status_code == 200   # 100 by Cat
     as_(client, ADMIN)
     assert client.app.state.credits.charge(payer(client, north, BOB, film), 40, "generation")
-    as_(client, BOB)
-    found = client.get("/api/projects/{}/analytics?period=today".format(film)).json()
+    found = client.get("/api/projects/{}/analytics?period=today".format(film)).json()   # the Owner (Task 32: not a Manager)
     row = next(m for m in found["modules"] if m["id"] == ep)
     assert row["limit"] == {"limit": 125, "used": 100, "left": 25, "state": "almost"}
     assert found["limits"]["project"]["used"] == 140 and found["limits"]["project"]["limit"] == 1000 and found["limits"]["may_set"]
@@ -491,7 +498,7 @@ def test_analytics_shows_everybodys_use_to_admins_and_a_members_own_rows(client)
 
 
 def test_150_modules_open_with_one_query_for_each_table(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     db = db_of(client)
     with as_everyone():
         for i in range(150):
@@ -516,6 +523,7 @@ def test_150_modules_open_with_one_query_for_each_table(client):
     assert found.status_code == 200 and len(found.json()["modules"]) == 151
     assert calls["n"] < 40, calls   # not one for each module
     assert took < 5
+    as_(client, ADMIN)   # the Owner sets limits (Task 32: not a Manager)
     page = client.put("/api/projects/{}/credit-limits".format(film), json={"modules": "all", "limit": 10})
     assert page.status_code == 200 and len(page.json()["modules"]) == 151
 
@@ -524,7 +532,7 @@ def test_150_modules_open_with_one_query_for_each_table(client):
 
 
 def test_the_money_check_adds_up_modules_and_the_projects_own_canvas(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 5000)
     ids = [film] + [module(client, film, "M{}".format(i)) for i in range(3)]
@@ -586,7 +594,7 @@ def test_0042_comes_and_goes(scratch):  # noqa: F811
 
 
 def test_the_projects_limit_holds_for_work_charged_after_its_module_was_deleted(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 5000)
     ep = module(client, film, "Ep")
@@ -607,7 +615,7 @@ def test_the_projects_limit_holds_for_work_charged_after_its_module_was_deleted(
 
 
 def test_my_own_limit_request_and_my_module_requests_are_kept_apart(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 5000)
     set_limits(client, north, member_day=10)
     ep = module(client, film, "Ep")
@@ -622,7 +630,7 @@ def test_my_own_limit_request_and_my_module_requests_are_kept_apart(client):
 
 
 def test_a_module_and_a_project_request_on_the_main_canvas_are_two(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 5000)
     limit(client, film, credit_limit=0, project_limit=0)
     as_(client, CAT)
@@ -638,10 +646,10 @@ def test_a_module_and_a_project_request_on_the_main_canvas_are_two(client):
 
 
 def test_limits_changed_is_told_only_to_people_who_see_the_project(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     as_(client, ADMIN)
     private = client.post("/api/projects", json={"name": "Private", "org": north}).json()["id"]   # not open to Members
     told = set(module_limits.told(db_of(client), private, org_row(client, north)["id"]))
     assert user_id(client, CAT["email"]) not in told
-    assert {user_id(client, ADMIN["email"]), user_id(client, BOB["email"])} <= told
+    assert user_id(client, ADMIN["email"]) in told and user_id(client, BOB["email"]) not in told   # a Manager not added
     assert user_id(client, CAT["email"]) in set(module_limits.told(db_of(client), film, org_row(client, north)["id"]))

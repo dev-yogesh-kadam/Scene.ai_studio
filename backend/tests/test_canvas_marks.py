@@ -3,6 +3,7 @@ version of its own, saved like the canvas (409 on an older copy, a live message 
 and checked before it is kept: a wrong shape is refused, a place that doesn't fit is dropped, and so is the place of
 anything that is not in the project."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
 from test_api import ADMIN
 from test_sharing import BOB, CAT, PNG, as_, setup, upload
 
@@ -143,7 +144,7 @@ def test_project_delete_takes_the_marks_and_a_copy_starts_without_them(client):
     copy = client.post("/api/projects/%d/duplicate" % film).json()["id"]
     assert get(client, copy).json() == {"data": {}, "rev": 0}
     from scene.db import as_everyone
-    assert client.delete("/api/projects/%d" % film).status_code == 200
+    assert delete_for_good(client, film).status_code == 200
     with as_everyone():
         left = client.app.state.db.all("SELECT kind FROM boards WHERE project_id = ?", (film,))
     assert left == []

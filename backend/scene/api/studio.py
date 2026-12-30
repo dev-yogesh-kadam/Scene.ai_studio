@@ -2,33 +2,38 @@
 
 import asyncio
 import contextlib
+import hashlib
 import json
+import logging
 import math
 import re
 import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from .. import payer as payer_lock
-from .. import guardrails, orgs, sharing, health, kit, media, memory, placement, runs
+from .. import approval, guardrails, orgs, sharing, health, kit, media, memory, placement, runs
 from ..db import as_everyone, offload
 from ..catalog import KINDS
 from ..comfy import workflows
 from ..providers import workflows as provider_workflows
-from ..references import REFERENCES, kept_reference, keep_reference, media_kind, owns_upload, read_upload
+from ..references import REFERENCES, kept_reference, keep_reference, media_kind, owns_upload, read_upload, reference_name
 from ..security import same_origin
 from .deps import COOKIE, current_user, limited, uploading, user_for_token
 from .deps import project_ref as project_number
 
 router = APIRouter(prefix="/api", tags=["studio"])
+log = logging.getLogger(__name__)
 # A page of the studio as the browser names it: its address, "/canvas/PRJ.../module/MOD..." (or "#/canvas" from an older
 # tab). Only its page part ("/canvas") is kept for the console's list of who is online; a canvas's ids are used only to
 # count the user there (who's here), once the server has found them in that project.
 PAGE = re.compile(r"^(?:#)?/([a-z][a-z-]{0,19})(?:/[A-Za-z0-9/]{0,80})?$")
 CANVAS = re.compile(r"^/canvas/(PRJ[A-Za-z0-9]{13})(?:/module/(MOD[A-Za-z0-9]{13}))?$")
+SESSION_CHECK = 30   # seconds: the live connection looks at its session at least this often (Task 36)
 SILENT = 75   # seconds with nothing from a page (it pings every 20): a closed laptop's connection is closed
+FULL_EVERY = 2   # seconds: the most often a page that saw a gap in its live messages is sent the whole message (Task 47)
 
 
 def _place_of(db, user, path):
@@ -63,6 +68,87 @@ def by_source(wf):
     """Whether a job is as long as the video it is given, and billed by that: an upscale, and any workflow whose presets
     file says {"pricing": {"source": "video"}} (a lip sync)."""
     return wf["id"].startswith("upscaler/") or (wf["profile"].get("pricing") or {}).get("source") in ("video", "audio")
+
+
+# Task 41 (38-price-shown-and-no-double-charge.md): the price shown is the price paid, and one click is one job.
+SUBMISSION = re.compile(r"[A-Za-z0-9-]{8,64}")
+SUBMISSION_ELSEWHERE = "This Generate was already sent with other settings. Press Generate again."
+
+
+class PriceChanged(HTTPException):
+    """The job costs more now than the page showed (`max_credits`): a 409 with X-Scene-Confirm: price-changed and
+    {"detail", "credits": the price now, in stored units} (main._answer_errors). Nothing was made or charged."""
+
+    def __init__(self, credits_now, shown):
+        from .. import units
+        super().__init__(409, "The price is now {}. It was {}.".format(units.credits_text(credits_now), units.shown(shown)),
+                         headers={"X-Scene-Confirm": "price-changed"})
+        self.credits = credits_now
+
+
+def take_promise(settings):
+    """(max_credits, submission) a page's request carries, taken out of the settings (never stored). max_credits: the
+    credits the page showed (stored units, as /api/estimate gives them), or None; submission: the id of one press of
+    Generate, or ''. A plan's step (already reserved and approved) carries neither."""
+    shown = settings.pop("max_credits", None) if isinstance(settings, dict) else None
+    submission = settings.pop("submission", None) if isinstance(settings, dict) else None
+    from ..jobs import QUEUEING
+    if QUEUEING.get() is not None:
+        return None, ""
+    if isinstance(shown, bool) or not isinstance(shown, (int, float)) or not math.isfinite(shown) or shown < 0:
+        shown = None
+    submission = submission if isinstance(submission, str) and SUBMISSION.fullmatch(submission) else ""
+    return shown, submission
+
+
+def check_shown(credits_now, shown):
+    """Never more than the page showed: refused (PriceChanged) when the price is higher; a lower one goes through."""
+    if shown is not None and credits_now > shown:
+        raise PriceChanged(credits_now, shown)
+
+
+def promise_digest(settings, files=()):
+    """A hash of what one press sent: its settings as they arrived (without max_credits and submission) and the content
+    of each file ((field, bytes' sha256) pairs). The same submission id with another digest is refused (409)."""
+    text = json.dumps(settings, sort_keys=True, default=str, separators=(",", ":"))
+    whole = hashlib.sha256(text.encode("utf-8"))
+    for field, digest in sorted(files):
+        whole.update("\n{}={}".format(field, digest).encode("utf-8"))
+    return whole.hexdigest()[:64]
+
+
+async def _file_digests(form):
+    """(field, sha256 of its content) of each file in a job's form, read in pieces and put back at its start (the
+    files are read again later). Nothing is stored."""
+    out = []
+    for key, upload in form.multi_items():
+        if not key.startswith("ref:") or not hasattr(upload, "read"):
+            continue
+        sha = hashlib.sha256()
+        while True:
+            piece = await upload.read(1 << 20)
+            if not piece:
+                break
+            sha.update(piece)
+        await upload.seek(0)
+        out.append((key, sha.hexdigest()))
+    return out
+
+
+async def repeated_answer(state, user, submission, workflow_ids, project_id, digest=None):
+    """The answer to a request sent again with a submission that already made a job of this person's: that job's id
+    and credits, "repeated": true (nothing is made or charged). None when it made none. The same submission for
+    another model or project, or (`digest`, promise_digest) with other settings or files, is the page's fault: 409.
+    `project_id` None: not compared (the page named none)."""
+    from ..jobs import submission_job
+    first = await offload(submission_job, state.db, user["id"], submission) if submission else None
+    if first is None:
+        return None
+    if first["workflow"] not in workflow_ids or (project_id is not None and first["project_id"] != project_id):
+        raise HTTPException(409, SUBMISSION_ELSEWHERE)
+    if digest is not None and first.get("submission_hash") and first["submission_hash"] != digest:
+        raise HTTPException(409, SUBMISSION_ELSEWHERE)
+    return {"id": first["id"], "credits": first["cost"] or 0, "repeated": True}
 
 
 def source_kind(wf):
@@ -300,14 +386,103 @@ async def unreachable(state, rows):
     return found
 
 
+def model_org(state, user, project=None, org_ref=None, refuse_viewer=False):
+    """The organization whose model choice applies (Task 31, model_rules.py): the project's (the one that pays; the
+    person must see it), else the organization named (they must be in it), else the only one they are in. None when
+    there is none to tell (no organization yet, or several and none named): nothing is narrowed then, and nothing can be
+    made either (orgs.pick refuses it at create)."""
+    from .. import model_rules
+    try:
+        project_id = project_number(project) if project not in (None, "") else None
+    except HTTPException:   # not a project id: as if none were named
+        project_id = None
+    if project_id:
+        org = model_rules.org_of_project(state.db, project_id)
+        if not org or (org.get("model_source") or "both") == "both":   # nothing narrowed: nothing to tell
+            return org
+        try:
+            sharing.require(state.db, user, project_id)
+        except HTTPException:   # not theirs: nothing told about it (a list or a price only; making it is refused anyway)
+            return None
+        return org
+    try:
+        org = orgs.pick(state.db, user, str(org_ref or "") or None)
+    except HTTPException as refused:
+        if refuse_viewer and refused.status_code == 403:   # a Viewer there (orgs.VIEW_ONLY, Task 32): priced nothing
+            raise
+        return None
+    if "model_source" in org:   # orgs.pick read the whole row already: no second read
+        return {k: org[k] for k in ("id", "ref", "name", "model_source")}
+    return model_rules.org_by_id(state.db, org["id"])
+
+
+def model_refusal(state, org, wf):
+    """Raise 409 with the words for people when the organization may not use this model (model_rules.problem)."""
+    from .. import model_rules
+    problem = model_rules.problem(org, wf["id"], wf)
+    if problem:
+        raise HTTPException(409, problem)
+
+
+def org_models(state, org, ids, lockable=(), user_id=None):
+    """Of these workflow ids, the ones the organization may use, and {"org", "choice", "none_left": {group: words}} for
+    the pickers: what to say for a kind it has no model of. Every id when it uses both kinds (as before).
+
+    Task 34: of `lockable` (ids on for everyone, reachable now), the paid models an organization on "ComfyUI models
+    only" may not use are `note["locked"]`, shown locked after the others; a kind with only those has the line
+    `note["need_credits"][group]` ("These need purchased credits.") in place of its none_left words; and
+    `note["purchase"]` holds the pop-up's words, for the Owner (`user_id`) or for the others."""
+    from .. import model_rules
+    choice = (org or {}).get("model_source") or "both"
+    note = {"org": (org or {}).get("name"), "ref": (org or {}).get("ref"), "choice": choice, "none_left": {},
+            "locked": [], "need_credits": {}}
+    if choice == "both":
+        return set(ids), note
+    providers = getattr(state.catalog, "providers", None)
+
+    def wf_of(wid):
+        return providers.get(wid) if providers is not None else None
+    found = {wid: wf_of(wid) for wid in ids}
+    kept = model_rules.keep(choice, found)
+    locked = [wid for wid in lockable if wid not in kept and model_rules.is_model(wid)
+              and model_rules.locked(choice, model_rules.source_of(found[wid] if wid in found else wf_of(wid)))]
+    note["locked"] = locked
+    locked_groups = {model_rules.group_of(found.get(w) or wf_of(w), w) for w in locked}
+    for group in {model_rules.group_of(wf, wid) for wid, wf in found.items() if model_rules.is_model(wid)}:
+        if not any(model_rules.group_of(found[w], w) == group for w in kept if model_rules.is_model(w)):
+            if group in locked_groups:
+                note["need_credits"][group] = model_rules.NEED_CREDITS
+            else:
+                note["none_left"][group] = model_rules.none_left(org.get("name"), group)
+    if choice == "comfyui":
+        owner = bool(user_id and org.get("id")) and orgs.role_of(state.db, org["id"], user_id) == "owner"
+        note["purchase"] = model_rules.purchase_words(org.get("name"), owner)
+    return kept, note
+
+
 @router.get("/workflows")
-async def list_workflows(request: Request, user: dict = Depends(current_user)):
+async def list_workflows(request: Request, project: str = "", org: str = "", user: dict = Depends(current_user)):
+    """The models offered to this person: on for the whole Studio, reachable now, and (Task 31) allowed in the
+    organization of the project named (`project`), else of the organization shown now (`org`). Task 34: for an
+    organization on "ComfyUI models only", the paid models on for everyone follow, each `locked: "purchase"` (never a
+    default; Task 31's refusal of them everywhere stays as it is)."""
     state = request.app.state
     every = await state.catalog.listing()
     on = await offload(state.credits.enabled_of, [w["id"] for w in every], user)
     away = await unreachable(state, every)
     listed = [w for w in every if w["id"] in on and w["id"] not in away]
-    return {"workflows": listed, "kinds": KINDS, "default": state.catalog.current(state.settings.default_workflow)}
+    where = await offload(model_org, state, user, project, org)
+    lockable = []
+    if (where or {}).get("model_source") == "comfyui":   # only models on for everyone: an admins-only one stays hidden
+        for_everyone = await offload(state.credits.enabled_of, [w["id"] for w in listed], None)
+        lockable = [w["id"] for w in listed if w["id"] in for_everyone and not w.get("error")]
+    kept, note = await offload(org_models, state, where, [w["id"] for w in listed], lockable, user["id"])
+    locked = set(note["locked"])
+    shown = [w for w in listed if w["id"] in kept] + [dict(w, locked="purchase") for w in listed if w["id"] in locked]
+    default = state.catalog.current(state.settings.default_workflow)
+    if note["choice"] != "both" and default not in kept:   # the Studio's default isn't allowed here: the first video model that is
+        default = next((w["id"] for w in shown if w["kind"] == "video" and w["id"] in kept), "")
+    return {"workflows": shown, "kinds": KINDS, "default": default, "models": note}
 
 
 @router.get("/workflows/{kind}/{name}")
@@ -325,12 +500,18 @@ async def estimate(settings: dict, request: Request, user: dict = Depends(curren
     state = request.app.state
     wf = await state.catalog.load(str(settings.get("workflow", "")))
     await offload(switched_on, state, wf["id"], user)
+    named = project_number(settings.get("project_id"))
+    if named:   # someone who only looks there (a viewer, an organization's Viewer: Task 32) is quoted nothing
+        await offload(sharing.require, state.db, user, named, "creator")
+    # no project: a Viewer of the organization chosen is quoted nothing either (Task 32), from the same read
+    where = await offload(model_org, state, user, settings.get("project_id"), settings.get("org"), True)
+    model_refusal(state, where, wf)   # not priced at all where the organization may not use it (Task 31)
     note = await offload(fit_resolution, state, workflows.describe(wf), settings)   # priced at the resolution it would be made at
     workflows.pin_options(workflows.describe(wf), settings, fresh=True)   # new work: today's defaults, as Generate makes it
-    return dict(await price(state, wf, settings, user["id"]), resolution_note=note, **await payer_words(state, user, settings))
+    return dict(await price(state, wf, settings, user["id"]), resolution_note=note, **await payer_words(state, user, settings, where))
 
 
-async def payer_words(state, user, settings):
+async def payer_words(state, user, settings, picked=None):
     """Who would pay, for a price shown before generating ("240 credits from North Films"): {"payer": the organization's
     name, "balance": its credits, "left_today", "left_month" (None: no limit)}, or {"payer": None, "balance": None} where
     nothing may be paid (no organization to make it in)."""
@@ -340,8 +521,8 @@ async def payer_words(state, user, settings):
             await offload(sharing.require_making, state.db, user, project_id)
             payer = await offload(state.credits.payer_for, user, project_id)
             org_id, name = payer.org_id, payer.org_name
-        else:   # Quick creations of the organization chosen (not made for a price)
-            org = await offload(orgs.pick, state.db, user, str(settings.get("org") or "") or None)
+        else:   # Quick creations of the organization chosen (not made for a price): read once (model_org read it)
+            org = picked or await offload(orgs.pick, state.db, user, str(settings.get("org") or "") or None)
             org_id, name = org["id"], org["name"]
     except HTTPException:
         return {"payer": None, "balance": None}
@@ -354,7 +535,7 @@ async def payer_words(state, user, settings):
     return {"payer": name, "payer_ref": found["ref"] if found else None, "balance": standing["balance"], "left_today": standing["left_today"],
             "left_month": standing["left_month"], "month_resets": standing["month_resets"],
             "month_resets_words": standing["month_resets_words"],
-            "payer_role": (await offload(orgs.role_of, state.db, org_id, user["id"])),
+            "payer_role": (await offload(orgs.acting_role, state.db, org_id, user["id"])),
             "module_limit": limits.get("module"), "project_limit": limits.get("project")}
 
 
@@ -415,6 +596,22 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
         settings = json.loads(form["settings"])
     except (KeyError, ValueError, TypeError):
         raise HTTPException(400, "Missing or broken settings.")
+    if not isinstance(settings, dict):
+        raise HTTPException(400, "Missing or broken settings.")
+    # Task 41: what the page showed (never charged above it) and its id of this press of Generate (one job for it):
+    # taken out here, never stored. A press sent again is answered with the job it made, before anything is stored.
+    shown, submission = take_promise(settings)
+    digest = promise_digest(settings, await _file_digests(form)) if submission else ""
+    if submission:
+        asked = str(settings.get("workflow", ""))
+        try:
+            loaded = (await state.catalog.load(asked))["id"]
+        except (HTTPException, workflows.WorkflowError):
+            loaded = asked
+        again = await repeated_answer(state, user, submission, {asked, loaded}, project_number(settings.get("project_id")) or None,
+                                       digest)
+        if again is not None:
+            return again
     wf = await state.catalog.load(str(settings.get("workflow", "")))
     await offload(switched_on, state, wf["id"], user)
     schema = workflows.describe(wf)
@@ -428,6 +625,8 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
                                str(settings.get("org") or "") or None)
     settings["project_id"] = project_id
     settings.pop("org", None)
+    from .. import model_rules
+    model_refusal(state, await offload(model_rules.org_of_project, state.db, project_id), wf)   # Task 31; jobs.add asks again
 
     # The library item this is made from, if any: the canvas puts the result on the same row. One the user made counts
     # only where they are still let in (in an organization's project the project role decides: sharing.item_role).
@@ -439,6 +638,11 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
         with as_everyone():
             owned = await state.db.aone("SELECT 1 FROM generations WHERE id = ? AND project_id = ?", (parent, project_id))
     settings["parent"] = parent if owned else None
+    if settings.get("continues") is not None:   # Task 50: the shot a step goes on from (plans.py; a retake keeps it)
+        before = settings["continues"]
+        if not (isinstance(before, int) and not isinstance(before, bool) and project_id
+                and await offload(kit.item_in_module, state.db, user["id"], project_id, before)):
+            settings.pop("continues")   # only a shot of this module this person may open
     # A result the agent planned as something to reuse is kept in shared memory when it is done: only a type and a name.
     settings["keep"] = memory.clean_keep(settings.get("keep"), wf["id"].split("/", 1)[0])
     settings["shot"] = memory.clean_shot(settings.get("shot"))
@@ -446,6 +650,9 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     settings["shot_number"] = placement.clean_shot_number(settings.get("shot_number"))
     settings["board"] = placement.clean_board(settings.get("board"))
     settings["placement_group"] = placement.clean_group(settings.get("placement_group"))
+    # Task 57B: an approved shot is never made again (a plan's step, a retake, Another take, the Director's) without a
+    # person's yes on the card to that take: refused here, before any file is kept or anything is charged.
+    await offload(approval.check_remake, state.db, project_id, settings, wf["id"])
     # The voice track has music or noise under it: the voice is taken out first, when the job runs (jobs._clean_voice).
     settings["clean_voice"] = settings.get("clean_voice") is True and bool(schema["slots"].get("voice_track"))
 
@@ -473,6 +680,9 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
         settings["refs"] = {**(settings.get("refs") or {}), **{slot: {"asset_id": asset} for slot, asset in placed.items()}}
 
     refs = {}
+    # Nothing is stored before the job is checked and priced (Task 41: a price higher than shown, or any refusal, leaves
+    # nothing behind): the files are read and named now, kept just before the job is added.
+    to_keep, dropped = [], []
     for slot, ref in (settings.get("refs") or {}).items():
         if slot not in slots or not isinstance(ref, dict):
             continue
@@ -485,8 +695,8 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
                 raise HTTPException(400, "A saved asset used here no longer exists.")
             data = path.read_bytes()
             await measure(slot, data, asset["filename"])
-            refs[slot] = {"comfy_name": await keep_reference(state.storage, asset["filename"], data, db=state.db, user_id=user["id"]),
-                          "name": asset["name"]}
+            to_keep.append((asset["filename"], data))   # kept once the job is checked and priced (Task 41)
+            refs[slot] = {"comfy_name": reference_name(asset["filename"], data), "name": asset["name"]}
         elif ref.get("comfy_name"):
             # Only a file this user added: another user's file name must not be usable.
             if not await offload(owns_upload, state.db, user["id"], ref["comfy_name"]):
@@ -516,14 +726,11 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
             raise HTTPException(400, "{} is not {} file.".format(upload.filename, {"image": "an image", "video": "a video", "audio": "a sound"}[wanted]))
         data = await read_upload(upload)
         await measure(key[4:], data, upload.filename)
-        name = await keep_reference(state.storage, upload.filename, data, db=state.db, user_id=user["id"])
-        refs[key[4:]] = {"comfy_name": name, "name": upload.filename[:200]}
-        # Shared memory keeps every file dropped into a job, as an upload of this project, so it can be used again by name.
-        try:
-            await offload(memory.keep_upload, state.db, state.assets_dir / str(user["id"]), user["id"], project_id, upload.filename,
-                               data, given or wanted or "image", labels.get(key[4:], ""))
-        except OSError:
-            pass   # the job does not depend on the copy
+        to_keep.append((upload.filename, data))   # kept once the job is checked and priced (Task 41)
+        refs[key[4:]] = {"comfy_name": reference_name(upload.filename, data), "name": upload.filename[:200]}
+        # Shared memory keeps every file dropped into a job, as an upload of this project, so it can be used again by
+        # name: once the job is made.
+        dropped.append((upload.filename, data, given or wanted or "image", labels.get(key[4:], "")))
     settings["refs"] = refs
 
     limits = (wf["profile"].get("provider") or {}).get("limits") or {}
@@ -556,6 +763,7 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     quote = await price(state, wf, settings, user["id"])
     if limits.get("paid") and not quote["credits"] > 0:   # a paid model priced at 0: refused, never made for free
         raise HTTPException(400, payer_lock.NO_PRICE)
+    check_shown(quote["credits"], shown)   # never more than the page showed (Task 41): 409, nothing made or charged
     name = str(settings.get("name") or wf["id"].split("/", 1)[1]).strip()[:80]
     # Who pays: the project's organization, for this person (never what the page says). Its limits and balance are an
     # early no here; the charge itself is made with the job, in one transaction (jobs.add).
@@ -566,9 +774,23 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     over = await offload(guardrails.run_problem, state.db, user["id"], run_of, quote["credits"])   # the most one run may use
     if over:
         raise HTTPException(429, over)
-    job_id = await offload(state.jobs.add, user["id"], name, wf["id"], settings, workflows.summary(schema, ctx),
-                            quote["minutes"] * 60 if quote["minutes"] else None, quote["credits"], project_id, quote["seconds"],
-                            payer=payer)
+    for filename, data in to_keep:
+        await keep_reference(state.storage, filename, data, db=state.db, user_id=user["id"])
+    from ..jobs import Repeated
+    try:
+        job_id = await offload(state.jobs.add, user["id"], name, wf["id"], settings, workflows.summary(schema, ctx),
+                                quote["minutes"] * 60 if quote["minutes"] else None, quote["credits"], project_id, quote["seconds"],
+                                payer=payer, submission=submission, submission_hash=digest)
+    except Repeated:   # the same press, sent twice at the same moment: this one was undone, its charge with it
+        return await repeated_answer(state, user, submission, {wf["id"]}, None, digest)
+    # The job is made and charged: from here it always answers with its id (a failure after it would make the page
+    # drop the press, and Generate again would charge a second job). The NeuralCore copy is not the job's to fail on.
+    for filename, data, kind, label in dropped:
+        try:
+            await offload(memory.keep_upload, state.db, state.assets_dir / str(user["id"]), user["id"], project_id, filename,
+                          data, kind, label)
+        except Exception as error:   # noqa: BLE001 (the job does not depend on the copy)
+            log.warning("job %s: the NeuralCore copy of %s was not kept: %s", job_id, filename, error)
     return {"id": job_id, "credits": quote["credits"], "resolution_note": resolution_note}
 
 
@@ -609,25 +831,61 @@ async def ref_preview(name: str, request: Request, user: dict = Depends(current_
 async def events(ws: WebSocket):
     state = ws.app.state
     token = ws.cookies.get(COOKIE)
-    user = await offload(user_for_token, state.db, token)
+    user = await offload(user_for_token, state.db, token, False, state.settings.idle_minutes)
     if user is None or not same_origin(ws):   # another site's page must not open a connection with the user's cookie
         await ws.close(code=4401)
         return
     await ws.accept()
-    state.hub.add(user["id"], ws)
+    # Task 47: a page that says it knows small live messages ("?live=2") is sent only what changed, numbered (`seq`);
+    # one opened before (no "live") is sent the whole message every time, as before
+    small = ws.query_params.get("live") == "2"
+    state.hub.add(user["id"], ws, small)
+
+    async def whole():
+        """The whole message, with the number of the user's last live message (read first: what comes after it is newer)."""
+        seq = await state.hub.seq_now(user["id"]) if small else None
+        return await state.db.offload(state.live_message, user["id"], False, seq)
+
+    async def still_signed_in():
+        """The session is checked again: one signed out, idle (Task 36), ended by an admin or of a disabled account
+        stops here."""
+        if await offload(user_for_token, state.db, token, False, state.settings.idle_minutes) is None:
+            await ws.close(code=4401)
+            return False
+        return True
     try:
-        await ws.send_text(await state.db.offload(state.live_message, user["id"]))
+        await ws.send_text(await whole())
+        heard = checked = time.monotonic()
+        asked = 0.0   # when the page last asked for the whole message
         while True:
             # The page tells which part of the studio it shows, for the admin's list of who is online. It also asks
-            # now and then whether the connection still works ("ping"), and is answered with where its jobs stand.
+            # now and then whether the connection still works ("ping"), and is answered with where its jobs stand
+            # (Task 47: a page that knows small messages, with the number of the last one; it asks for all on a gap).
+            # The session is looked at again on every ping and at least every SESSION_CHECK seconds whatever is said.
             try:
-                said = json.loads(await asyncio.wait_for(ws.receive_text(), SILENT))
-                if said.get("ping"):
-                    # The session is checked again: one signed out, ended by an admin or of a disabled account stops here.
-                    if await offload(user_for_token, state.db, token) is None:
-                        await ws.close(code=4401)
+                text = await asyncio.wait_for(ws.receive_text(), SESSION_CHECK)
+            except asyncio.TimeoutError:
+                if time.monotonic() - heard >= SILENT:
+                    break
+                checked = time.monotonic()
+                if not await still_signed_in():
+                    return
+                continue
+            heard = time.monotonic()
+            try:
+                said = json.loads(text)
+                if said.get("ping") or heard - checked >= SESSION_CHECK:
+                    checked = heard
+                    if not await still_signed_in():
                         return
-                    await ws.send_text(await state.db.offload(state.live_message, user["id"]))
+                if said.get("ping") and small:   # the number of the last message: a page that missed one asks for all
+                    await ws.send_text(json.dumps({"pong": 1, "seq": await state.hub.seq_now(user["id"])}))
+                    continue
+                if said.get("ping") or (said.get("full") and small and heard - asked >= FULL_EVERY):
+                    asked = heard   # an older tab's ping; a page that saw a gap (at most once per FULL_EVERY)
+                    await ws.send_text(await whole())
+                    continue
+                if said.get("full"):
                     continue
                 page = str(said.get("page", ""))
             except (ValueError, AttributeError):
@@ -643,10 +901,14 @@ async def events(ws: WebSocket):
 
 
 @router.post("/jobs/{job_id}/retry", dependencies=[limited("jobs", 30, 60)])
-async def retry_job(job_id: str, request: Request, user: dict = Depends(current_user)):
+async def retry_job(job_id: str, request: Request, body: dict | None = Body(None), user: dict = Depends(current_user)):
     """Run one of the user's failed or cancelled jobs again with the same settings. Its first run was given back, so
-    this is charged like a new job: {"id", "credits"}."""
+    this is charged like a new job: {"id", "credits"}. Body (optional, Task 41): {"max_credits": what the page showed,
+    "submission": the id of this press}, as POST /api/jobs takes them."""
     state = request.app.state
+    body = dict(body or {})
+    shown, submission = take_promise(body)
+    digest = promise_digest({"retry": job_id, **body}) if submission else ""
     job = await state.db.aone("SELECT * FROM jobs WHERE id = ? AND user_id = ?", (job_id, user["id"]))
     if job is None or await offload(_lost_job, state.db, user, job):
         raise HTTPException(404, "No such job.")
@@ -656,10 +918,19 @@ async def retry_job(job_id: str, request: Request, user: dict = Depends(current_
     # made in no project (before organizations) is not run again: nothing is made outside a project.
     if not job["project_id"]:
         raise HTTPException(409, sharing.NO_PROJECT)
+    again = await repeated_answer(state, user, submission, {job["workflow"]}, job["project_id"], digest)
+    if again is not None:
+        return again
     project_id = await offload(orgs.place_of_work, state.db, user, job["project_id"])
     cost = job["cost"] or 0
+    check_shown(cost, shown)
     payer = await offload(state.credits.payer_for, user, project_id)   # the project's organization pays, as for any job
     await offload(state.credits.check, payer, cost)
-    new_id = await offload(state.jobs.add, user["id"], job["name"], job["workflow"], dict(json.loads(job["settings"]), project_id=project_id),
-                            job["summary"], job["est_seconds"], cost, project_id, job["seconds_requested"], payer=payer, note="Run again")
+    from ..jobs import Repeated
+    try:
+        new_id = await offload(state.jobs.add, user["id"], job["name"], job["workflow"], dict(json.loads(job["settings"]), project_id=project_id),
+                                job["summary"], job["est_seconds"], cost, project_id, job["seconds_requested"], payer=payer, note="Run again",
+                                submission=submission, submission_hash=digest)
+    except Repeated:
+        return await repeated_answer(state, user, submission, {job["workflow"]}, None, digest)
     return {"id": new_id, "credits": cost}

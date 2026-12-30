@@ -7,6 +7,12 @@ import { ACCOUNTS } from './accounts';
 import { axe } from './axe';
 import { done, makeImage, signIn } from './signin';
 
+// A small picture to upload (64 x 48, red): Home's "Made on Scene.ai" is filled by upload only (Task 35A).
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZ0lEQVR4nNXOQREAIAzAsFI1868CWYjgsWsU5NwZyiRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4iRO4twO/HqC0gF4n7H/GAAAAABJRU5ErkJggg==',
+  'base64',
+);
+
 let kept: Cookie[] | null = null; // one sign-in for the file: the console allows only so many
 
 async function open(page: Page, section: string) {
@@ -41,7 +47,8 @@ test.beforeAll(async ({ browser }) => {
 
 // Changed on purpose in Task 5: credits are no longer given to a person (8-organization-credits-only.md, section 2).
 // The drawer shows the person's organizations and their use there; credits are added to an organization instead.
-test("Users: search, the filter, a person's drawer with their organizations, no credits of their own", async ({
+// Task 35A: a person opens a page of their own (/users/12), not a drawer, its link back keeping the search.
+test("Users: search, the filter, a person's page with their organizations, no credits of their own", async ({
   page,
 }) => {
   await open(page, 'users');
@@ -54,22 +61,33 @@ test("Users: search, the filter, a person's drawer with their organizations, no 
   await expect(main(page).getByText('No users match.')).toBeVisible();
   await main(page).getByRole('button', { name: 'All', exact: true }).click();
 
+  await main(page).getByPlaceholder('Search name or email').fill('e2e-user');
+  await expect(main(page).getByText('1 user', { exact: true })).toBeVisible();
   await main(page).getByText('e2e-user@local.test').click();
-  const drawer = page.getByRole('dialog', { name: 'User' });
-  await expect(drawer.getByText('Latest jobs')).toBeVisible();
-  await expect(drawer.getByRole('heading', { name: 'Organizations' })).toBeVisible();
-  await expect(drawer.getByRole('cell', { name: "E2E user's team" })).toBeVisible();
-  await expect(drawer.getByRole('button', { name: 'Give or take credits' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(drawer).toBeHidden();
+  await expect(page).toHaveURL(/\/users\/\d+$/);
+  const person = main(page).getByTestId('user-page');
+  await expect(person.getByText('Latest jobs')).toBeVisible();
+  await expect(person.getByRole('heading', { name: 'Organizations' })).toBeVisible();
+  // in the Organizations table (Latest jobs names the organization of each job too)
+  const theirOrgs = person.getByRole('heading', { name: 'Organizations' }).locator('xpath=..');
+  await expect(theirOrgs.getByRole('cell', { name: "E2E user's team" })).toBeVisible();
+  await expect(person.getByRole('button', { name: 'Give or take credits' })).toHaveCount(0);
+  await person.getByTestId('back-link').click();
+  await expect(page).toHaveURL(/\/users\?q=e2e-user$/);
+  await expect(main(page).getByPlaceholder('Search name or email')).toHaveValue('e2e-user');
 });
 
-test('Organizations: sorted by balance, credits added with a note, its log and who used what', async ({ page }) => {
+// Task 35A: People and Who used what are one People list; the credit log has its date filter.
+test('Organizations: sorted by balance, credits added with a note, its log and its people', async ({ page }) => {
   await open(page, 'organizations');
   await expect(main(page).getByRole('button', { name: 'Lowest balance' })).toBeVisible();
   await main(page).getByText("E2E user's team").click();
-  const drawer = page.getByRole('dialog', { name: "E2E user's team" });
-  await expect(drawer.getByText('Who used what')).toBeVisible();
+  // Task 31: its own page (not a drawer), with its own address
+  await expect(page).toHaveURL(/\/organizations\/ORG[A-Za-z0-9]{13}$/);
+  const drawer = main(page);
+  await expect(drawer.getByRole('heading', { name: "E2E user's team", level: 2 })).toBeVisible();
+  await expect(card(page, 'People')).toBeVisible();
+  await expect(card(page, 'Who used what')).toHaveCount(0);
   await drawer.getByRole('button', { name: 'Add or take credits' }).click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('Amount').fill('250');
@@ -87,20 +105,23 @@ test("Jobs: by status, and a job's drawer with what it was", async ({ page }) =>
   await main(page).getByRole('button', { name: 'Done', exact: true }).click();
   await main(page).getByText('Console job').first().click();
   const drawer = page.getByRole('dialog', { name: 'Job' });
-  await expect(drawer.getByText('Render time')).toBeVisible();
+  await expect(drawer.getByText('Time to make')).toBeVisible(); // the row's name since the job steps (migration 0058)
   await expect(drawer.getByText('Job id')).toBeVisible();
   await drawer.getByRole('button', { name: 'Close' }).click();
   await expect(drawer).toBeHidden();
 });
 
 // Changed on purpose in Task 5: "Give everyone credits" and "Held by users" are gone; organizations hold credits.
-test('Credits: what happened, by reason, and the old reasons still named', async ({ page }) => {
+// Task 35A: Credits is the Organizations section's Credit log tab; the old rows are under "Before organizations".
+test('Credits: what happened, by reason, and the old rows under one filter', async ({ page }) => {
   await open(page, 'credits');
+  await expect(page).toHaveURL(/\/organizations\?tab=log$/);
   await expect(main(page).getByText('Held by organizations')).toBeVisible();
+  await expect(main(page).getByText("People's old credits")).toHaveCount(0);
   await expect(main(page).getByText('Given at sign-up')).toHaveCount(0);
   await main(page).getByRole('button', { name: 'By admins' }).click();
   await expect(main(page).getByRole('cell', { name: 'Changed by an admin' }).first()).toBeVisible();
-  await expect(main(page).getByRole('button', { name: 'Sign-up (old)' })).toBeVisible();
+  await expect(main(page).getByRole('button', { name: 'Before organizations' })).toBeVisible();
   await expect(main(page).getByRole('button', { name: 'Give everyone credits' })).toHaveCount(0);
 });
 
@@ -146,17 +167,21 @@ test('Roles: a new role made with what it may see, then deleted', async ({ page 
   await expect(main(page).locator('details', { hasText: 'Tester' })).toHaveCount(0);
 });
 
+// Task 35A: APIs & servers lists one short card a provider; Langfuse and the ComfyUI address have pages of their own.
 test('Servers: Add key opens its form, and Langfuse its own; Cancel leaves each', async ({ page }) => {
   await open(page, 'endpoints');
   await main(page).getByRole('button', { name: 'Add key' }).click();
   await expect(main(page).getByLabel('Key', { exact: true })).toBeVisible();
   await main(page).getByRole('button', { name: 'Cancel' }).click();
   await expect(main(page).getByLabel('Key', { exact: true })).toBeHidden();
+  await main(page).getByTestId('tile-langfuse').getByRole('link', { name: 'Open' }).click();
+  await expect(page).toHaveURL(/\/endpoints\/langfuse$/);
   await main(page).getByRole('button', { name: 'Add', exact: true }).click(); // Langfuse's
   await expect(main(page).getByPlaceholder('Langfuse')).toBeVisible();
   await main(page).getByRole('button', { name: 'Cancel' }).click();
   await expect(main(page).getByPlaceholder('Langfuse')).toBeHidden();
   await expect(main(page)).not.toContainText('Provider router');
+  await page.goto(`${CONSOLE}/endpoints/comfyui`);
   const address = main(page).getByLabel('ComfyUI server URL');
   await address.fill('http://192.168.1.50:8188/');
   await main(page).getByRole('button', { name: 'Save address' }).click();
@@ -168,16 +193,36 @@ test('Servers: Add key opens its form, and Langfuse its own; Cancel leaves each'
   await expect(main(page).getByText('Address cleared.')).toBeVisible();
 });
 
+// Since Task 35A and the agent accounts, the agent's Claude is the "Anthropic · Claude" card of APIs & servers, whose
+// page (/endpoints/claude) is the Claude accounts list (ClaudeAccounts.tsx): what the old provider card showed (the
+// agent's Claude, its status, adding a key, Check) is there now.
 test('Servers, Providers: the agent uses Claude, and a key is added only to the Anthropic provider', async ({
   page,
 }) => {
   await open(page, 'endpoints');
   // the agent's Claude is one of the providers: the test studio has no `claude` and no key, and says so
-  await expect(main(page).getByLabel('The agent uses')).toHaveValue(/\d+/);
-  await expect(main(page).getByTestId('claude-status')).toContainText('Not working');
+  const claude = main(page).getByRole('link', { name: 'Anthropic · Claude' });
+  await expect(main(page).getByText('Paste an Anthropic API key, or pick Claude on this PC')).toBeVisible();
+  await claude.click();
+  await expect(page).toHaveURL(/\/endpoints\/claude$/);
+  const accounts = main(page).getByTestId('claude-accounts');
+  await expect(accounts.getByRole('heading', { name: 'Claude accounts' })).toBeVisible();
+  // migration 0028 makes the account `claude` here is signed in with the first one, "Main account": a fresh studio has
+  // that one subscription, not signed in, and no API key
+  await expect(accounts.getByRole('heading', { name: 'Main account' })).toBeVisible();
+  await expect(accounts.getByText('None yet.')).toBeHidden();
+  await expect(accounts.getByText(/0 of \d+ calls running on this PC\./)).toBeVisible();
+  // a key for the agent is added here, as an Anthropic API key: a name and the key, nothing else
+  await accounts.getByRole('button', { name: 'Add API key' }).click();
+  const adding = accounts.getByTestId('claude-add-key');
+  await expect(adding.getByRole('heading', { name: 'Add API key' })).toBeVisible();
+  await expect(adding.getByLabel('Name')).toBeVisible();
+  await expect(adding.getByLabel('Key')).toBeVisible();
+
+  // the providers' own Add key: Anthropic is the one a key is added to, no Scene provider, no On this PC
+  await open(page, 'endpoints');
   const form = main(page).getByTestId('add-key');
   await main(page).getByRole('button', { name: 'Add key' }).click();
-  // No model provider kinds since Studio_automation and On this PC were removed: Anthropic is the one a key is added to
   const kinds = await form.getByLabel('Provider').locator('option').allTextContents();
   expect(kinds.some((k) => k.includes('Anthropic'))).toBe(true);
   expect(kinds.join(' ')).not.toMatch(/Scene provider|On this PC/);
@@ -186,62 +231,62 @@ test('Servers, Providers: the agent uses Claude, and a key is added only to the 
 test('Servers, Providers: Claude on this PC is one card, signed in with its usage, and Check asks again', async ({
   page,
 }) => {
-  // The test studio has no signed-in `claude`: the agent's provider and its status are put in the answers here.
-  const signedIn = {
-    mode: 'this_pc',
-    online: true,
-    detail: '',
-    claude_version: '2.1.322',
-    signed_in: true,
-    account: 'owner@example.com',
+  // The test studio has no signed-in `claude`: the accounts and Check's answer are put in the answers here.
+  const account = {
+    id: 4,
+    kind: 'subscription',
+    label: 'Claude on this PC',
+    active: true,
+    status: 'ok',
+    last_error: '',
+    fixed: false,
+    owner_id: null,
+    limit: 3,
+    priority: 0,
+    email: 'owner@example.com',
+    last4: '',
     plan: 'pro',
+    chats: 1,
+    running: 2,
+    cooldown_until: null,
+    resting: false,
+    signing_in: false,
+    signed_in: true,
     session: { utilization: 0.27, resets_at: null },
     week: { utilization: 0.34, resets_at: null },
-    key_works: null,
-    running: 2,
-    limit: 3,
-    testing: 'Personal Claude subscription',
   };
-  const connection = { mode: 'this_pc', has_api_key: false, fixed: [], testing: 'Personal Claude subscription' };
-  await page.route('**/api/admin/providers', async (route) => {
-    const real = await route.fetch();
-    const json = (await real.json()) as { providers: { id: number; kind: string; agent: boolean }[] };
-    const local = json.providers.find((p) => p.kind === 'claude_local');
-    for (const p of json.providers) p.agent = p === local;
-    await route.fulfill({
-      response: real,
-      json: { ...json, agent_provider: local?.id, testing: 'Personal Claude subscription' },
-    });
+  const signedOut = {
+    ...account,
+    signed_in: false,
+    email: '',
+    running: 0,
+    session: null,
+    week: null,
+    detail: 'Signed out. On this PC, run `claude`, then /login, then press Check.',
+  };
+  const listed = (a: unknown) => ({ accounts: [a], owners: [], parallel: 3, running: 2, subscriptions_off: false });
+  const checks: string[] = [];
+  await page.route('**/api/admin/claude-connection/accounts**', (route) => {
+    const request = route.request();
+    if (request.method() === 'POST' && request.url().endsWith('/accounts/4/check')) {
+      checks.push(request.url());
+      return route.fulfill({ json: listed(account) });
+    }
+    return route.fulfill({ json: listed(signedOut) });
   });
-  await page.route('**/api/admin/claude-connection**', (route) =>
-    route.fulfill({
-      json:
-        route.request().method() === 'POST'
-          ? { connection, status: signedIn, test: signedIn }
-          : {
-              connection,
-              status: {
-                ...signedIn,
-                online: false,
-                signed_in: false,
-                detail:
-                  'Signed out. On this PC, run `claude`, then /login, then press Check in Servers & APIs → Providers.',
-              },
-            },
-    }),
-  );
   await open(page, 'endpoints');
-  const local = main(page).getByTestId('claude-on-this-pc');
-  await expect(local.getByTestId('claude-signin')).toContainText('Signed out. On this PC, run `claude`, then /login');
-  await expect(local.getByRole('textbox')).toHaveCount(0); // no key, no address
+  await main(page).getByRole('link', { name: 'Anthropic · Claude' }).click();
+  const cards = main(page).getByTestId('claude-account');
+  await expect(cards).toHaveCount(1); // one card
+  const local = cards.first();
+  await expect(local).toContainText('Signed out. On this PC, run `claude`, then /login');
+  await expect(local.getByLabel('Key')).toHaveCount(0); // no key, no address
   await local.getByRole('button', { name: 'Check' }).click();
-  await expect(local.getByText('Checked: it works.')).toBeVisible();
-  await expect(local.getByTestId('claude-signin')).toContainText(
-    'Signed in as owner@example.com · Pro · Claude Code 2.1.322',
-  );
-  await expect(local.getByTestId('claude-usage')).toContainText('This 5-hour window: 27% · This week: 34%');
-  await expect(local.getByText('2 of 3 running')).toBeVisible();
-  await expect(local.getByText('Personal Claude subscription')).toBeVisible();
+  await expect(main(page).getByText('Checked.')).toBeVisible();
+  expect(checks).toHaveLength(1);
+  await expect(local).toContainText('Signed in as owner@example.com · Pro');
+  await expect(local.getByTestId('claude-account-usage')).toContainText('This 5-hour window: 27% · This week: 34%');
+  await expect(local).toContainText('1 chat use it · 2 calls running (at most 3 at once)');
 });
 
 test('Moderation: what is made is listed, and the words are saved', async ({ page }) => {
@@ -254,8 +299,10 @@ test('Moderation: what is made is listed, and the words are saved', async ({ pag
   await expect(main(page).getByPlaceholder('One word or phrase a line')).toHaveValue('forbiddenword');
 });
 
+// Task 35A: the Agent section's Sessions tab; /sessions opens it.
 test('Sessions: the list, and its filter', async ({ page }) => {
   await open(page, 'sessions');
+  await expect(page).toHaveURL(/\/agent\?tab=sessions$/);
   await expect(main(page).getByRole('heading', { name: 'Claude sessions' })).toBeVisible();
   await expect(main(page).getByRole('button', { name: 'Watch side by side' })).toBeDisabled();
   await main(page).getByRole('button', { name: 'Idle', exact: true }).click();
@@ -391,15 +438,16 @@ test('Settings, Langfuse: "keep the words in Langfuse only" is saved, and back',
   await expect.poll(kept).toBe(false);
 });
 
-test("Library and Projects: every user's work, with filters", async ({ page }) => {
+// Task 35A: the Library and Projects sections went; their addresses open Users and Organizations, and a person's
+// latest items open in the viewer (console-35a.spec.ts).
+test('Library and Projects: their old addresses open where their work is now', async ({ page }) => {
   await open(page, 'library');
-  await expect(main(page).getByText('Console job').first()).toBeVisible();
-  await main(page).getByRole('button', { name: 'Videos' }).click();
-  await expect(main(page).getByText('No items match.')).toBeVisible();
+  await expect(page).toHaveURL(/\/users$/);
   await page.goto(`${CONSOLE}/projects`);
-  await expect(main(page).getByRole('heading', { name: 'Projects', level: 2 })).toBeVisible();
-  await main(page).getByPlaceholder('Project, person, email or id').fill('zzzz-nothing');
-  await expect(main(page).getByText('No project matches.')).toBeVisible();
+  await expect(page).toHaveURL(/\/organizations$/);
+  const menu = page.getByRole('navigation', { name: 'Sections' });
+  for (const gone of ['Library', 'Projects', 'Credits', 'Home page', 'Sessions', 'Servers'])
+    await expect(menu.getByRole('link', { name: new RegExp(`^${gone}(\\s|$)`) })).toHaveCount(0);
 });
 
 test('Search (Ctrl+K) finds a section and opens it', async ({ page }) => {
@@ -463,7 +511,8 @@ test('Pricing: the cards, a workflow opened, a package added and deleted', async
   await expect(row).toBeHidden();
 });
 
-test("Workflows: the cards, the filter, and a workflow's drawer", async ({ page }) => {
+// Task 35A: a model opens a page of its own (/workflows/<id>), not a drawer.
+test("Workflows: the cards, the filter, and a workflow's page", async ({ page }) => {
   await open(page, 'workflows');
   for (const name of ['Models offered', 'Resolutions for everyone', 'Models'])
     await expect(main(page).getByRole('heading', { name, exact: true, level: 2 })).toBeVisible();
@@ -472,7 +521,8 @@ test("Workflows: the cards, the filter, and a workflow's drawer", async ({ page 
   await expect(list.getByText('None.')).toBeVisible();
   await list.getByRole('button', { name: 'All', exact: true }).click();
   await list.getByRole('row').nth(1).click();
-  const drawer = page.locator('[role=dialog]');
+  await expect(page).toHaveURL(/\/workflows\/.+/);
+  const drawer = main(page).getByTestId('model-page');
   for (const name of ['Offered to', 'Try it', 'About it'])
     await expect(drawer.getByRole('heading', { name })).toBeVisible();
   await expect(drawer.getByRole('heading', { name: /^Versions|^Missing/ })).toHaveCount(0);
@@ -481,15 +531,31 @@ test("Workflows: the cards, the filter, and a workflow's drawer", async ({ page 
   await expect(drawer.getByRole('button', { name: 'Admins only' })).toHaveAttribute('aria-pressed', 'true');
   await drawer.getByRole('button', { name: 'Everyone' }).click();
   await expect(drawer.getByRole('button', { name: 'Everyone' })).toHaveAttribute('aria-pressed', 'true');
-  await drawer.getByRole('button', { name: 'Close' }).click();
-  await expect(drawer).toBeHidden();
+  await drawer.getByTestId('back-link').click();
+  await expect(page).toHaveURL(/\/workflows$/);
 });
 
 test("Skills: new, edit, from a file, delete, and a draft (the skills folder is the repo's: the calls are answered here)", async ({
   page,
 }) => {
   const sent: { method: string; url: string; body: unknown }[] = [];
-  let list = [{ id: 'old-one', title: 'Old one', desc: 'About it', version: '2', words: '\\bold\\b', text: 'Steps' }];
+  // Task 37A: a skill's "Use when", stage, uses and mark in place of trigger words; a craft skill is the agent's only
+  let list: Record<string, unknown>[] = [
+    { id: 'old-one', title: 'Old one', desc: 'About it', version: '2', text: 'Steps', kind: 'skill', hidden: false },
+    {
+      id: 'craft-one',
+      title: 'Craft One',
+      desc: 'A craft',
+      version: '1',
+      text: 'Craft steps',
+      description: 'Use when a scene is planned.',
+      stage: '5 Plan',
+      uses: 'director-shots',
+      mark: 'SAI-ZZ-1234',
+      kind: 'craft',
+      hidden: true,
+    },
+  ];
   await page.route('**/api/admin/skills**', async (route) => {
     const request = route.request();
     const url = new URL(request.url()).pathname;
@@ -500,7 +566,11 @@ test("Skills: new, edit, from a file, delete, and a draft (the skills folder is 
               drafts: [{ id: 'drafted', title: 'A draft', desc: 'Drafted one', words: '', text: 'Do', by_name: 'Sam' }],
               can_publish: true,
             }
-          : { skills: list },
+          : url.endsWith('/uploaded/requests') // the skills users uploaded (their own cards): none here
+            ? { requests: [], can_publish: true }
+            : url.endsWith('/uploaded')
+              ? { skills: [] }
+              : { skills: list },
       });
     sent.push({ method: request.method(), url, body: request.postDataJSON() });
     if (request.method() === 'POST' && url === '/api/admin/skills') list = [...list, request.postDataJSON()];
@@ -511,6 +581,11 @@ test("Skills: new, edit, from a file, delete, and a draft (the skills folder is 
   await expect(main(page).getByRole('heading', { name: 'Skills', exact: true })).toBeVisible();
   await expect(main(page).getByText('/old-one')).toBeVisible();
   await expect(main(page).getByRole('heading', { name: 'Drafts waiting (1)' })).toBeVisible();
+  await expect(main(page).getByText('Trigger words')).toHaveCount(0);
+  const craft = main(page).getByRole('row', { name: /Craft One/ });
+  await expect(craft.getByText('Craft · agent only')).toBeVisible();
+  await expect(craft.getByText('/craft-one')).toHaveCount(0);
+  await expect(craft.getByText('uses director-shots')).toBeVisible();
 
   const dialog = page.locator('dialog[open]');
   await main(page).getByRole('button', { name: 'New skill' }).click();
@@ -532,6 +607,8 @@ test("Skills: new, edit, from a file, delete, and a draft (the skills folder is 
     .click();
   await expect(dialog.getByRole('heading', { name: 'Edit skill' })).toBeVisible();
   await expect(box(dialog, 'Id')).toBeDisabled();
+  await expect(dialog.getByText('Trigger words')).toHaveCount(0);
+  await expect(box(dialog, 'Use when')).toBeVisible();
   await box(dialog, 'Title').fill('Older one');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
@@ -575,24 +652,23 @@ test("Skills: new, edit, from a file, delete, and a draft (the skills folder is 
   expect(sent.at(-1)).toMatchObject({ method: 'DELETE', url: '/api/admin/skills/new-one' });
 });
 
-test('Home page: a section, work added from the library, renamed and removed', async ({ page }) => {
+// Task 35A: the Home page is Site media's Home tab, filled by upload only ("Add from library" is gone).
+test('Home page: a section, work uploaded, renamed and removed', async ({ page }) => {
   await open(page, 'showcase');
-  await expect(main(page).getByText('Nothing on the Home page yet')).toBeVisible();
+  await expect(page).toHaveURL(/\/sitemedia\?tab=home$/);
+  await expect(main(page).getByText('Nothing here yet')).toBeVisible();
+  await expect(main(page).getByRole('button', { name: 'Add from library' })).toHaveCount(0);
   await main(page).getByPlaceholder('New section, e.g. Microdrama').fill('Microdrama');
   await main(page).getByRole('button', { name: 'Add section' }).click();
   await expect(main(page).getByRole('button', { name: 'Microdrama', exact: true })).toBeVisible();
 
-  await main(page).getByRole('button', { name: 'Add from library' }).click();
-  const dialog = page.locator('dialog[open]');
-  await expect(dialog.getByRole('heading', { name: 'Add to the Home page' })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Images' }).click();
-  await dialog.getByPlaceholder('Search name, prompt or user').fill('Console job');
-  await dialog.getByRole('button', { name: 'Add', exact: true }).first().click();
-  await expect(dialog.getByRole('button', { name: 'On the Home page' }).first()).toBeDisabled();
-  await dialog.getByRole('button', { name: 'Done' }).click();
-
+  await main(page).getByLabel('Upload to Made on Scene.ai').setInputFiles({
+    name: 'best-one.png',
+    mimeType: 'image/png',
+    buffer: PNG,
+  });
   const name = main(page).getByLabel('Name');
-  await expect(name).toHaveValue(/Console job/);
+  await expect(name).toHaveValue(/best-one/);
   await name.fill('The best one');
   await name.press('Enter');
   await expect(main(page).getByLabel('Name')).toHaveValue('The best one');
@@ -607,7 +683,7 @@ test('Home page: a section, work added from the library, renamed and removed', a
     .getByRole('dialog', { name: /Take "The best one"/ })
     .getByRole('button', { name: 'OK' })
     .click();
-  await expect(main(page).getByText('Nothing on the Home page yet')).toBeVisible();
+  await expect(main(page).getByText('Nothing here yet')).toBeVisible();
 
   await main(page).getByTitle('Remove the section (its work stays, under All)').click();
   await page
@@ -617,10 +693,15 @@ test('Home page: a section, work added from the library, renamed and removed', a
   await expect(main(page).getByRole('button', { name: 'Microdrama', exact: true })).toBeHidden();
 });
 
+// Task 35A: the Agent section's tabs: Overview, Sessions, Runs and Settings, each at its address.
 test('Agent: the models and what was asked of them', async ({ page }) => {
   await open(page, 'agent');
-  await expect(main(page).getByRole('heading', { name: 'Models for each role' })).toBeVisible();
+  await expect(main(page).getByRole('heading', { name: 'By model' })).toBeVisible();
+  await main(page).getByRole('button', { name: 'Runs', exact: true }).click();
+  await expect(page).toHaveURL(/\/agent\?tab=runs$/);
   await expect(main(page).getByRole('heading', { name: 'Latest runs' })).toBeVisible();
+  await main(page).getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(main(page).getByRole('heading', { name: 'Models for each role' })).toBeVisible();
 });
 
 test('Search: a person found opens Users on them, and Escape closes it', async ({ page }) => {
@@ -634,7 +715,7 @@ test('Search: a person found opens Users on them, and Escape closes it', async (
   await search.fill('e2e-user');
   await expect(page.getByRole('option', { name: /e2e-user@local.test/ })).toBeVisible();
   await search.press('Enter');
-  await expect(page).toHaveURL(/\/users$/);
+  await expect(page).toHaveURL(/\/users\?q=e2e-user%40local\.test$/);
   await expect(main(page).getByPlaceholder('Search name or email')).toHaveValue('e2e-user@local.test');
   await page.keyboard.press('Control+k');
   await expect(search).toBeFocused();

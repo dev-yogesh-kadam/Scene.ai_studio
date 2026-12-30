@@ -27,6 +27,8 @@ export type RunRow = {
   calls: number;
   errors: number;
   trace?: string;
+  /** Task 58B: the turn's kind, what it read and its soft target (never a stop). */
+  target?: { kind: string; read: number; target: number; over: boolean } | null;
 };
 type Call = {
   id: number;
@@ -38,6 +40,21 @@ type Call = {
   prompt_tokens: number;
   answer_tokens: number;
   error?: string;
+  /** Task 58A: what each call to the model in this call was for, and its tokens (never words). */
+  rounds?: { for: string; rounds: Round[] } | null;
+  /** Task 59: how each cut this call planned opens and ends ("built-in card", "HyperFrames project", ...). */
+  cut_routes?: CutRoute[];
+};
+export type CutRoute = { name: string; title: string; ending: string };
+export type Round = {
+  n: number;
+  for: string;
+  tools: string[];
+  input?: number;
+  cache_read?: number;
+  cache_write?: number;
+  output?: number;
+  seconds?: number;
 };
 type Found = { user?: { name: string; email: string }; calls: Call[]; langfuse?: Langfuse; trace?: string };
 type Words = { messages: { role: string; images?: number; content?: unknown }[]; answer: unknown };
@@ -186,6 +203,57 @@ function CallWords({ call, models }: { call: Call; models: string[] }) {
   );
 }
 
+/** Task 58A: the rounds of one call, a row each: what it was for, the tools it called, what it read and wrote. */
+export function RoundsTable({ rounds }: { rounds: Round[] }) {
+  return (
+    <table className="small" data-testid="rounds-table">
+      <thead>
+        <tr>
+          <th>Round</th>
+          <th>For</th>
+          <th>Tools called</th>
+          <th>Cache read</th>
+          <th>Other input</th>
+          <th>Written to cache</th>
+          <th>Output</th>
+          <th>Time</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rounds.map((r) => (
+          <tr key={r.n}>
+            <td>{r.n}</td>
+            <td>{r.for}</td>
+            <td>{r.tools.join(', ') || '—'}</td>
+            <td>{tokens(r.cache_read || 0)}</td>
+            <td>{tokens(r.input || 0)}</td>
+            <td>{tokens(r.cache_write || 0)}</td>
+            <td>{tokens(r.output || 0)}</td>
+            <td>{r.seconds != null ? span(r.seconds) : '—'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Task 59: one line a cut, e.g. "Cut · ending: built-in card"; nothing when the call planned no cut. */
+export const cutRouteLine = (r: CutRoute) =>
+  ['Cut', r.title && `title: ${r.title}`, `ending: ${r.ending || 'none'}`].filter(Boolean).join(' · ');
+
+export function CutRoutes({ routes }: { routes?: CutRoute[] }) {
+  if (!routes || routes.length === 0) return null;
+  return (
+    <>
+      {routes.map((r, i) => (
+        <span key={i} className={css('pill')} title={r.name} data-testid="cut-route">
+          {cutRouteLine(r)}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function CallRow({ call, n, models }: { call: Call; n: number; models: string[] }) {
   const [open, setOpen] = useState(false);
   return (
@@ -193,6 +261,7 @@ function CallRow({ call, n, models }: { call: Call; n: number; models: string[] 
       <div className="row">
         <b>{`${n}. ${call.purpose}`}</b>
         {call.tool && <span className={css('pill running')}>{call.tool}</span>}
+        <CutRoutes routes={call.cut_routes} />
         <span className="muted small">{`${call.model || call.asked || '?'} · ${span(call.seconds)} · read ${tokens(call.prompt_tokens)}, wrote ${tokens(call.answer_tokens)}`}</span>
         {!open && (
           <button className="btn small quiet" onClick={() => setOpen(true)}>
@@ -201,6 +270,7 @@ function CallRow({ call, n, models }: { call: Call; n: number; models: string[] 
         )}
       </div>
       {call.error && <p className="error small">{call.error}</p>}
+      {call.rounds && call.rounds.rounds.length > 0 && <RoundsTable rounds={call.rounds.rounds} />}
       {open && <CallWords call={call} models={models} />}
     </div>
   );

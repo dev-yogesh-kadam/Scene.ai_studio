@@ -16,7 +16,7 @@ import type { ProjectRow } from '@scene/shared/types/api';
 import { itemsPage, oneItem } from '@scene/shared/api/items';
 import { api } from '../../../common/api';
 import { OrgGate } from '../../orgDialogs';
-import { currentOrgRef, useCurrentOrg } from '../../orgs';
+import { currentOrgRef, mayCreate, useCurrentOrg, viewOnly } from '../../orgs';
 import { DialogHead, openDialog } from '../../../common/components/Dialog';
 import { Segmented } from '../../../common/components/Segmented';
 import { EmptyState, ErrorBanner, Skeleton } from '../../../common/components/States';
@@ -24,9 +24,11 @@ import { seedOf, type Item } from '../../../common/media/item';
 import { JobList } from '../../features/jobs/JobList';
 import {
   byRole,
-  estimate,
   existingRef,
+  jobSettings,
   loadCatalog,
+  noneLeft,
+  needCredits,
   loadWorkflow,
   newForm,
   pickerEntries,
@@ -38,6 +40,8 @@ import {
   type Warning,
 } from '../../features/jobs/jobForm';
 import { KeepField, type Keep } from '../../features/kit/KeepField';
+import { useGenerationQuote } from '../../features/jobs/useGenerationQuote';
+import { newSubmission, pressKey, submitGeneration } from '../../features/jobs/submitGeneration';
 import { MediaCard } from '../../features/media/MediaCard';
 import { handoffOf, type Handoff, type Prefill } from '../../handoff';
 import { JOBS, useJobs } from '../../live';
@@ -53,10 +57,12 @@ import css3 from '../Shared.module.css';
 import css4 from './CreatePage.module.css';
 import css5 from '../projects/ProjectsPage.module.css';
 import { userPrefs } from '../../userPrefs';
+import { LockedButton, LockedOptions, useModelsRev } from '../../features/jobs/LockedModel';
 import { Icon } from '../../../common/components/Icon/Icon';
 const css = classesOf(css0, css1, css2, css3, css4, css5);
 
 const KIND_LABEL: Record<string, string> = { video: 'Video', image: 'Image', audio: 'Audio' };
+const FADED = { opacity: 0.45 }; // an older price while the new one is worked out: never shown as the price
 type Saved = NonNullable<Item['settings']> & {
   seed_mode?: string;
   seed?: number | null;
@@ -112,6 +118,12 @@ export default function CreatePage() {
         You are looking at older projects. Pick an organization in your account menu to make something.
       </p>
     );
+  if (shownOrg.current && !mayCreate(shownOrg.current.role))
+    return (
+      <p className="notice" role="note" data-testid="view-only">
+        {viewOnly(shownOrg.current.name)}
+      </p>
+    );
   if (rerunId && item.isPending) return null;
   // a new hand-off (Re-run from the list under the form) draws the form anew; one that is gone opens it empty
   return <CreateForm key={search} handoff={handoff} rerun={item.data} />;
@@ -130,9 +142,8 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   const [form, setForm] = useState<JobForm | null>(null);
   const [error, setError] = useState('');
   const [stopped, setStopped] = useState<LimitStop | null>(null); // the limit a refused Generate named (Ask for more)
-  const [quote, setQuote] = useState<Quote | null>(null);
-  const [quoteError, setQuoteError] = useState('');
   const [sending, setSending] = useState(false);
+  const press = useRef(newSubmission()).current; // one press of Generate, one job (Task 41)
   const [keep, setKeep] = useState<Keep>(undefined);
   const [kept, setKept] = useState(0); // counts Generates: the keep field empties after each
   const prefill = useRef<Prefill | undefined>(handoff.prefill);
@@ -189,7 +200,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   // a workflow that has since been merged into another is run again with the one that replaced it.
   const pickFor = useCallback(
     (list: Catalog, forKind: string, wanted?: string, saved?: Saved) => {
-      const usable = list.workflows.filter((w) => w.kind === forKind && !w.error);
+      const usable = list.workflows.filter((w) => w.kind === forKind && !w.error && !w.locked); // never a locked one (Task 34)
       if (!usable.length) {
         selection.current++;
         return setForm(null);
@@ -198,7 +209,11 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
       const pick =
         usable.find((w) => w.id === want) || usable.find((w) => (w.replaces || []).includes(want)) || usable[0];
       const same = pick.id === want || (pick.replaces || []).includes(want);
-      select(pick.id, same ? saved : undefined).catch(showError);
+      // made again on a model that is locked now (Task 34): said, never switched silently
+      const lockedNow = wanted ? list.workflows.find((w) => w.id === wanted && w.locked) : undefined;
+      select(pick.id, same ? saved : undefined)
+        .then(() => lockedNow && setError(`${lockedNow.title} needs purchased credits; showing ${pick.title}.`))
+        .catch(showError);
     },
     [select, showError],
   );
@@ -217,34 +232,35 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
     load(rerun?.workflow, saved).then(({ list }) => pickFor(list, kind, rerun?.workflow, saved), showError);
   }, [reuseSeed, kind, load, pickFor, rerun, showError]);
 
-  // The price, again after every change (and when the credits or the library change).
+  // An organization's model choice changed (the console, or a plan that opened its paid models): the list again, and
+  // another model when the one in use may no longer be chosen (Task 34).
+  const modelsRev = useModelsRev();
+  const seenRev = useRef(modelsRev);
+  useEffect(() => {
+    if (seenRev.current === modelsRev) return;
+    seenRev.current = modelsRev;
+    loadCatalog().then((list) => {
+      setCatalog(list);
+      const now = form?.wf.id;
+      if (!now || !list.workflows.some((w) => w.id === now && !w.locked && !w.error)) pickFor(list, kind);
+    }, showError);
+  }, [modelsRev, form, kind, pickFor, showError]);
+
+  // The price, again after every change (and when the credits or the library change): each answer belongs to the
+  // settings it was asked for (useGenerationQuote, Task 41).
   const priced = form && { ...form, keep };
   const limitsRev = useLimitsRev(); // a module's credit limit changed: priced again (Task 14)
-  const priceKey = JSON.stringify(
-    priced && { ...priced, wf: priced.wf.id, refs: Object.keys(priced.refs), credits, limitsRev },
+  // the settings are the price's identity; a new balance or limit asks again for the same settings (a press waiting
+  // for the price goes on with the new answer)
+  const priceKey = priced && JSON.stringify(jobSettings(priced));
+  const pricing = useGenerationQuote<Quote>(
+    priceKey,
+    (key, signal) => api<Quote>('/api/estimate', { method: 'POST', json: JSON.parse(key) as unknown, signal }),
+    undefined,
+    JSON.stringify([credits, limitsRev]),
   );
-  useEffect(() => {
-    if (!priced) return;
-    let current = true;
-    const timer = setTimeout(() => {
-      estimate(priced).then(
-        (q) => {
-          if (!current) return;
-          setQuote(q);
-          setQuoteError('');
-        },
-        (e: Error) => {
-          if (current) setQuoteError(e.message);
-        },
-      );
-    }, 150);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-    // priceKey stands for what the price depends on
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [priceKey]);
+  const quote = pricing.state === 'failed' ? null : pricing.quote;
+  const ready = pricing.state === 'ready';
 
   const generate = async (confirmed = false): Promise<void> => {
     setError('');
@@ -254,11 +270,29 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
     if (prompt && !String(form.values[prompt.id] || '').trim()) return showError(new Error('Write a prompt first.'));
     const hits = warningsOf(form);
     if (hits.length && !confirmed) return askToConfirm(hits);
+    const job = { ...form, keep };
+    if (press.busy) return; // a double click: the first press is on its way (and owns "sending")
     setSending(true);
     try {
-      await submitJob({ ...form, keep });
-      setKept((k) => k + 1); // kept once: the next one is not kept unless asked again
-      void client.invalidateQueries({ queryKey: JOBS });
+      const made = await submitGeneration({
+        slot: press,
+        key: pressKey(
+          jobSettings(job),
+          Object.values(job.refs).flatMap((r) => (r.file ? [r.file] : [])),
+        ),
+        // Generate while pricing waits for the price; after a failure it asks again and sends nothing
+        price: async () => {
+          const q = await pricing.settled();
+          const problem = q ? priceProblem(q) : '';
+          if (problem) throw new Error(problem);
+          return q ? q.credits : null;
+        },
+        send: (extra) => submitJob(job, extra),
+      });
+      if (made) {
+        setKept((k) => k + 1); // kept once: the next one is not kept unless asked again
+        void client.invalidateQueries({ queryKey: JOBS });
+      }
     } catch (e) {
       showError(e);
       setStopped(limitStopOf(e));
@@ -315,13 +349,15 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
   };
 
   const items = catalog ? catalog.workflows.filter((w) => w.kind === kind) : [];
-  const usable = items.filter((w) => !w.error);
+  const usable = items.filter((w) => !w.error && !w.locked);
   const note = !catalog
     ? ''
     : !usable.length
-      ? items.length
-        ? items[0].error
-        : `No ${kind} models yet. An admin adds a provider key in the console, then press Refresh.`
+      ? items.some((w) => w.locked)
+        ? needCredits(catalog, kind) // only locked models (Task 34): "These need purchased credits."
+        : items.length
+          ? items[0].error
+          : noneLeft(catalog, kind) || `No ${kind} models yet. An admin adds a provider key in the console, then press Refresh.`
       : form
         ? form.wf.description
         : '';
@@ -367,6 +403,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
                   {e.label}
                 </option>
               ))}
+              <LockedOptions rows={items} need={usable.length ? '' : needCredits(catalog, kind)} />
               {items
                 .filter((w) => w.error)
                 .map((w) => (
@@ -383,7 +420,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
                 void load().then(({ list }) => {
                   if (request !== selection.current) return;
                   if (!form) return pickFor(list, kind);
-                  if (!list.workflows.some((w) => w.id === form.wf.id && !w.error)) {
+                  if (!list.workflows.some((w) => w.id === form.wf.id && !w.error && !w.locked)) {
                     setError('This model is unavailable. Your draft is kept while this page stays open.');
                     setForm(null);
                   }
@@ -392,6 +429,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
             >
               Refresh
             </button>
+            <LockedButton rows={items} list={catalog} />
           </div>
           <p className="muted">{note}</p>
           {!form && error && <p className="error notice">{error}</p>}
@@ -426,21 +464,31 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
               {error} <AskForMore stop={error ? stopped : null} />
             </p>
             <div className={s['generate-bar']}>
-              <div className={s.estimate}>
-                {quoteError ||
-                  (quote && (
-                    <>
+              <div className={s.estimate} data-testid="create-price" data-state={pricing.state}>
+                {pricing.state === 'failed' ? (
+                  <span className="error">
+                    {pricing.error}{' '}
+                    <button className="btn small quiet" onClick={pricing.retry}>
+                      Try again
+                    </button>
+                  </span>
+                ) : (
+                  quote && (
+                    <span style={ready ? undefined : FADED} aria-busy={!ready}>
                       <b>{quote.text}</b>
                       <span className={short ? 'error' : ''}>
                         {short ? ` · ${priceProblem(quote)}` : quote.payer ? ` · ${priceWords(quote)}` : ''}
                       </span>{' '}
                       <AskForMore stop={short ? quoteStop(quote) : null} />
-                    </>
-                  ))}
+                    </span>
+                  )
+                )}
               </div>
               <button className="btn generate" disabled={sending || !form} onClick={() => void generate(false)}>
                 <span>{sending ? 'Uploading…' : 'Generate'}</span>
-                <span className="cost">{quote ? priceWords(quote) : ''}</span>
+                <span className="cost" style={ready ? undefined : FADED}>
+                  {quote ? priceWords(quote) : ''}
+                </span>
               </button>
             </div>
           </div>

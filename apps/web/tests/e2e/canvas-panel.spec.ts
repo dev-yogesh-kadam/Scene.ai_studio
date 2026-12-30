@@ -9,9 +9,12 @@ import { watch } from './watch';
 
 let seeded: Seeded;
 
+// the canvas's frames (the seeded four, and what a test made): the canvas no longer shows an "N items" count
+const pictures = (page: Page) => page.locator('[data-picture]');
+
 async function openCanvas(page: Page) {
   await page.goto(`/canvas/${seeded.ref}`);
-  await expect(page.getByText(/^\d+ items$/)).toBeVisible({ timeout: 15_000 });
+  await expect(pictures(page).nth(3)).toBeVisible({ timeout: 15_000 }); // the seeded four are drawn
 }
 
 // the tab showing: its button in the strip beside the panel is pressed
@@ -78,7 +81,7 @@ test('the panel is wider when its edge is dragged, and the usual width again on 
 
 test('Quick actions: Generate image makes a picture that lands on the canvas', async ({ page }) => {
   await openCanvas(page);
-  const before = Number((await page.getByText(/^\d+ items$/).textContent())!.split(' ')[0]);
+  const before = await pictures(page).count();
   const panel = page.getByRole('complementary', { name: 'Make something' });
   await panel.getByRole('button', { name: 'Generate image' }).click();
   const model = panel.getByRole('combobox', { name: 'Model' });
@@ -91,7 +94,7 @@ test('Quick actions: Generate image makes a picture that lands on the canvas', a
   await expect(generate).toBeEnabled();
   await expect(generate).toContainText(/\d+ cr/);
   await generate.click();
-  await expect(page.getByText(`${before + 1} items`)).toBeVisible({ timeout: 30_000 });
+  await expect(pictures(page)).toHaveCount(before + 1, { timeout: 30_000 });
   await panel.getByRole('button', { name: 'Back to quick actions' }).click();
   await expect(panel.getByRole('button', { name: 'Generate video' })).toBeVisible();
 });

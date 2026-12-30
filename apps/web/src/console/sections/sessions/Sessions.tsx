@@ -1,6 +1,8 @@
 // The console's Sessions section (admins only): every agent tab's Claude session, what it is doing now, and what
 // happened in it, watched as it happens. /sessions lists them; /sessions/SES... watches one, /sessions/SESa,SESb several
 // side by side. Watch only: nothing here writes to a session. See backend/scene/sessions.py.
+// Task 35A fix 15: the Agent section's Sessions tab (/agent?tab=sessions; /sessions opens it); a session watched shows
+// the runs that went on in it (Pane.tsx).
 
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -119,7 +121,7 @@ function Watch({ refs }: { refs: string[] }) {
   return (
     <>
       <div className="row" style={{ marginBottom: 12 }}>
-        <Link className="btn small" to="/sessions">
+        <Link className="btn small" to="/agent?tab=sessions" data-testid="back-link">
           <Icon name="arrowleft" /> All sessions
         </Link>
         <span className="muted small">

@@ -23,14 +23,23 @@ export function Panel({ ref_, close }: { ref_: string; close: () => void }) {
   // Task 29 (Fix 9): the organization and its balance; my own limits as bars; one notice, the first that is true; the
   // link to Plan and credits. My numbers only; the live connection keeps them current while it is open. The panel is
   // the one live region: nothing in it is a live region of its own, so a change is read once.
+  // Task 35 (fix 1): the button shows what I may spend now; the organization's balance is here, under my limits. A
+  // Viewer spends nothing: no limits, only the balance.
   return (
     <div className={s.panel} aria-live="polite">
       <div className={s.name}>{d.name}</div>
-      <div className={s.balance}>
+      {d.role === 'viewer' ? (
+        <p className={s.line}>You only view projects here: you spend no credits.</p>
+      ) : (
+        <>
+          <h3 className={s.limitsHead}>Your limits</h3>
+          <MyLimits d={d} />
+        </>
+      )}
+      <div className={s.balance} data-testid="panel-balance">
+        <span className="muted small">Organization balance </span>
         <b>{shownCredits(d.balance)}</b> {creditWord(d.balance)}
       </div>
-      <h3 className={s.limitsHead}>Your limits</h3>
-      <MyLimits d={d} />
       <StopNotice ref_={ref_} d={d} close={close} />
       {/* a plain link: the panel is drawn outside the router (LinkClicks moves within the page) */}
       <a href="/settings/plan" className={s.plan} onClick={close}>
@@ -41,7 +50,7 @@ export function Panel({ ref_, close }: { ref_: string; close: () => void }) {
 }
 
 /** The one notice, the first that is true: switched off; no credits; the daily limit reached; the monthly one; the
- *  balance running low (for an Owner or Admin, until Got it). For a limit, Ask for more (or "Request sent" while one
+ *  balance running low (for the Owner, until Got it). For a limit, Ask for more (or "Request sent" while one
  *  waits: the live connection's org_changed loads my request again when it is decided); an Owner gets a link to the
  *  limits instead. */
 function StopNotice({ ref_, d, close }: { ref_: string; d: Standing; close: () => void }) {
@@ -70,8 +79,8 @@ function StopNotice({ ref_, d, close }: { ref_: string; d: Standing; close: () =
         {`You've reached your ${limit === 'day' ? 'daily' : 'monthly'} limit. The organization still has credits. It starts again ${resetWords(d, limit!)}.`}
       </p>
       {d.role === 'owner' ? (
-        <a href="/settings/organization#people" className={s.plan} onClick={close}>
-          Your limits, in Organization settings
+        <a href="/settings/team" className={s.plan} onClick={close}>
+          Your limits, in Manage team
         </a>
       ) : waiting ? (
         <span className={s.sent}>Request sent</span>
@@ -82,7 +91,7 @@ function StopNotice({ ref_, d, close }: { ref_: string; d: Standing; close: () =
   );
 }
 
-/** For an Owner or Admin: the balance is under 20% of what it was after the last top-up. "Got it" hides it until the
+/** For the Owner: the balance is under 20% of what it was after the last top-up. "Got it" hides it until the
  *  next top-up. `live`: a live region of its own (not inside the balance panel, which is one already). */
 export function LowNote({ ref_, low, live = true }: { ref_: string; low: LowBalance; live?: boolean }) {
   const client = useQueryClient();

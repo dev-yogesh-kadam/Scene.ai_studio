@@ -28,7 +28,7 @@ def run(errors):
             raise errors.pop(0)
         return ("made", {})
 
-    fake = SimpleNamespace(_provider_clip_once=once, notify=lambda user: None)
+    fake = SimpleNamespace(_provider_clip_once=once, notify=lambda user, **why: None)   # why: Task 47's reasons
     wf = {"profile": {"provider": {"comfy": True, "model": "audio/transcribe"}}}
     found = asyncio.run(jobs.JobManager._provider_clip(fake, {"id": "j1", "user_id": 1}, {}, wf, {}))
     return found, tries

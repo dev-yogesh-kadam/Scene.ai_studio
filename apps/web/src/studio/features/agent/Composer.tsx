@@ -11,6 +11,7 @@ import { addMenu } from '../../../common/components/Popover';
 import { cx } from '../../../common/cx';
 import type { Item } from '../../../common/media/item';
 import { stopGeneration } from './actions';
+import { StopFailedLine, stopFailedHere } from './StopSummary';
 import { MessageBox, Suggest, type BoxHandle, type Slash } from './Attachments';
 import { droppedItemId, isMediaDrag, onMediaDragStart } from './dragMedia';
 import type { AgentChat } from './chat';
@@ -79,7 +80,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ ch
   const offered = selection.filter((item) => !ids.includes(item.id)).slice(0, 8);
   const generating = chat.generating();
   const stopping = !!chat.pending || generating;
-  const [tip, key] = chat.pending ? ['Stop', 'Esc'] : stopping ? ['Stop generation', ''] : ['Send message', '↵'];
+  // Task 42: while the Stop is on its way it says so, and can't be pressed twice
+  const [tip, key] = chat.pending
+    ? ['Stop', 'Esc']
+    : chat.stopping
+      ? ['Stopping…', '']
+      : stopping
+        ? ['Stop generation', '']
+        : ['Send message', '↵'];
   const closeMenu = useCallback(() => setMenu(null), []);
   const setKeys = useCallback((key: SkillKey | null) => {
     keys.current = key;
@@ -201,6 +209,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ ch
           e.target.value = '';
         }}
       />
+      {/* Task 42: a Stop that failed with no turn to show it under is said here, with Try again */}
+      {stopFailedHere(chat) && <StopFailedLine chat={chat} />}
       <div className={s['agent-composer-bar']}>
         <button
           type="button"
@@ -259,6 +269,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ ch
           type="button"
           className={cx('send-btn', s['agent-send'], stopping && s.stopping)}
           aria-label={tip}
+          disabled={!chat.pending && chat.stopping}
+          aria-busy={!chat.pending && chat.stopping}
           onClick={() => (chat.pending ? chat.pending.stop() : generating ? void stopGeneration(chat) : send())}
         >
           {stopping ? <span className={s['stop-mark']} /> : <Icon name="arrowup" />}

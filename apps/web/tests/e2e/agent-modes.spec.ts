@@ -189,7 +189,7 @@ test('a chat with a ticked video model keeps its tick and says Custom, on Pro; p
   // the tick is put on the conversation as the studio saves it. The menu drops a tick to a model no longer offered, and
   // 30 s after the test studio starts its providers are read (a fresh database has the ComfyUI server of migration 0023):
   // so the catalog is fixed here to one that offers the ticked model, whenever this test runs
-  await page.route(/\/api\/workflows$/, (route) =>
+  await page.route(/\/api\/workflows(\?.*)?$/,(route) =>
     route.fulfill({
       json: {
         kinds: ['video', 'image', 'audio'],
@@ -199,7 +199,10 @@ test('a chat with a ticked video model keeps its tick and says Custom, on Pro; p
     }),
   );
   await openAgent(page, 'Modes ticked', ['video/@seedance_2_5']);
-  const custom = page.getByRole('button', { name: /^Custom mode: Opus 5\.5, effort Medium, 1 chosen for this chat$/ });
+  // Changed on purpose in Task 33: one model a kind, so the button names the kinds chosen, not a count
+  const custom = page.getByRole('button', {
+    name: /^Custom mode: Opus 5\.5, effort Medium, video model chosen for this chat$/,
+  });
   await expect(custom).toBeVisible();
   await page.reload();
   await expect(custom).toBeVisible({ timeout: 15_000 });

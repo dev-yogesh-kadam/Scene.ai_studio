@@ -1,0 +1,114 @@
+<!doctype html>
+<!--
+  Bloom Transition (the studio's own ad piece, Task 61): a warm light bloom carries one shot into the next. The "from"
+  shot over-exposes (brightness up, a warm wash rising) while a soft warm light grows from an origin point; at the
+  middle the frame is near warm white; then the "to" shot comes out of the bloom, its exposure coming down to normal,
+  and holds. Motivated light, soft and warm: no rings, no flare shapes.
+
+  Slots: "from" and "to" (each a picture or a clip of the film, full bleed; the defaults are two plain grounds in
+  different hues with a horizon line, so a still mid-move shows both). A "to" clip plays from the mount's start.
+  Timing: IN = at + seconds, then a still HOLD on "to"; a mount shorter than IN shrinks the move to fit. Seek-safe:
+  one paused timeline tweens styles straight on the elements; nothing random, no timers, nothing fetched.
+  Mount contract: #root fills the host box (container-type: size), sizes in cq units; timeline "ad-bloom-transition".
+-->
+<html
+  lang="en"
+  data-composition-id="ad-bloom-transition"
+  data-composition-duration="2.5"
+  data-composition-variables='[
+    {"id":"warmth","type":"color","label":"Colour of the light","default":"#ffd9a8"},
+    {"id":"x","type":"number","label":"Where the light starts, across (%)","default":62,"min":0,"max":100},
+    {"id":"y","type":"number","label":"Where the light starts, down (%)","default":38,"min":0,"max":100},
+    {"id":"at","type":"number","label":"When the bloom starts (s)","default":0.4,"min":0,"max":2},
+    {"id":"seconds","type":"number","label":"Length of the bloom (s)","default":1.2,"min":0.6,"max":2.5}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Bloom Transition</title>
+  </head>
+  <body>
+    <template>
+      <div id="root" data-composition-id="ad-bloom-transition" data-duration="2.5" data-fps="30">
+        <style>
+          #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
+            --abt-warm: #ffd9a8; background: #1b1d20; }
+          #root *, #root *::before, #root *::after { box-sizing: border-box; }
+          .abt-layer, .abt-slot, .abt-wash { position: absolute; inset: 0; }
+          .abt-slot > img, .abt-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .abt-def-from { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 62%, #26343e 62.2% 100%),
+              linear-gradient(180deg, #34506a 0%, #6e8fa3 62%); }
+          .abt-def-to { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 58%, #7f5238 58.2% 100%),
+              linear-gradient(180deg, #e3a979 0%, #f2d6b8 58%); }
+          .abt-wash { background: color-mix(in srgb, var(--abt-warm) 60%, #fff); opacity: 0; }
+          .abt-origin { position: absolute; left: 62%; top: 38%; width: 0; height: 0; }
+          .abt-bloom { position: absolute; width: 300cqmin; height: 300cqmin; left: -150cqmin; top: -150cqmin; border-radius: 50%;
+            opacity: 0; mix-blend-mode: screen;
+            background: radial-gradient(closest-side,
+              color-mix(in srgb, var(--abt-warm) 35%, #fff) 0%,
+              var(--abt-warm) 28%,
+              color-mix(in srgb, var(--abt-warm) 45%, transparent) 58%,
+              transparent 100%); }
+        </style>
+        <div class="abt-layer abt-to">
+          <div class="abt-slot" data-slot="to">
+            <div class="abt-def-to"></div>
+          </div>
+        </div>
+        <div class="abt-layer abt-from">
+          <div class="abt-slot" data-slot="from">
+            <div class="abt-def-from"></div>
+          </div>
+        </div>
+        <div class="abt-wash"></div>
+        <div class="abt-origin"><div class="abt-bloom"></div></div>
+        <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+        <script>
+          (function () {
+            "use strict";
+            var ID = "ad-bloom-transition";
+            var root = document.getElementById("root");
+            var V = window.__hyperframes && window.__hyperframes.getVariables ? window.__hyperframes.getVariables() : {};
+            function num(v, d, lo, hi) { var n = Number(v); n = isFinite(n) && v !== "" && v !== null && v !== undefined ? n : d; return Math.max(lo, Math.min(hi, n)); }
+            function colour(v, d) { v = String(v == null ? "" : v).trim(); return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : d; }
+            var at = num(V.at, 0.4, 0, 2);
+            var S = num(V.seconds, 1.2, 0.6, 2.5);
+            root.style.setProperty("--abt-warm", colour(V.warmth, "#ffd9a8"));
+            var origin = root.querySelector(".abt-origin");
+            origin.style.left = num(V.x, 62, 0, 100) + "%";
+            origin.style.top = num(V.y, 38, 0, 100) + "%";
+
+            var from = root.querySelector(".abt-from");
+            var to = root.querySelector(".abt-to");
+            var wash = root.querySelector(".abt-wash");
+            var bloom = root.querySelector(".abt-bloom");
+
+            var D = Math.max(0.5, parseFloat(root.getAttribute("data-duration")) || 2.5);
+            var IN = at + S;
+            var k = D < IN ? D / IN : 1;   // a short mount: the whole move shrinks to fit, never cut
+            var AT = at * k, L = S * k, H = L / 2, END = IN * k;
+
+            var tl = gsap.timeline({ paused: true });
+            // rising half: the from shot over-exposes, the light grows from its origin, the warm wash comes up
+            tl.fromTo(from, { filter: "brightness(1) saturate(1)" }, { filter: "brightness(2.3) saturate(0.75)", duration: H, ease: "power2.in", immediateRender: true }, AT);
+            tl.fromTo(bloom, { scale: 0.12, opacity: 0 }, { scale: 1, opacity: 1, duration: H, ease: "power2.in", immediateRender: true }, AT);
+            tl.fromTo(wash, { opacity: 0 }, { opacity: 0.93, duration: H * 0.75, ease: "power2.in", immediateRender: true }, AT + H * 0.25);
+            // the peak: the from shot gives way under the warm white
+            tl.fromTo(from, { opacity: 1 }, { opacity: 0, duration: L * 0.08, ease: "sine.inOut", immediateRender: true }, AT + H - L * 0.04);
+            // falling half: the to shot comes out of the bloom, exposure coming down to normal
+            tl.fromTo(to, { filter: "brightness(2.3) saturate(0.75)" }, { filter: "brightness(1) saturate(1)", duration: H, ease: "power2.out", immediateRender: true }, AT + H);
+            tl.fromTo(wash, { opacity: 0.93 }, { opacity: 0, duration: H * 0.8, ease: "power2.out", immediateRender: false }, AT + H);
+            tl.fromTo(bloom, { scale: 1, opacity: 1 }, { scale: 1.25, opacity: 0, duration: H, ease: "power2.out", immediateRender: false }, AT + H);
+            if (D > END) tl.to({}, { duration: D - END }, END);   // HOLD: still on the to shot
+            window.__timelines = window.__timelines || {};
+            window.__timelines[ID] = tl;
+          })();
+        </script>
+      </div>
+    </template>
+  </body>
+</html>

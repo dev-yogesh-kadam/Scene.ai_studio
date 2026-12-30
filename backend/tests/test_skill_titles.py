@@ -14,9 +14,10 @@ pytestmark = pytest.mark.usefixtures("in_quick")
 ORIGINAL = {"story-to-screen": "Script to Video", "narrative": "Craft Script Writer", "look-book": "Craft Asset Designer",
             "shot-planner": "Craft Director", "blocking": "Craft Anchor", "still-grid": "Craft Continuity Board",
             "clip-relay": "Craft Continuity Chain", "callback-frames": "Craft Continuity Recall",
-            "seedance-2-shots": "Craft Seedance 2.0 Prompter", "seedance-2-5-shots": "Craft Seedance 2.5 Prompter",
-            "wan-3-shots": "Craft Wan 3 Prompter", "minimax-h3-shots": "Craft MiniMax H3 Prompter",
-            "copyright-guard": "Craft Copyright Guard", "location-plates": "MVD-Scene-Craft"}
+            # Task 37A: Studio's own files name the prompters "Craft Prompter · <model>", and Location Plates "Scene Craft"
+            "seedance-2-shots": "Craft Prompter · Seedance 2.0", "seedance-2-5-shots": "Craft Prompter · Seedance 2.5 and 2.6",
+            "wan-3-shots": "Craft Prompter · Wan 3", "minimax-h3-shots": "Craft Prompter · MiniMax H3",
+            "copyright-guard": "Craft Copyright Guard", "location-plates": "Scene Craft"}
 NEWER = {"story-to-screen": "Story to Screen", "narrative": "Narrative Draft", "look-book": "Look Book",
          "shot-planner": "Shot Planner", "blocking": "Blocking Frames", "still-grid": "Still Grid", "clip-relay": "Clip Relay",
          "callback-frames": "Callback Frames", "seedance-2-shots": "Seedance 2.0 Shot Writer",
@@ -43,13 +44,16 @@ def test_the_fourteen_skills_have_their_original_titles_and_ids(client):
     for sid, title in ORIGINAL.items():
         assert found[sid]["title"] == title, sid                       # the file keeps its id and its name
     other = {s["id"]: s["title"] for s in skills.load() if s["id"] not in ORIGINAL}
-    assert other["script-to-video-shaurav"] != "Script to Video" and "product-ad" in other   # the others keep theirs
+    assert other["ad-film"] == "Ad film" and "product-ad" not in other   # the others keep theirs (product-ad is ad-film now)
     register(client)
     listed = {s["id"]: s for s in client.get("/api/skills").json()["skills"] if not s["mine"]}
     for sid, title in ORIGINAL.items():
+        if skills.hidden(found[sid]):   # Task 37A: a craft skill is not in a user's list at all
+            assert sid not in listed, sid
+            continue
         assert listed[sid]["title"] == title
         assert NEWER[sid] in listed[sid]["aka"], sid                  # the menu finds it by the newer title too
-    assert "script-to-video" in listed["story-to-screen"]["aka"] and "director" in listed["shot-planner"]["aka"]
+    assert "script-to-video" in listed["story-to-screen"]["aka"] and "shot-planner" not in listed
     consoled = {s["id"]: s["title"] for s in console(client).get("/api/admin/skills").json()["skills"]}
     assert all(consoled[sid] == title for sid, title in ORIGINAL.items())
 

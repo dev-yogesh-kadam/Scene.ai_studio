@@ -22,7 +22,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import claude, core, edits, errors, exports, guardrails, health, langfuse_trace, layers, media, memory, moderation, motion, placement, premiere, sequence, sharing, traces
+from . import claude, core, edits, errors, exports, guardrails, health, langfuse_trace, layers, media, memory, moderation, motion, orgs, placement, premiere, sequence, sharing, traces
+from . import job_steps
 from .comfy import workflows
 from .agent import AgentError
 from .providers import base as provider_base, contract as provider_contract, elevenlabs, openrouter, openrouter_images, workflows as provider_workflows
@@ -86,7 +87,8 @@ NOT_READY_TRIES = 3   # times a job the provider was not ready for is queued aga
 # A provider job cancelled once it was sent: the studio stops following it, the provider does not stop.
 PROVIDER_CANCELLED = ("Cancelled. The provider has no cancel: if the clip had started there, it still finishes it and "
                       "charges for it. The credits came back to the organization that paid.")
-LOOK_AHEAD = 200     # waiting jobs the queue looks at each time (those past it wait for a later look)
+LOOK_AHEAD = 200     # waiting jobs the queue reads at once: a page of one look (_look)
+LOOK_MOST = 2000     # waiting jobs one look goes through at most, page by page (those past it wait for a later look)
 EDIT_LOOK = 20       # waiting edits the edit lane looks at for one the second render machine can make
 MACHINE_LOOK = 5     # seconds between two looks at the second render machine while a render waits for it
 RENDER_MOST = 4 * 3600   # seconds one call to a provider may take, waiting in its own queue too: past it, it is given up
@@ -137,6 +139,11 @@ def paid_sent(job):
 
 class StillCharged(Exception):
     """A cancel of a paid job that was sent: it is made and charged anyway (STILL_CHARGED), so it is asked first."""
+
+
+class _Stopping(Exception):
+    """A plan's step is not queued: its plan is no longer running (stopped while the step waited, or while it was
+    being queued: JobManager.add asks with the plan's row locked, Task 42). The plan runner stops there (plans.py)."""
 
 
 # The plan and step being queued now (plans.py): JobManager.add writes them into the job's own row.
@@ -206,6 +213,24 @@ class Cancelled(Exception):
     pass
 
 
+class Repeated(Exception):
+    """Task 41: a job of this person's already has this submission (one press of Generate sent twice, at the same
+    moment): the unique index stopped this one inside add's transaction, so nothing of it was kept, its charge
+    neither. `job_id`: the first one's."""
+
+    def __init__(self, job_id):
+        super().__init__(job_id)
+        self.job_id = job_id
+
+
+def submission_job(db, user_id, submission):
+    """The job this person's submission made, or None ({"id", "workflow", "project_id", "cost", "submission_hash"})."""
+    if not submission:
+        return None
+    return db.one("SELECT id, workflow, project_id, cost, submission_hash FROM jobs WHERE user_id = ? AND submission = ?",
+                  (user_id, submission))
+
+
 class JobError(Exception):
     """A job that can't be made, in words for its owner."""
 
@@ -227,6 +252,46 @@ async def paid_lock(manager, job, adapter):
             raise JobError(problem)
 
 
+async def model_lock(manager, job, provider):
+    """The last check, just before each send to a model provider, ComfyUI and paid alike (Task 31, model_rules.py):
+    the job's organization may use the provider actually chosen, so a failover to another provider of the same model
+    never crosses to a type it doesn't allow. The organization's choice is read at the job's first send and kept for the
+    rest of it (its next clips, retries, failovers): a job already sent finishes. Refused: nothing is sent, and the job
+    fails with its credits given back (_finish)."""
+    from . import model_rules
+    if paid_sent(job):   # sent before (its row says so, after a restart or a re-queue too): it finishes
+        return
+    find = getattr(manager, "model_org", None)
+    if find is None:   # a stand-in queue (tests' helpers): no organizations
+        return
+    if "_model_org" not in job:
+        job["_model_org"] = await offload(find, job.get("project_id"), job.get("org_id"))
+    problem = model_rules.send_problem(job["_model_org"], ((provider or {}) if isinstance(provider, dict) else {}).get("kind"))
+    if problem:
+        raise JobError(problem)
+
+
+async def _blocked(manager, job, model_id):
+    """JobManager.blocked_providers, or nothing blocked for a stand-in queue (tests' helpers) that has none."""
+    find = getattr(manager, "blocked_providers", None)
+    return await find(job, model_id) if find is not None else (set(), "")
+
+
+class Look:
+    """What one look at the queue already knows (Task 45): jobs of the same model and organization not sent before
+    share the answer of blocked_providers, and jobs of a model whose keys (less the blocked ones) have no room now are
+    not asked about again. Both are for this look only: the next look asks afresh, and once a job of a model is started
+    (or fails at once) that model's answers are asked again. model_lock and paid_lock before each send are unchanged."""
+
+    def __init__(self):
+        self.blocked = {}   # (model, project id, organization id) -> (blocked provider ids, words when every one is)
+        self.full = set()   # (model, blocked provider ids) whose keys had no room now
+
+    def started(self, model):
+        self.blocked = {k: v for k, v in self.blocked.items() if k[0] != model}
+        self.full = {k for k in self.full if k[0] != model}
+
+
 class JobManager:
     def __init__(self, db, catalog, credits, outputs, notify, tmp_dir, node_path="", assets_dir=None):
         self.db = db
@@ -246,11 +311,14 @@ class JobManager:
         self.agent = None         # the agent's model, which writes the captions some image models need (main.py sets it)
         self.langfuse = None      # each finished job, as a span of its turn's trace (langfuse_trace.Sender; main.py sets it)
         self.finished = []        # functions(job, status) told when a job ends (aftercare.install: the agent checks its shots)
+        self.say = None           # say(user_id, words) to a person's open pages (main.py sets it; Task 33's Home)
+        self.previews = None      # previews.Previews: a filed video's small preview (main.py sets it; Task 48)
         self.ahead = None         # () -> the queue place of a plan's next step being queued now, or None (plans.py)
         self.edit_slots = {"here": None, "machine": None}   # the edit lane's jobs now: on this machine, on the second one
         self.editing = set()      # their tasks (ended with the lane's worker)
         self.wake = asyncio.Event()
         self.woken = 0   # wakes counted: a worker that read the count before it looked misses none (_idle)
+        self.edits_woken = 0   # of them, the edit lane's (an edit ended): a look at the models' jobs goes on (_look)
         try:   # the loop the workers wait on: add() and pause() may be called from a database thread (db.offload)
             self.loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -267,53 +335,111 @@ class JobManager:
                 db.run("UPDATE jobs SET status = 'queued', started = NULL, priority = CASE WHEN priority < 50 THEN 50 "
                        "ELSE priority END WHERE id = ?", (job["id"],))
                 print("Job {}: was sent to a paid provider before the restart; it is followed again.".format(job["id"]))
+                job_steps.restarted(db, job["id"], True)   # its step going on cut short, and a new wait (never raises)
                 continue
             db.run("UPDATE jobs SET status = 'failed', error = ?, finished = ? WHERE id = ?",
                    ((openrouter_images.MAY_HAVE_MADE if paid_sent(job) else elevenlabs.MAY_HAVE_MADE) if once_sent(job)
                     else "The app was restarted before this job finished.",
                     time.time(), job["id"]))
             self._refund(job)
+            job_steps.restarted(db, job["id"], False)
+        self.steps_of = {}   # job id -> its steps' record while it is made (job_steps.Steps)
 
     # ------------------------------------------------------------ public
 
-    def snapshot(self, user_id):
-        now = time.time()
-        # A job waits only behind the jobs of its own lane: renders behind renders, edits behind edits.
+    def _queue(self):
+        """Everyone's waiting and running jobs in queue order, read once: (the waiting ids of each lane in order, the
+        running count of each lane, the rows). A job waits only behind the jobs of its own lane: renders behind renders,
+        edits behind edits."""
         waiting, busy = {True: [], False: []}, {True: 0, False: 0}
-        servers = 1   # a place in the queue counts the jobs ahead, whatever runs them
         with as_everyone():   # where the user's jobs stand in the queue depends on everyone's
-            queue = self.db.all("SELECT id, workflow, status FROM jobs WHERE status IN ('queued', 'running') ORDER BY " + QUEUE_ORDER)
+            queue = self.db.all("SELECT id, user_id, workflow, status FROM jobs WHERE status IN ('queued', 'running') ORDER BY " + QUEUE_ORDER)
         for r in queue:
             if r["status"] == "running":
                 busy[edits.is_edit(r["workflow"])] += 1
             else:
                 waiting[edits.is_edit(r["workflow"])].append(r["id"])
+        return waiting, busy, queue
+
+    @staticmethod
+    def _place_of(job_id, workflow, waiting, busy):
+        """A waiting job's place in its lane's queue (1 = next), or None when it is not waiting. A place counts the jobs
+        ahead, whatever runs them."""
+        servers = 1
+        lane = edits.is_edit(workflow)
+        if job_id not in waiting[lane]:
+            return None
+        return (waiting[lane].index(job_id) + busy[lane]) // (1 if lane else servers) + 1
+
+    def places(self):
+        """Task 47: the place of every waiting job, worked out once for everybody: {user id: {job id: place}}."""
+        waiting, busy, queue = self._queue()
+        found = {}
+        for lane in (True, False):
+            for at, job_id in enumerate(waiting[lane]):
+                found[job_id] = (at + busy[lane]) // 1 + 1   # as _place_of: one server, edits one at a time
+        by_user = {}
+        for r in queue:
+            if r["id"] in found:
+                by_user.setdefault(r["user_id"], {})[r["id"]] = found[r["id"]]
+        return by_user
+
+    def _shown(self, row, user_id, now, waiting, busy, shut):
+        """One job of the user's as the snapshot gives it, or None when it is no longer theirs to follow."""
+        if row["project_id"] and self._shut_out(user_id, row["project_id"], shut):
+            return None   # made in an organization they left: it finishes into the project, and is no longer theirs to follow
+        live = self.live.get(row["id"], {})
+        row["settings"] = json.loads(row["settings"])
+        row.update(step=live.get("step", 0), steps=live.get("steps", 0), node=live.get("node", ""),
+                   clip=live.get("clip", 0), clips=live.get("clips", 0), eta_seconds=self._eta(row, live, now),
+                   position=self._place_of(row["id"], row["workflow"], waiting, busy))
+        if row["status"] == "failed":   # why, in words its owner reads (the canvas shows a failed job)
+            row["reason"] = errors.for_user(row["error"])
+        if row.get("provider") is not None:   # what the provider charged in dollars is for admins only
+            row["provider"] = {k: v for k, v in note_of(row).items() if k not in ("cost_usd", "idempotency")}
+        del row["hidden"], row["user_id"]
+        row.pop("slowest_step", None)   # where the time went is the console's alone (Task 56; never read here)
+        return row
+
+    def snapshot(self, user_id):
+        now = time.time()
+        waiting, busy, _ = self._queue()
         jobs, shut = [], {}
         # The latest 40, and however many more are waiting, running or just finished: the canvas holds each one's place
         # until what it made comes in, so a job left off this list would see its result land at the bottom instead.
         # (Three lookups joined, each on an index of its own: one OR over them read every job of the user.)
         for row in self.db.all(
-                "SELECT * FROM jobs WHERE id IN ("
+                "SELECT " + job_steps.job_columns(self.db) + " FROM jobs WHERE id IN ("   # never the steps' record (Task 56)
                 "SELECT id FROM jobs WHERE user_id = ? AND hidden = 0 AND status IN ('queued', 'running') "
                 "UNION SELECT id FROM jobs WHERE user_id = ? AND hidden = 0 AND finished > ? "
                 "UNION (SELECT id FROM jobs WHERE user_id = ? AND hidden = 0 ORDER BY created DESC LIMIT 40)) "
                 "ORDER BY created DESC", (user_id, user_id, now - JUST_FINISHED, user_id)):
-            if row["project_id"] and self._shut_out(user_id, row["project_id"], shut):
-                continue   # made in an organization they left: it finishes into the project, and is no longer theirs to follow
-            live = self.live.get(row["id"], {})
-            row["settings"] = json.loads(row["settings"])
-            lane = edits.is_edit(row["workflow"])
-            row.update(step=live.get("step", 0), steps=live.get("steps", 0), node=live.get("node", ""),
-                       clip=live.get("clip", 0), clips=live.get("clips", 0), eta_seconds=self._eta(row, live, now),
-                       position=(waiting[lane].index(row["id"]) + busy[lane]) // (1 if lane else servers) + 1
-                       if row["id"] in waiting[lane] else None)
-            if row["status"] == "failed":   # why, in words its owner reads (the canvas shows a failed job)
-                row["reason"] = errors.for_user(row["error"])
-            if row.get("provider") is not None:   # what the provider charged in dollars is for admins only
-                row["provider"] = {k: v for k, v in note_of(row).items() if k not in ("cost_usd", "idempotency")}
-            del row["hidden"], row["user_id"]
-            jobs.append(row)
+            shown = self._shown(row, user_id, now, waiting, busy, shut)
+            if shown is not None:
+                jobs.append(shown)
         return jobs
+
+    def one(self, user_id, job_id):
+        """Task 47: one job of the user's as the snapshot gives it (the live message's `job`), or {"id", "gone": True}
+        when it is not on their list any more (taken off, or no longer theirs to follow)."""
+        row = self.db.one("SELECT " + job_steps.job_columns(self.db) + " FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id))
+        if row is None or row["hidden"]:
+            return {"id": job_id, "gone": True}
+        waiting, busy = ({True: [], False: []}, {True: 0, False: 0})
+        if row["status"] == "queued":   # only a waiting job has a place: the queue is read for it alone
+            waiting, busy, _ = self._queue()
+        return self._shown(row, user_id, time.time(), waiting, busy, {}) or {"id": job_id, "gone": True}
+
+    def progress_of(self, job_id):
+        """Task 47: a running job's progress, from memory only (no database call): {"id", "step", "steps", "node", "clip",
+        "clips", "eta_seconds"}, or None when it is not running here."""
+        live = self.live.get(job_id)
+        if live is None:
+            return None
+        now = time.time()
+        facts = {"status": "running", "est_seconds": live.get("est_seconds"), "started": live.get("started") or now}
+        return {"id": job_id, "step": live.get("step", 0), "steps": live.get("steps", 0), "node": live.get("node", ""),
+                "clip": live.get("clip", 0), "clips": live.get("clips", 0), "eta_seconds": self._eta(facts, live, now)}
 
     def _org_gone(self, project_id):
         """Whether the project (or module) is in an organization that is deleted. Run inside the job's own transaction:
@@ -325,14 +451,16 @@ class JobManager:
         return bool(row and row["deleted"])
 
     def _shut_out(self, user_id, project_id, seen):
-        """Whether the user is no longer let into this organization's project (asked once per project and snapshot)."""
+        """Whether the user is no longer let into this organization's project, or it is in Recently deleted (asked once
+        per project and snapshot)."""
         if project_id not in seen:
             from . import sharing
-            seen[project_id] = sharing.in_org_project(self.db, project_id) and sharing.role_in(self.db, user_id, project_id)[0] is None
+            seen[project_id] = sharing.deleted(self.db, project_id) or (   # in Recently deleted (Task 55): closed to everyone
+                sharing.in_org_project(self.db, project_id) and sharing.role_in(self.db, user_id, project_id)[0] is None)
         return seen[project_id]
 
     def add(self, user_id, name, workflow_id, settings, summary, est_seconds, cost=0, project_id=None, seconds=None,
-            during_maintenance=False, payer=None, note="", cap=True, priority=0):
+            during_maintenance=False, payer=None, note="", cap=True, priority=0, submission="", submission_hash=""):
         """Queue a job and, when it costs something, charge it in the same transaction (Credits.charge, the one path):
         the job and its charge are written together or not at all. `payer` (credits.Payer): who pays, decided by the
         project; a job with a price and no payer is refused (nothing is charged to a person). `cap`: the person's limits
@@ -340,7 +468,10 @@ class JobManager:
         refunded (to the same payer). `seconds` is the length of the result asked for, which the price is based on.
         Under maintenance it is refused, unless it is `during_maintenance` (an admin's test run, which is what
         maintenance is for). priority: below 0 for background work (a batch's rows,
-        batch.ROW_PRIORITY), which every other waiting job goes ahead of."""
+        batch.ROW_PRIORITY), which every other waiting job goes ahead of. `submission` (Task 41): the page's id of one
+        press of Generate; a second job of this person's with it is never written (the unique index jobs_submission_once,
+        inside this transaction, so its charge goes with it): Repeated, with the first one's id. `submission_hash`: a hash
+        of what that press sent (studio.promise_digest), kept with it."""
         from .credits import _payer_needed
         if cost and cost > 0:
             _payer_needed(payer)   # before anything: no organization, no paid work (sharing.OLDER)
@@ -354,6 +485,9 @@ class JobManager:
         refused = project_assets.job_problem(self.db, project_id, workflow_id, settings)   # a project's Assets makes assets only, no video
         if refused:
             raise HTTPException(409, refused)
+        refused = self.model_problem(workflow_id, project_id, payer)   # the organization's models (Task 31)
+        if refused:
+            raise HTTPException(409, refused)
         if moderation.refusal(self.db, user_id, settings):   # a prompt with words the studio does not make
             raise HTTPException(400, "This prompt can't be made here. Change its words and try again.")
         # The turn it belongs to, for Langfuse: the one the agent planned it in (a plan's step carries it to its
@@ -365,32 +499,168 @@ class JobManager:
             self.langfuse.item_score(settings["parent"], "retaken", 1, "retaken-{}".format(settings["parent"]))
         job_id = uuid.uuid4().hex[:12]
         plan, step = QUEUEING.get() or (None, None)   # a plan's step: recorded in the same write that queues it
-        with self.db.transaction():
-            if cost and cost > 0:   # the payer's rows first (credits._lock), before anything here names them
-                self.credits.hold(payer)
-            # its organization deleted meanwhile: nothing more is made there (checked and filed in one transaction)
-            if project_id and self._org_gone(project_id):
-                raise HTTPException(409, "This project's organization was deleted.")
-            self.db.run(
-                "INSERT INTO jobs (id, user_id, name, workflow, kind, settings, summary, status, est_seconds, cost, "
-                "credits_required, credits_reserved, seconds_requested, project_id, run, created, plan_id, plan_step, org_id, priority) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (job_id, user_id, name, workflow_id, workflow_id.split("/", 1)[0], json.dumps(settings), summary,
-                 est_seconds, cost, cost, cost, seconds, project_id, str(settings.get("run_of") or settings.get("run") or "")[:32], time.time(),
-                 plan, step, payer.org_id if payer is not None else None, int(priority)))
-            if cost and cost > 0:   # the charge: limits, balance and event, with the job, in this one transaction
-                self.credits.charge(payer, cost, "generation", job_id=job_id, note=note, cap=cap)
+        submission = str(submission or "")[:64]
+        submission_hash = str(submission_hash or "")[:64] if submission else ""
+        try:
+            with self.db.transaction():
+                if cost and cost > 0:   # the payer's rows first (credits._lock), before anything here names them
+                    self.credits.hold(payer)
+                # its organization deleted meanwhile: nothing more is made there (checked and filed in one transaction)
+                if project_id and self._org_gone(project_id):
+                    raise HTTPException(409, "This project's organization was deleted.")
+                if plan is not None:
+                    self._plan_running(plan)
+                self.db.run(
+                    "INSERT INTO jobs (id, user_id, name, workflow, kind, settings, summary, status, est_seconds, cost, "
+                    "credits_required, credits_reserved, seconds_requested, project_id, run, created, plan_id, plan_step, org_id, priority, "
+                    "submission, submission_hash) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (job_id, user_id, name, workflow_id, workflow_id.split("/", 1)[0], json.dumps(settings), summary,
+                     est_seconds, cost, cost, cost, seconds, project_id, str(settings.get("run_of") or settings.get("run") or "")[:32], time.time(),
+                     plan, step, payer.org_id if payer is not None else None, int(priority), submission, submission_hash))
+                if cost and cost > 0:   # the charge: limits, balance and event, with the job, in this one transaction
+                    self.credits.charge(payer, cost, "generation", job_id=job_id, note=note, cap=cap)
+        except self.db.psycopg.errors.UniqueViolation as clash:
+            # the same press of Generate, sent twice at the same moment: the first one's job stands, this one is undone
+            if not submission or getattr(clash.diag, "constraint_name", None) != "jobs_submission_once":
+                raise
+            first = submission_job(self.db, user_id, submission)
+            if first is None:
+                raise
+            raise Repeated(first["id"])
         if cost and cost > 0:
             self.credits._changed(payer.org_id)   # once it is kept: its people's pages read the committed balance
         self._wake()
         self.notify(user_id)
         return job_id
 
+    def _plan_running(self, plan_id):
+        """Inside add's transaction, for a plan's step (Task 42): the plan must still be running, else _Stopping and
+        nothing is queued or charged. Its row stays locked until the job is in, so a Stop (agent_stop.stop: the plan to
+        "stopping", then its waiting and running jobs cancelled) either comes first and is seen here, or waits for this
+        job and then finds it to cancel. Locked FOR UPDATE, not FOR SHARE: a paid step locks the same row FOR UPDATE in
+        this transaction (credits._charge_plan), and taking the strong lock at once means it is never upgraded while a
+        Stop's update waits on it. Order: the payer's rows (credits.hold, before this), then the plan, as in
+        plans._reserve and plans._finish."""
+        with as_everyone():
+            row = self.db.one("SELECT state FROM agent_plans WHERE id = ? FOR UPDATE", (plan_id,))
+        if row is None or row["state"] != "running":
+            raise _Stopping()
+
+    def model_org(self, project_id, org_id=None):
+        """The organization whose model choice a job follows (model_rules.py): its project's, else its payer's. None
+        for work in no organization (the console's own test run of a workflow)."""
+        from . import model_rules
+        return model_rules.org_of_project(self.db, project_id) if project_id else model_rules.org_by_id(self.db, org_id)
+
+    def model_problem(self, workflow_id, project_id, payer=None):
+        """Why this job's model may not be used in its organization (Task 31), or None. Edits never have one."""
+        from . import model_rules
+        if not model_rules.is_model(workflow_id):
+            return None
+        org = self.model_org(project_id, payer.org_id if payer is not None else None)
+        if not org or (org.get("model_source") or "both") == "both":
+            return None
+        providers = getattr(self.catalog, "providers", None)
+        wf = providers.get(workflow_id) if providers is not None else None
+        return model_rules.problem(org, workflow_id, wf)
+
+    async def blocked_providers(self, job, model_id):
+        """(provider ids of a kind the job's organization may not use, words when that is every provider of the model):
+        the router never picks those, not even on a failover (Task 31). Read fresh, not kept: the last check before
+        each send is model_lock."""
+        from . import model_rules
+        if self.router is None or paid_sent(job):
+            return set(), ""
+        org = await offload(self.model_org, job.get("project_id"), job.get("org_id"))
+        choice = (org or {}).get("model_source") or "both"
+        if choice == "both":
+            return set(), ""
+        every = await offload(self.router.candidates, model_id)
+        blocked = {c["provider"]["id"] for c in every
+                   if not model_rules.allows(choice, model_rules.kind_source(c["provider"]["kind"]))}
+        if every and all(c["provider"]["id"] in blocked for c in every):
+            return blocked, model_rules.not_here(org.get("name"))
+        return blocked, ""
+
+    def stop_disallowed(self, org_id, known_only=False):
+        """After an organization's model choice changed (the console): each of its jobs still waiting (not sent) whose
+        model it may no longer use stops, with the reason, and its credits come back once (_refund's guarded update).
+        A job already sent finishes. Returns the jobs stopped (the caller tells their followers: tell_ended).
+        `known_only`: only jobs whose model is offered now (the start's sweep: a model the list could not read is left
+        to the queue, never stopped for that)."""
+        from . import model_rules
+        stopped = []
+        for job in self.waiting_disallowed(org_id, known_only=known_only):
+            words = model_rules.not_here(job["org_name"])
+            with self.db.transaction(), as_everyone():   # its people's jobs; stopped and refunded together
+                stopped_now = self.db.change("UPDATE jobs SET status = 'failed', error = ?, finished = ? WHERE id = ? "
+                                             "AND status = 'queued'", (words, time.time(), job["id"]))
+                if stopped_now:
+                    job_steps.ended_waiting(self.db, job["id"], ("failed",))   # a re-queued one's open wait (Task 56)
+                    self._refund(job)
+            if stopped_now:
+                self.notify(job["user_id"], job=job["id"], now=True)   # Task 47: that one job, ended
+                stopped.append(dict(job, status="failed", error=words))
+        return stopped
+
+    async def stop_moved(self):
+        """Once at the start (Task 34): every organization not on Both (0049 moved them all to ComfyUI models only)
+        has its waiting jobs on models it may not use stopped, with their credits back once, as a change on the
+        console does. Asked again, it finds nothing more. Returns how many it stopped."""
+        providers = getattr(self.catalog, "providers", None)
+        if providers is not None:
+            await providers.refresh(force=True)   # the models' list, so each job's model is known
+        def moved():
+            with as_everyone():
+                return self.db.all("SELECT id FROM organizations WHERE model_source <> 'both' AND deleted IS NULL")
+        rows = await offload(moved)
+        stopped = 0
+        for row in rows:
+            for job in await offload(self.stop_disallowed, row["id"], True):
+                stopped += 1
+                await self.tell_ended(job, "failed")   # a plan's step it was is "not made", with the reason
+        if stopped:
+            print("Stopped {} waiting job{} on models their organization may not use, with the credits back.".format(
+                stopped, "" if stopped == 1 else "s"))
+        return stopped
+
+    def waiting_disallowed(self, org_id, choice=None, known_only=False):
+        """The jobs of an organization's projects still waiting whose model `choice` (else its saved one) does not
+        allow."""
+        from . import model_rules
+        with as_everyone():
+            org = self.db.one("SELECT id, name, model_source FROM organizations WHERE id = ?", (org_id,))
+            if org is None:
+                return []
+            choice = choice or org["model_source"]
+            if choice == "both":
+                return []
+            rows = self.db.all(
+                "SELECT j.* FROM jobs j JOIN projects q ON q.id = j.project_id "
+                "JOIN projects t ON t.id = COALESCE(q.parent_id, q.id) WHERE t.org_id = ? AND j.status = 'queued' "
+                "UNION SELECT j.* FROM jobs j WHERE j.project_id IS NULL AND j.org_id = ? AND j.status = 'queued'",
+                (org_id, org_id))
+        providers = getattr(self.catalog, "providers", None)
+        found = []
+        for job in rows:
+            if not model_rules.is_model(job["workflow"]) or paid_sent(job):
+                continue
+            wf = providers.get(job["workflow"]) if providers is not None else None
+            if wf is None and known_only:
+                continue
+            if not model_rules.allows(choice, model_rules.source_of(wf)):
+                found.append(dict(job, org_name=org["name"]))
+        return found
+
     def remove(self, user_id, job_id, confirm=False):
         """Cancel a waiting or running job, or take a finished one off the list. A paid model's job that was sent is
         made and charged anyway: without `confirm` it raises StillCharged (STILL_CHARGED, for the person to answer);
         with it, it stops waiting: the job leaves the list, is still followed, and its clip is filed in the library
-        when done. Its credits are not given back (it is charged), and the key's daily cap counts it."""
+        when done. Its credits are not given back (it is charged), and the key's daily cap counts it.
+        Returns what it did (Task 42), always truthy, False when there is no such job of the person's: "cancelled" (it was
+        waiting: cancelled and refunded now, or by whoever cancelled it at the same moment), "stopping" (running: its
+        worker stops it and gives its credits back then), "let_go" (a paid clip no longer waited for), "hidden" (an
+        ended job taken off the list), "ended" (it ended while this looked)."""
         job = self.db.one("SELECT id, user_id, status, cost, provider FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id))
         if job is None:
             return False
@@ -401,19 +671,31 @@ class JobManager:
             self.live.setdefault(job_id, {})["let_go"] = True
             self.db.run("UPDATE jobs SET hidden = 1, provider = ? WHERE id = ?", (json.dumps(note), job_id))
             self.notify(user_id)
-            return True
+            return "let_go"
+        did = "hidden"
         if job["status"] == "queued":
-            # only while it is still waiting: a worker that took it meanwhile runs it (and settles it) instead
-            if self.db.change("UPDATE jobs SET status = 'cancelled', finished = ? WHERE id = ? AND status = 'queued'", (time.time(), job_id)):
-                self._refund(job)
+            # only while it is still waiting: a worker that took it meanwhile runs it (and settles it) instead. Cancelled
+            # and refunded in one transaction: a second cancel at the same moment waits for it, then finds it settled.
+            with self.db.transaction():
+                cancelled = self.db.change("UPDATE jobs SET status = 'cancelled', finished = ? WHERE id = ? AND status = 'queued'",
+                                           (time.time(), job_id))
+                if cancelled:
+                    self._refund(job)
+            if cancelled:
+                did = "cancelled"
             else:
-                self.live.setdefault(job_id, {})["cancel"] = True
+                now = self.db.one("SELECT status FROM jobs WHERE id = ?", (job_id,))
+                now = now["status"] if now else ""
+                did = {"cancelled": "cancelled", "running": "stopping"}.get(now, "ended")
+                if did != "cancelled":
+                    self.live.setdefault(job_id, {})["cancel"] = True
         elif job["status"] == "running":
             self.live.setdefault(job_id, {})["cancel"] = True  # the worker stops following it on its next look
+            did = "stopping"
         else:
             self.db.run("UPDATE jobs SET hidden = 1 WHERE id = ?", (job_id,))
         self.notify(user_id)
-        return True
+        return did
 
     async def run_forever(self, local=False):
         """Take the waiting jobs of one lane. There are two lanes, each with its own worker: the models' jobs, each given
@@ -435,8 +717,8 @@ class JobManager:
         while True:
             seen = self.woken   # before the look below: a wake after it is never lost
             taken = [j for j in self.edit_slots.values() if j is not None]
-            waiting = await self.db.aall("SELECT * FROM jobs WHERE status = 'queued' AND workflow LIKE 'edit/%' {}ORDER BY {} LIMIT {}".format(
-                "AND id NOT IN ({}) ".format(", ".join("?" * len(taken))) if taken else "", QUEUE_ORDER, EDIT_LOOK), tuple(taken))
+            waiting = await self.db.aall("SELECT {} FROM jobs WHERE status = 'queued' AND workflow LIKE 'edit/%' {}ORDER BY {} LIMIT {}".format(
+                job_steps.job_columns(self.db), "AND id NOT IN ({}) ".format(", ".join("?" * len(taken))) if taken else "", QUEUE_ORDER, EDIT_LOOK), tuple(taken))
             if not waiting:
                 await self._idle(seen)
                 continue
@@ -467,7 +749,7 @@ class JobManager:
                 await self._start(job, None, local=True)
             finally:
                 self.edit_slots[slot] = None
-                self._woke()
+                self._woke(edit=True)
         task = asyncio.ensure_future(run())
         self.editing.add(task)
         task.add_done_callback(self.editing.discard)
@@ -488,35 +770,64 @@ class JobManager:
         """The models' worker. Each look goes through the waiting jobs in queue order and starts every one that a key
         which can make it has room for (the router's pick: the least busy). A job that has to wait (every key that
         could is busy, resting or over its cap) does not hold up the ones behind it that other keys can make; when its
-        keys free up it is first again, as it is ahead of them. A job no key could ever make fails at once, saying why."""
+        keys free up it is first again, as it is ahead of them. A job no key could ever make fails at once, saying why.
+        A look reads the waiting jobs LOOK_AHEAD at a time, up to LOOK_MOST, and goes on down the list after a start; it
+        begins again from the top only when a slot was freed or a job was added meanwhile (self.woken)."""
         while True:
             seen = self.woken   # before the looks below: a wake after them is never lost
             # An admin can pause the models' jobs (while a provider is being changed, say). Edits keep running.
             if await offload(self.paused):
                 await self._idle(seen, 5)
                 continue
-            waiting = await self.db.aall(
-                "SELECT *, {} AS queue_at FROM jobs WHERE status = 'queued' AND workflow NOT LIKE 'edit/%' ORDER BY {} LIMIT {}".format(
-                    QUEUE_AT, QUEUE_ORDER, LOOK_AHEAD))
-            # A plan ahead of them is queueing its next shot (the one before it was just made): that shot goes first, so
-            # what was asked for after the plan waits the moment it takes. What was put first (priority) does not.
-            held = self.ahead() if self.ahead and waiting else None
-            started, soon = 0, None
+            started, soon, capped = await self._look(seen)
+            if started and capped:   # jobs past the last one looked at: look again (from the top) for them
+                continue
+            await self._idle(seen, soon)   # at once when anything woke the queue during the look
+
+    async def _look(self, seen):
+        """One look at the waiting models' jobs, in queue order (QUEUE_ORDER), page by page: (jobs started, seconds to
+        look again for a held plan's shot or None, whether the look stopped at LOOK_MOST). It stops early, to begin
+        again from the top, when a wake came after it began (a render slot freed, a job added, a cancel met); an edit
+        that ended meanwhile (the edit lane's wake) does not make it begin again. (`seen`: the worker's count before
+        the look; a wake after it, whatever it was, makes the worker look again once this look ends: _idle.)"""
+        look, looked, started, soon, held = Look(), [], 0, None, None
+        # what makes the look begin again: a wake that isn't the edit lane's (a render slot freed, a job added, a cancel)
+        # after the look began (one before it is seen by the look itself, and by _idle after it)
+        others = self.woken - self.edits_woken
+        while len(looked) < LOOK_MOST:
+            waiting = await self._waiting_page(looked)
+            if not waiting:
+                break
+            if not looked:
+                # A plan ahead of them is queueing its next shot (the one before it was just made): that shot goes
+                # first, so what was asked for after the plan waits the moment it takes. What was put first (priority)
+                # does not.
+                held = self.ahead() if self.ahead else None
             for job in waiting:
+                looked.append(job["id"])
                 if held is not None and held < job.pop("queue_at") and not job["priority"]:
                     soon = 1
                     continue
                 job.pop("queue_at", None)
-                server, problem = await self._place(job)
-                if problem:   # nothing could ever make it: it fails now, its credits given back
-                    await self._start(job, None, problem=problem)
+                server, problem = await self._place(job, look)
+                if problem or server is not None:
+                    # nothing could ever make it (problem): it fails now, its credits given back; else it starts
+                    await self._start(job, server if not problem else None, problem=problem)
                     started += 1
-                elif server is not None:
-                    await self._start(job, server)
-                    started += 1
-            if started:   # what started may have freed a place for another look
-                continue
-            await self._idle(seen, soon)
+                    look.started(provider_workflows.model_id_of(job["workflow"]))
+                if self.woken - self.edits_woken != others:   # a render slot freed, a job added or cancelled: from the top
+                    return started, soon, False
+            if len(waiting) < LOOK_AHEAD:
+                break
+        return started, soon, len(looked) >= LOOK_MOST
+
+    async def _waiting_page(self, looked):
+        """The next LOOK_AHEAD waiting models' jobs in queue order, past those this look went through (`looked`, by id:
+        a job started or cancelled meanwhile shifts nothing)."""
+        skip = "AND id NOT IN ({}) ".format(", ".join("?" * len(looked))) if looked else ""
+        return await self.db.aall(
+            "SELECT {}, {} AS queue_at FROM jobs WHERE status = 'queued' AND workflow NOT LIKE 'edit/%' {}ORDER BY {} LIMIT {}".format(
+                job_steps.job_columns(self.db), QUEUE_AT, skip, QUEUE_ORDER, LOOK_AHEAD), tuple(looked))
 
     async def _not_ready(self, job, error):
         """The provider refused to start a job only because it was not ready yet (the reference pictures just sent were
@@ -534,13 +845,29 @@ class JobManager:
         dropped = await self._drop_frames(job, settings) if tries >= 1 else ""
         print("Job {}: the provider was not ready ({}); queued again in {} s ({} of {}){}.".format(
             job["id"], error, NOT_READY_WAIT, tries + 1, NOT_READY_TRIES, " " + dropped if dropped else ""))
+        rec = job_steps.of(self, job)   # a new wait from now: the time until it is queued again, and in the queue
+        rec.begin(job_steps.WAIT, why="The provider was not ready yet: queued again {} s later.".format(NOT_READY_WAIT))
 
         async def later():
             await asyncio.sleep(NOT_READY_WAIT)
+            try:   # written before the queue reads the job again (a save that hangs is not waited for long)
+                await asyncio.wait_for(rec.saved(), 5)
+            except asyncio.TimeoutError:
+                pass
+            if (self.live.get(job["id"]) or {}).get("cancel"):   # cancelled meanwhile (remove): not queued again
+                self.live.pop(job["id"], None)
+                ended = time.time()
+                rec.end("cancelled", at=ended)   # the wait it was cancelled in (Task 56)
+                await offload(self._refund, job)   # settled before it is seen ended, as in _finish
+                if await self.db.achange("UPDATE jobs SET status = 'cancelled', error = ?, finished = ? WHERE id = ? "
+                                         "AND status = 'running'", (PROVIDER_CANCELLED_FREE, ended, job["id"])):
+                    self.notify(job["user_id"], job=job["id"], now=True)
+                    await self.tell_ended(job, "cancelled")
+                return
             await self.db.arun("UPDATE jobs SET status = 'queued', started = NULL, error = '', settings = ?, "
                                "priority = CASE WHEN priority < 50 THEN 50 ELSE priority END WHERE id = ? AND status = 'running'",
                                (json.dumps(settings), job["id"]))
-            self.notify(job["user_id"])
+            self.notify(job["user_id"], job=job["id"])   # waiting again, with its place
             self._wake()
         task = asyncio.ensure_future(later())   # its slot is free meanwhile; the job shows as still being made
         self.waiting_again = getattr(self, "waiting_again", set())
@@ -568,24 +895,40 @@ class JobManager:
         settings["frames_dropped"] = sorted(frames)
         return "without its first or last frame, from its references only"
 
-    async def _place(self, job):
+    async def _place(self, job, look=None):
         """Where one waiting job goes now: (the key the router took for it, or None while it waits; why nothing could
-        ever make it, or "")."""
+        ever make it, or ""). `look`: what this look at the queue already knows (Look)."""
         if self.router is None or not provider_workflows.is_provider_id(job["workflow"]):
             return None, NOT_A_MODEL.format(job["workflow"])
-        return await self._place_provider(job)
+        return await self._place_provider(job, look)
 
-    async def _place_provider(self, job):
+    async def _place_provider(self, job, look=None):
         """A provider's model: the key the router picks (providers/router.py), taken for this job at once. It waits
         while every key that could is busy, resting or over its cap; it fails now when none ever could. A paid job that
-        was sent before a restart goes back to the very key it was sent with (its idempotency key is that key's)."""
+        was sent before a restart goes back to the very key it was sent with (its idempotency key is that key's).
+        Within one `look`, jobs of the same model and organization share the blocked providers' answer, and once a
+        model's keys had no room the jobs after it wait without asking the router again (Look)."""
         model = provider_workflows.model_id_of(job["workflow"])
         if paid_sent(job):
             return await self._place_resumed(job, model)
-        choice, problem = await offload(self.router.pick, model)
+        same = (model, job.get("project_id"), job.get("org_id"))
+        if look is not None and same in look.blocked:
+            blocked, refused = look.blocked[same]
+        else:
+            blocked, refused = await _blocked(self, job, model)
+            if look is not None:
+                look.blocked[same] = (blocked, refused)
+        if refused:
+            return None, refused
+        room = (model, frozenset(blocked))
+        if look is not None and room in look.full:
+            return None, ""
+        choice, problem = await offload(self.router.pick, model, (), blocked)
         if problem:
             return None, problem
         if choice is None:
+            if look is not None:
+                look.full.add(room)
             return None, ""
         self.router.take(choice, job["id"])
         return {"name": choice["provider"]["name"], "choice": choice}, ""
@@ -608,7 +951,8 @@ class JobManager:
         at once."""
         job["settings"] = json.loads(job["settings"])
         job["started"] = time.time()
-        self.live[job["id"]] = {"step": 0, "steps": 0, "titles": {}}
+        # its progress (not stored); when it started and its estimate too, so its progress is told from memory (progress_of)
+        self.live[job["id"]] = {"step": 0, "steps": 0, "titles": {}, "started": job["started"], "est_seconds": job.get("est_seconds")}
         if problem:
             job["unplaced"], name = problem, ""
         elif server is not None:
@@ -623,16 +967,39 @@ class JobManager:
             self.live.pop(job["id"], None)
             if job.get("choice") is not None and self.router is not None:
                 self.router.release(job["choice"], job["id"])
-            self._woke()
+            self._woke(edit=local)
             return
         job["server"] = name
-        await offload(self._notify_all_waiting, job["user_id"])
+        if "steps" not in job:   # the queue's read leaves the record out: a job put back in the queue continues its own
+            try:
+                found = await self.db.aone("SELECT steps FROM jobs WHERE id = ?", (job["id"],))
+                job["steps"] = found["steps"] if found else None
+            except Exception as problem:   # recording never stops a job
+                print("Job {}: its earlier steps could not be read: {}".format(job["id"], problem))
+        self._taken(job, local)
+        await offload(self._notify_all_waiting, job["user_id"], job["id"])
         if local:
             await self._work(job, local)
             return
         task = asyncio.ensure_future(self._work(job, local))
         self.working.add(task)
         task.add_done_callback(self.working.discard)
+
+    def _taken(self, job, local):
+        """Task 56: the job's record of steps, as it is taken: its wait in the queue ends (the one it was put back for,
+        or the first, from when it was added), and its preparing (an edit's making) begins. Never raises."""
+        try:
+            rec = job_steps.Steps(self.db, job["id"], job.get("steps"))
+            self.steps_of[job["id"]] = rec
+            at = job["started"]
+            waiting = rec._open()
+            if waiting is None or waiting["step"] != job_steps.WAIT:
+                ends = [r["end"] for r in rec.rows if isinstance(r.get("end"), (int, float))]
+                since = max(ends) if ends else job.get("created")
+                rec._add({"step": job_steps.WAIT, "start": since if isinstance(since, (int, float)) else at, "end": None})
+            rec.begin(job_steps.MAKING if local else job_steps.PREPARING, at=at)
+        except Exception as problem:
+            print("Job {}: its steps could not be started: {}".format(job.get("id"), problem))
 
     async def _work(self, job, local):
         """Run one job that was taken from the queue, and record how it ended."""
@@ -641,7 +1008,7 @@ class JobManager:
         finally:
             if job.get("choice") is not None and self.router is not None:   # the provider key it held
                 self.router.release(job["choice"], job["id"])
-            self._woke()   # its slot is free again
+            self._woke(edit=local)   # its slot is free again
 
     async def _finish(self, job, local):
         status, error = "done", None
@@ -665,25 +1032,36 @@ class JobManager:
         except Exception as e:  # keep the queue alive whatever one job does
             status, error = "failed", "{}: {}".format(type(e).__name__, e)
         self.live.pop(job["id"], None)
-        if status == "failed" and await self._not_ready(job, error):
+        ended = time.time()
+        rec = job_steps.of(self, job)
+        rec.end(None if status == "done" else status, error or "", at=ended)   # the step it ended in
+        requeued = status == "failed" and await self._not_ready(job, error)
+        self.steps_of.pop(job["id"], None)   # its thumbnails still add to the record they were given
+        if requeued:
             return   # the provider was not ready yet (its references still registering): queued again in a moment
         # Its credits are settled before anyone can see that it ended (the list of jobs, a plan that waits on it): a
         # job shown done, failed or cancelled has nothing still held for it.
         if status == "done":
             await self.db.arun("UPDATE jobs SET status = ?, error = ?, finished = ?, credits_reserved = 0, credits_consumed = cost, "
                         "output_size = (SELECT SUM(size) FROM generations WHERE job_id = jobs.id) WHERE id = ?",
-                        (status, error, time.time(), job["id"]))
+                        (status, error, ended, job["id"]))
         else:
             await offload(self._refund, job)
             await self.db.arun("UPDATE jobs SET status = ?, error = ?, finished = ? WHERE id = ?",
-                        (status, error, time.time(), job["id"]))
+                        (status, error, ended, job["id"]))
         await offload(self._traced, job, status, error)
-        self.notify(job["user_id"], library_changed=status == "done")
-        if status == "done" and job.get("project_id"):   # the others in a shared project see it on their canvas too
-            for person in await offload(sharing.people_of, self.db, job["project_id"]):
-                if person != job["user_id"]:
-                    self.notify(person, library_changed=True)
+        made = await offload(self._made_event, job) if status == "done" else []
+        # Task 47: that one job, and what it made (the pages fetch those items alone), told at once. In a project, what
+        # it made is told to the people it lets in now (its maker too, unless they left it); in none, to its maker.
+        told = await offload(self._made_told, job, made)   # person -> the events of the projects they are in
+        self.notify(job["user_id"], job=job["id"], items=told.pop(job["user_id"], None), now=True)
+        for person, events in told.items():   # the others in a shared project see it on their canvas too
+            self.notify(person, items=events, now=True)
         await offload(self._notify_all_waiting, None)
+        await self.tell_ended(job, status)
+
+    async def tell_ended(self, job, status):
+        """Tell whoever follows jobs (self.finished: plans, aftercare) that this one ended."""
         for told in self.finished:   # what is done once a job ends must never stop the queue
             try:
                 if inspect.iscoroutinefunction(told):
@@ -704,8 +1082,11 @@ class JobManager:
         else:
             self._woke()
 
-    def _woke(self):
+    def _woke(self, edit=False):
+        """`edit`: an edit lane's slot was freed (nothing a models' job waits for)."""
         self.woken += 1
+        if edit:
+            self.edits_woken += 1
         self.wake.set()
 
     async def _idle(self, seen, seconds=None):
@@ -766,8 +1147,11 @@ class JobManager:
     def _refund(self, job):
         """Give back what was held for a job that did not finish, once (whoever asks twice, the second finds it settled):
         to the payer of its charge (its organization, even if the person left or the module was deleted since), on the
-        day and month of that charge (credits.refund). One transaction with the job's row."""
+        day and month of that charge (credits.refund). One transaction with the job's row.
+        A job already cancelled here was cancelled while it waited (remove): its record of steps, if it has one (it was
+        put back in the queue), is closed in the same transaction (Task 56). A running job's is closed by its worker."""
         with self.db.transaction(), as_everyone():
+            job_steps.ended_waiting(self.db, job["id"])   # never raises; free jobs too (before the cost check below)
             row = self.db.one("UPDATE jobs SET credits_reserved = 0, credits_refunded = cost WHERE id = ? AND credits_refunded = 0 "
                               "AND credits_consumed = 0 AND cost > 0 RETURNING cost, user_id, org_id, project_id, plan_id, created",
                               (job["id"],))
@@ -846,7 +1230,7 @@ class JobManager:
     async def _edit_and_file(self, job, live, taken):
         def progress(step, steps, words):   # a long op's progress (the cutout's frames), shown with the job
             live.update(step=step, steps=steps, node=words)
-            self.notify(job["user_id"])
+            self.notify(job["user_id"], progress=job["id"])
 
         work = asyncio.ensure_future(edits.run(job, await offload(self.outputs.folder, job["user_id"]), self.db, self.node_path, self.tmp_dir,
                                                progress, assets_dir=self.assets_dir, outputs=self.outputs))
@@ -857,6 +1241,7 @@ class JobManager:
                 await asyncio.gather(work, return_exceptions=True)
                 raise Cancelled()
         made = work.result()
+        job_steps.of(self, job).begin(job_steps.FINISHING)   # probing and filing in the Library
         if made[0][2]["duration"]:
             job["summary"] = "{} · {:.0f} s".format(job["summary"], made[0][2]["duration"])
             await self.db.arun("UPDATE jobs SET summary = ? WHERE id = ?", (job["summary"], job["id"]))
@@ -903,7 +1288,7 @@ class JobManager:
 
         def progress(step, steps, words):
             live.update(step=step, steps=steps, node=words)
-            self.notify(owner)
+            self.notify(owner, progress=job["id"])
 
         self.tmp_dir.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="scene-premiere-", dir=self.tmp_dir))
@@ -929,6 +1314,7 @@ class JobManager:
                     await asyncio.gather(task, return_exceptions=True)
                     raise Cancelled()
             result = task.result()
+            job_steps.of(self, job).begin(job_steps.FINISHING)   # kept for its one download
         except premiere.ExportError as problem:
             shutil.rmtree(work, ignore_errors=True)
             raise JobError(str(problem))
@@ -979,7 +1365,7 @@ class JobManager:
         todo = [(job["id"], job["settings"], job["user_id"], job.get("org_id"), job.get("project_id"))] + [
             (r["id"], json.loads(r["settings"]), r["user_id"], r["org_id"], r["project_id"]) for r in rows if r["id"] != job["id"]]
         live["node"] = "Writing the caption…"
-        self.notify(job["user_id"])
+        self.notify(job["user_id"], progress=job["id"])
         if self.agent is None:
             raise JobError("This model needs a structured caption, which the agent writes, and there is no agent here.")
         payer_before = claude.PAYER.get()
@@ -1035,14 +1421,18 @@ class JobManager:
         (adapter, choice, started, answer), ctx = await self._provider_clip(job, live, wf, settings)
         outputs = [o for o in answer.get("outputs") or [] if isinstance(o, dict)]
         live["node"] = "Fetching the result"
-        self.notify(job["user_id"])
+        self.notify(job["user_id"], progress=job["id"])
+        rec = job_steps.of(self, job)
+        rec.begin(job_steps.DOWNLOAD)
         folder, stem = await offload(self._target, job)
         saved = 0
         for n, out in enumerate(outputs):
             suffix = _suffix_of_output(out)
             kind = _kind_of_output(out, suffix)
             target = folder / "{}{}{}".format(stem, "_{}".format(saved + 1) if saved else "", suffix)
+            rec.ensure(job_steps.DOWNLOAD)
             await adapter.fetch_output(choice["secret"], started["id"], n, target, outputs)
+            rec.begin(job_steps.FINISHING)   # probing it and filing it in the Library
             found = await media.probe(target) if kind != "text" else {}
             made = dict(ctx)
             if kind == "audio":
@@ -1074,14 +1464,18 @@ class JobManager:
                 found = await self._provider_clip_once(job, live, wf, settings, clip, plain=plain, rung=rung,
                                                        sound_off=sound_off, model=model, speakers_off=speakers_off)
             except (provider_base.ProviderError, provider_base.RequestProblem) as error:
+                rec = job_steps.of(self, job)
+                rec.end("failed", str(error))   # the step it failed in; a try after it is a row of its own
                 if not plain and (STYLE_REFUSED in str(error) or getattr(error, "code", "") == STYLE_REFUSED):
                     print("Job {}: the voice takes no style instructions; asked again without them.".format(job["id"]))
+                    rec.again("The voice takes no style instructions: asked again without them.")
                     plain = True
                     continue
                 if not speakers_off and provider_workflows.is_comfy(wf) and NO_SPEAKERS.search(str(error)):
                     print("Job {}: ComfyUI can't label speakers ({}); asked again without them.".format(job["id"], str(error)[:200]))
                     live["node"] = "Speaker labels aren't available on the server: transcribing without them"
-                    self.notify(job["user_id"])
+                    self.notify(job["user_id"], progress=job["id"])
+                    rec.again("Speaker labels aren't available on the server: asked again without them.")
                     speakers_off = True
                     continue
                 if not flagged(error):
@@ -1099,7 +1493,8 @@ class JobManager:
                 rung, sound_off, model, said = step
                 print("Job {}{}: flagged by the content filter; {}.".format(job["id"], " clip {}".format(clip) if clip else "", said))
                 live["node"] = "Flagged by the content filter: {}".format(said)
-                self.notify(job["user_id"])
+                self.notify(job["user_id"], progress=job["id"])
+                rec.again("Flagged by the content filter: {}.".format(said))
                 continue
             if sound_off or model:   # what was given up to get it made, kept with it for the agent and the user
                 found[1]["content_filter"] = made_how(sound_off, model)
@@ -1192,6 +1587,8 @@ class JobManager:
         sound_off, the clip asked without its sound; model, a stand-in model asked instead of the job's own;
         speakers_off, a ComfyUI transcript asked without speaker labels."""
         provider = wf["profile"]["provider"]
+        rec = job_steps.of(self, job)
+        rec.ensure(job_steps.PREPARING, clip)   # the graph built, its files read and uploaded
         graph, ctx = workflows.build_prompt(wf, dict(settings, clips=1))
         comfy = provider_workflows.is_comfy(wf)
         if comfy and speakers_off:
@@ -1215,7 +1612,7 @@ class JobManager:
                 inputs.pop("style_instructions")
         metadata = await offload(self._who, job)   # {"scene": {"user", "project", "module", "job"}}
         live["node"] = "Sending it to the provider"
-        self.notify(job["user_id"])
+        self.notify(job["user_id"], progress=job["id"])
 
         tries = int((job.get("settings") or {}).get("not_ready_tries") or 0) if isinstance(job.get("settings"), dict) else 0
         key = provider_contract.idempotency_key(job["id"], clip, tries + (1000 if plain else 0) + (2000 if speakers_off else 0) + 100 * rung)   # a re-try is a new request
@@ -1237,9 +1634,31 @@ class JobManager:
         linked = []
 
         async def attempt(choice):
+            # Task 56: each try on a key is recorded (one after a failure on another key is a try of its own)
+            rec.ensure(job_steps.PREPARING, clip)
+            try:
+                return await attempt_steps(choice)
+            except Cancelled:
+                rec.end("cancelled")
+                raise
+            except Exception as problem:
+                rec.end("failed", str(problem))
+                raise
+
+        async def send(adapter, *args):
+            """The provider's start: its step begins as it is sent, and says when the provider accepted it."""
+            rec.begin(job_steps.PROVIDER, clip)
+            answer = await adapter.start(*args)
+            rec.mark(accepted=time.time())
+            if isinstance(answer, dict) and answer.get("status") == "queued":
+                rec.mark(queued=True)
+            return answer
+
+        async def attempt_steps(choice):
             adapter = await offload(self.router.adapter, choice["provider"])
             if not resuming:   # a new send to a paid API: only for the job's saved payer (sent again to get its id: not new)
                 await paid_lock(self, job, adapter)
+                await model_lock(self, job, choice["provider"])
             if comfy:
                 sent = {"graph": await self._comfy_files(adapter, choice["secret"], inputs["graph"], settings)}
             else:
@@ -1257,7 +1676,7 @@ class JobManager:
                 await self.db.arun("UPDATE jobs SET provider_key = ?, provider = ? WHERE id = ?",
                                    (choice["key"]["id"] if choice["key"]["id"] > 0 else None, json.dumps(mark), job["id"]))
                 try:
-                    started = await adapter.start(choice["secret"], model_id, sent, metadata, key)
+                    started = await send(adapter, choice["secret"], model_id, sent, metadata, key)
                 except (provider_base.KeyProblem, provider_base.ProviderProblem) as problem:
                     if resuming:   # sent before: never to another key or provider (that could charge twice)
                         raise provider_base.RequestProblem(openrouter.MAY_HAVE_STARTED, code="may_have_started") from problem
@@ -1269,7 +1688,7 @@ class JobManager:
                 job["provider"] = mark
                 await self.db.arun("UPDATE jobs SET provider_key = ?, provider = ? WHERE id = ?",
                                    (choice["key"]["id"] if choice["key"]["id"] > 0 else None, json.dumps(mark), job["id"]))
-            started = await adapter.start(choice["secret"], model_id, sent, metadata, key)
+            started = await send(adapter, choice["secret"], model_id, sent, metadata, key)
             return adapter, started
 
         if resuming and saved.get("job") and job.get("choice") is not None:
@@ -1278,9 +1697,15 @@ class JobManager:
             adapter = await offload(self.router.adapter, choice["provider"])
             started = {"id": saved["job"], "request_id": saved.get("request_id") or "", "quote": saved.get("quote")}
             print("Job {}: following the provider's job {} again after a restart.".format(job["id"], saved["job"]))
+            rec.begin(job_steps.PROVIDER, clip)   # followed again: from now (its time before the restart is not known)
+            rec.mark(accepted=time.time())
         else:
+            blocked, refused = await _blocked(self, job, model_id)
+            if refused:
+                raise JobError(refused)
             (adapter, started), choice = await self.router.run(model_id, attempt, job_id=job["id"],
-                                                               first=None if model else job.get("choice"))
+                                                               first=None if model else job.get("choice"),
+                                                               **({"skip_providers": blocked} if blocked else {}))
         job["choice"] = choice
         note = dict(choice.described(), job=started["id"], request_id=started.get("request_id") or "",
                     quote=started.get("quote"), test=bool(started.get("test")))
@@ -1302,9 +1727,10 @@ class JobManager:
             job["id"], " clip {}".format(clip) if clip else "", model_id, choice["provider"]["name"], choice["key"]["label"],
             started["id"], note["request_id"] or "-"))
         live["node"] = "Waiting for the provider"
-        self.notify(job["user_id"])
+        self.notify(job["user_id"], job=job["id"])   # its provider and server were just written: that one job, read again
 
         def progress(answer):
+            rec.answered(answer)   # its own queue, then its making, when the provider says so (no call more)
             done = answer.get("progress")
             if isinstance(done, (int, float)) and not isinstance(done, bool):
                 now, step = time.time(), int(max(0.0, min(1.0, done)) * 100)
@@ -1313,7 +1739,7 @@ class JobManager:
                 live.update(step=step, steps=100, step_time=now)
             if answer.get("message"):
                 live["node"] = str(answer["message"])[:120]
-            self.notify(job["user_id"])
+            self.notify(job["user_id"], progress=job["id"])   # from memory: no database call (Task 47)
 
         # A paid job is followed to its end whatever happens here: a cancel after it was sent only stops waiting (remove)
         answer = await adapter.follow(choice["secret"], started["id"], progress,
@@ -1353,6 +1779,7 @@ class JobManager:
         prompt = str((settings.get("values") or {}).get(roles["prompt"]["id"], roles["prompt"]["default"]) or "")
         prompts = [part.strip() for part in CLIP_BREAK.split(prompt) if part.strip()] or [prompt]
         refs = dict(settings.get("refs") or {})
+        rec = job_steps.of(self, job)
         self.tmp_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=self.tmp_dir) as tmp:
             tmp = Path(tmp)
@@ -1360,7 +1787,7 @@ class JobManager:
             for i in range(clips):
                 live.update(clip=i + 1, clips=clips, step=0, steps=0, node="")
                 live.pop("first_step", None)
-                self.notify(job["user_id"])
+                self.notify(job["user_id"], progress=job["id"])
                 clip_settings = copy.deepcopy(settings)
                 clip_settings["values"] = dict(settings.get("values") or {})
                 clip_settings["values"][roles["prompt"]["id"]] = prompts[min(i, len(prompts) - 1)]
@@ -1378,14 +1805,17 @@ class JobManager:
                     raise provider_base.ProviderProblem("The provider finished clip {} but sent no video.".format(i + 1))
                 part = tmp / "clip_{}.mp4".format(i)
                 live["node"] = "Fetching clip {}".format(i + 1)
-                self.notify(job["user_id"])
+                self.notify(job["user_id"], progress=job["id"])
+                rec.begin(job_steps.DOWNLOAD, i + 1)
                 await adapter.fetch_output(choice["secret"], started["id"], n, part, outputs)
                 parts.append(part)
                 if i < clips - 1:
+                    rec.begin(job_steps.PREPARING, i + 2)   # the next clip's first frame, cut from this one and kept
                     frame = await media.last_frame(part, tmp / "frame_{}.png".format(i))
                     previous = await keep_reference(self.storage, "chain_{}_{}.png".format(job["id"], i + 1), frame.read_bytes())
             live.update(node="Joining the clips", step=0, steps=0)
-            self.notify(job["user_id"])
+            rec.begin(job_steps.FINISHING)
+            self.notify(job["user_id"], progress=job["id"])
             folder, stem = await offload(self._target, job)
             target = folder / (stem + ".mp4")
             await media.join(parts, target)
@@ -1422,8 +1852,11 @@ class JobManager:
         holder = "{}-clean-voice".format(job["id"])   # what holds the key in the router's count: not the job's own key
         own = (job.get("choice") or {}).get("key") or {}
         first = None
+        blocked, refused = await _blocked(self, job, CLEAN_VOICE)
+        if refused:
+            raise JobError(refused)
         while True:
-            choice, problem = await offload(self.router.pick, CLEAN_VOICE)
+            choice, problem = await offload(self.router.pick, CLEAN_VOICE, (), blocked)
             if problem:
                 raise provider_base.RequestProblem(NO_CLEAN_VOICE)
             if choice is not None:
@@ -1431,14 +1864,15 @@ class JobManager:
             # Busy because this very job holds the key (one key for the lip sync and the separation,
             # one job at a time): the separation runs on it, before the lip sync, without counting it twice.
             first = next((c for c in await offload(self.router.candidates, CLEAN_VOICE) if own.get("id") is not None
-                          and c["key"]["id"] == own["id"] and self.router.why_not(c) == "full"), None)
+                          and c["key"]["id"] == own["id"] and c["provider"]["id"] not in blocked
+                          and self.router.why_not(c) == "full"), None)
             if first is not None:
                 holder = None
                 break
             if live.get("cancel"):
                 raise Cancelled()
             live["node"] = "Waiting for voice separation"
-            self.notify(job["user_id"])
+            self.notify(job["user_id"], progress=job["id"])
             await asyncio.sleep(2)
         data = await offload(self.storage.read_bytes, REFERENCES, name)
         metadata = await offload(self._who, job)
@@ -1448,16 +1882,18 @@ class JobManager:
         async def attempt(armed):
             adapter = await offload(self.router.adapter, armed["provider"])
             await paid_lock(self, job, adapter)
+            await model_lock(self, job, armed["provider"])
             sent = await adapter.upload(armed["secret"], name=name, data=data)
             return adapter, await adapter.start(armed["secret"], CLEAN_VOICE, {"audio": sent}, metadata, key)
 
         try:
-            (adapter, started), choice = await self.router.run(CLEAN_VOICE, attempt, job_id=holder, first=first)
+            (adapter, started), choice = await self.router.run(CLEAN_VOICE, attempt, job_id=holder, first=first,
+                                                               **({"skip_providers": blocked} if blocked else {}))
         except provider_router.NoProvider:
             raise provider_base.RequestProblem(NO_CLEAN_VOICE)
         try:
             live["node"] = "Taking the voice out of the music ({})".format(choice["provider"]["name"])
-            self.notify(job["user_id"])
+            self.notify(job["user_id"], progress=job["id"])
             print("Job {}: the voice taken out on {} (key {}), the provider's job {}.".format(
                 job["id"], choice["provider"]["name"], choice["key"]["label"], started["id"]))
             answer = await adapter.follow(choice["secret"], started["id"], None, lambda: bool(live.get("cancel")), RENDER_MOST)
@@ -1563,8 +1999,10 @@ class JobManager:
         return folder, stem
 
     def _record(self, job, kind, target, ctx, name=None):
-        if job.get("project_id") and not self.db.one("SELECT 1 FROM projects WHERE id = ?", (job["project_id"],)):
-            media.remove_result(target)   # its project was deleted while it ran: nothing to file it in, nothing kept
+        if job.get("project_id") and not self.db.one(
+                "SELECT 1 FROM projects q LEFT JOIN projects t ON t.id = q.parent_id WHERE q.id = ? AND q.deleted IS NULL "
+                "AND t.deleted IS NULL", (job["project_id"],)):
+            media.remove_result(target)   # its project was deleted (or is in Recently deleted) while it ran: nothing is filed
             return
         # Its path inside the user's folder, in its project's folder (an edit writes at the top: it is moved there).
         filename = self.outputs.settle(job["user_id"], job.get("project_id"), target)
@@ -1575,12 +2013,17 @@ class JobManager:
             (job["user_id"], job["id"], job.get("project_id"), job["workflow"], kind, name or job["name"], filename,
              job["summary"], json.dumps({k: v for k, v in job["settings"].items() if k != "turn"}), json.dumps(ctx), round(time.time() - job["started"], 1),
              target.stat().st_size, placement.run_of(job), time.time()))
+        if kind != "text":   # a transcript or a list of times is no result to show on Home
+            self._started(job)
         if kind in ("image", "video"):   # its thumbnail, made now rather than when the canvas first asks for it
+            rec = job_steps.of(self, job)   # and timed, in the background, as the job's Thumbnail step (Task 56)
             try:
-                asyncio.get_running_loop().create_task(media.make_poster_soon(target))
+                asyncio.get_running_loop().create_task(self._poster(rec, target))
             except RuntimeError:   # on one of the database's threads (db.offload): the workers' loop makes it
                 if self.loop is not None:
-                    self.loop.call_soon_threadsafe(lambda: self.loop.create_task(media.make_poster_soon(target)))
+                    self.loop.call_soon_threadsafe(lambda: self.loop.create_task(self._poster(rec, target)))
+        if kind == "video" and item_id and self.previews is not None:
+            self.previews.ask(item_id)   # Task 48: its small preview for the canvas, made in the background (not a job)
         # A step the agent told where to keep its result ("save_to": /videos/3) puts it there; earlier tries become takes.
         slot = (job.get("settings") or {}).get("save_to_state")
         if slot and item_id:
@@ -1605,6 +2048,26 @@ class JobManager:
                 pass   # the result is in the library either way; only its copy for reuse is missing
         return item_id
 
+    @staticmethod
+    async def _poster(rec, target):
+        """A result's thumbnail (media.make_poster_soon, best effort as before), its time kept as a background step."""
+        row = rec.background(job_steps.THUMBNAIL)
+        try:
+            await media.make_poster_soon(target)
+        finally:
+            rec.finished(row)
+
+    def _started(self, job):
+        """Task 33: the first result in an organization turns its Home from the first steps to the Screening Room, for
+        everyone in it, in their open pages too ("org_changed"). Never stops the result from being kept."""
+        try:
+            first = orgs.mark_started(self.db, job.get("project_id"))
+            if first and self.say:
+                for person in orgs.user_ids(self.db, first[0]):
+                    self.say(person, {"org_changed": first[1]})
+        except Exception as e:  # Home's choice must never cost a result
+            print("Marking an organization started failed: {}: {}".format(type(e).__name__, e))
+
     # ------------------------------------------------------------ helpers
 
     def history(self):
@@ -1613,10 +2076,44 @@ class JobManager:
             rows = self.db.all("SELECT workflow, context, seconds FROM generations ORDER BY created DESC LIMIT 500")
         return [dict(r, context=json.loads(r["context"])) for r in rows]
 
-    def _notify_all_waiting(self, also):
-        users = {r["user_id"] for r in self.db.all("SELECT DISTINCT user_id FROM jobs WHERE status = 'queued'")}
-        for user_id in users | ({also} if also else set()):
-            self.notify(user_id)
+    def _notify_all_waiting(self, also, job_id=None):
+        """A job started or ended: everyone with a waiting job is told their jobs' new places, worked out once for all
+        (Task 47: `queue`, not a whole list each). `also`: the person whose job `job_id` started, told that one job
+        (without `job_id`, their whole list, as before)."""
+        for user_id, places in self.places().items():
+            self.notify(user_id, queue=places)
+        if also:
+            if job_id:
+                self.notify(also, job=job_id)
+            else:
+                self.notify(also)
+
+    def _made_told(self, job, made):
+        """Who is told what a finished job made: each event (one per project its items are in) to the people that
+        project lets in now (sharing.people_of; its maker too, unless they left it), never one in Recently deleted; an
+        item in no project to its maker. {user id: [events]}."""
+        told = {}
+        for event in made:
+            project = event["project"]
+            if project and sharing.deleted(self.db, project):
+                continue
+            for person in (sharing.people_of(self.db, project) if project else [job["user_id"]]):
+                told.setdefault(person, []).append(event)
+        return told
+
+    def _made_event(self, job):
+        """Task 47: what a finished job made, for the live message's `items`: [{"what": "made", "project", "ids",
+        "placed"}], one per project (`placed`: put on a named board, so the canvas's placement is read again)."""
+        with as_everyone():
+            rows = self.db.all("SELECT id, project_id, kind FROM generations WHERE job_id = ? ORDER BY id", (job["id"],))
+        settings = job.get("settings") if isinstance(job.get("settings"), dict) else {}
+        board = bool(placement.clean_board(settings.get("board")))
+        found = {}
+        for row in rows:
+            event = found.setdefault(row["project_id"], {"what": "made", "project": row["project_id"], "ids": [], "placed": board})
+            event["ids"].append(row["id"])
+            event["placed"] = event["placed"] or placement.is_final(job, row["kind"])
+        return list(found.values())
 
     @staticmethod
     def _eta(job, live, now):

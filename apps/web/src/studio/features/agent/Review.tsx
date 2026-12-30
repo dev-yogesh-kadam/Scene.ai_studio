@@ -1,17 +1,20 @@
-// What the checks of a plan's shots say and ask. A quiet line while they run; and, above the message box, the card for
-// the questions of the newest turn and the card for what the check found (each shot with what is wrong with it, ticked
-// to be made again). Number keys pick, Enter goes, Esc skips or keeps.
+// What the check of a shot says, and the questions of the newest turn. Task 50: the server checks a shot that can be
+// compared (its NeuralCore references, the shot it continues) in the background; here only the verdict kept with each
+// result is shown. A clear problem not answered yet is one line under the shot, with the reference and the frame side
+// by side, and Keep it, Make again or Use as new reference (nothing starts before the click). Small issues show only
+// when the shot is opened. Number keys pick on the question card, Enter goes, Esc skips.
 
-import { useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { answerReview, makeReference, reviewItem } from '@scene/shared/api/agent';
 import { Icon } from '../../../common/components/Icon/Icon';
-import { creditsText, shownCredits } from '../../../common/format';
+import { ask } from '../../../common/components/Dialog';
+import { shownCredits } from '../../../common/format';
 import { cx } from '../../../common/cx';
-import { answer } from './actions';
+import { answer, skipQuestions } from './actions';
 import type { AgentChat } from './chat';
-import { carryOn, allMade, retake, toCheck } from './checks';
-import { CHECK_RESULTS, OTHER, flagged, questionsOf, takesOf } from './shots';
-import { openLarge } from './TakeParts';
-import type { Run, Step } from './types';
+import { retake } from './checks';
+import { NOTE_KINDS, OTHER, noteShown, questionsOf, referenceOf, takesOf } from './shots';
+import type { Retake, Review, Run, Step, Take } from './types';
 import s from './Ask.module.css';
 import r from './Results.module.css';
 import { classesOf } from '../../../common/cx';
@@ -19,15 +22,129 @@ import css0 from '../../../common/components/Shared.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
 const css = classesOf(css0, css1);
 
-/** One quiet line while the shots of a finished plan are checked. */
-export function CheckLine({ chat, run, steps }: { chat: AgentChat; run: Run; steps: Step[] }) {
-  if (!CHECK_RESULTS || !allMade(chat, run)) return null;
-  const left = steps.filter((x) => takesOf(x).some((t) => t.reviewing || toCheck(chat, t))).length;
-  if (!left) return null;
+/** The clear problems of a shot's results that nobody has answered yet: one note each (a verdict is about one take). */
+export function ShotNote({ chat, run, step }: { chat: AgentChat; run: Run; step: Step }) {
+  if (!NOTE_KINDS.includes(step.kind ?? '')) return null; // pictures only: clips are held for Tasks 51/52; a sound says its own line
+  const all = takesOf(step);
+  const open = all.filter((t) => t.made && noteShown(t.review));
+  if (!open.length) return null;
   return (
-    <div className={cx(r['agent-review'], r.checking)}>
-      <i className={css('cell-mark stepping')} />
-      {left > 1 ? `Checking ${left} results…` : 'Checking the result…'}
+    <>
+      {open.map((t) => (
+        <CheckNote
+          key={t.made as number}
+          chat={chat}
+          run={run}
+          step={step}
+          take={t}
+          n={all.length > 1 ? all.indexOf(t) + 1 : 0}
+        />
+      ))}
+    </>
+  );
+}
+
+type Priced = { retake: Retake | null; refused?: string };
+
+/** One clear problem: what is wrong in plain words (both sides named), the reference beside the frame, and what the
+ *  person may do about it. Someone else's conversation (or a viewer) sees it without buttons. */
+function CheckNote({ chat, run, step, take, n }: { chat: AgentChat; run: Run; step: Step; take: Take; n: number }) {
+  const review = take.review as Review;
+  const item = take.made as number;
+  const reference = referenceOf(review);
+  const acts = !chat.readOnly;
+  // the priced retake of a verdict the server kept (its background check's, or the agent's): no new check is made for
+  // it, nothing is queued; an older verdict with neither is offered no retake here (Roll again still makes one)
+  const reusable = review.by === 'auto' || !!review.basis;
+  const [priced, setPriced] = useState<Priced | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!acts || !reusable) return;
+    let gone = false;
+    reviewItem<{ retake?: Retake | null; retake_refused?: string }>({ item }).then(
+      (found) => !gone && setPriced({ retake: found.retake ?? null, refused: found.retake_refused }),
+      () => !gone && setPriced({ retake: null }),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [acts, reusable, item]);
+  const answered = (verdict: Review) => chat.patch(take, { review: verdict }, true);
+  const act = async (what: () => Promise<void>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await what();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+  const keep = () => act(async () => answered((await answerReview<Review>(item, 'keep')).verdict));
+  const plan = priced?.retake;
+  const makeAgain = () =>
+    act(async () => {
+      if (!plan || chat.working) return;
+      // Task 57B: an approved shot is made again only with the person's yes, said by this click (as Roll again's)
+      chat.patch(step, { retake: plan.ask ? { ...plan, yes: true } : plan });
+      await retake(chat, run, step);
+      if (step.take2?.job) answered((await answerReview<Review>(item, 'retake')).verdict);
+    });
+  const asReference = () =>
+    act(async () => {
+      if (!reference?.asset) return;
+      const sure = await ask({
+        title: `Use this picture as the new “${reference.name}”?`,
+        message: `Later shots are compared with it. The old picture stays in NeuralCore as “${reference.name} (earlier)”.`,
+        confirm: 'Use as new reference',
+      });
+      if (sure) answered((await makeReference<Review>(item, reference.asset)).verdict);
+    });
+  return (
+    <div className={cx(r['agent-review'], r.failed, r['check-note'])} role="note" aria-label="A clear problem">
+      <p className={r['check-line']}>
+        {n > 0 && <b>{`Take ${n}: `}</b>}
+        {review.problem || 'The check found a clear problem.'}
+      </p>
+      <div className={r['check-pair']}>
+        {reference && (
+          <figure>
+            <img src={reference.url} alt={reference.name} loading="lazy" />
+            <figcaption>{reference.name}</figcaption>
+          </figure>
+        )}
+        <figure>
+          <img src={`/api/library/${item}/poster`} alt={step.name} loading="lazy" />
+          <figcaption>This result</figcaption>
+        </figure>
+      </div>
+      {acts && (
+        <div className={cx('row', r['check-acts'])}>
+          {plan?.ask && <span className="small">{plan.ask}</span>}
+          <button type="button" className="btn small" disabled={busy} onClick={() => void keep()}>
+            Keep it
+          </button>
+          {plan && (
+            <button
+              type="button"
+              className="btn small primary"
+              disabled={busy || chat.working || plan.credits > chat.credits}
+              title={plan.why || 'Make it again with the fixed prompt'}
+              onClick={() => void makeAgain()}
+            >
+              {`${plan.ask ? 'Yes, make again' : 'Make again'} · ${shownCredits(plan.credits)} cr`}
+            </button>
+          )}
+          {step.kind === 'image' && reference?.asset && (
+            <button type="button" className="btn small quiet" disabled={busy} onClick={() => void asReference()}>
+              Use as new reference
+            </button>
+          )}
+          {priced?.refused && <span className="small muted">{priced.refused}</span>}
+          {error && <span className="small error">{error}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -78,8 +195,7 @@ export function AskCard({ chat, run }: { chat: AgentChat; run: Run }) {
       );
   };
   const skip = () => {
-    if (run.question) chat.patch(run.question, { skipped: true }, true);
-    else chat.patch(run, { questionsSkipped: true }, true);
+    skipQuestions(chat, run);
     chat.box?.focus();
   };
   const keys = (e: ReactKeyboardEvent) => {
@@ -218,157 +334,6 @@ export function AskCard({ chat, run }: { chat: AgentChat; run: Run }) {
             <kbd>↵</kbd>
           </button>
         )}
-      </div>
-    </div>
-  );
-}
-
-/** The card for what the check of a plan found: each shot with what is wrong with it and its picture, ticked to be made
- *  again; unticked ones are kept. Words of one's own go to the agent instead. */
-export function RetakeCard({ chat, run }: { chat: AgentChat; run: Run }) {
-  const steps = flagged(run);
-  const ui = chat.stateOf(run, 'retakes', () => ({ off: [], note: '' }));
-  const chosen = steps.filter((x) => !ui.off.includes(run.steps.indexOf(x)));
-  const total = chosen.reduce((n, x) => n + (x.retake?.credits ?? 0), 0);
-  const typed = !!ui.note.trim();
-  const toggle = (step: Step) => {
-    const at = run.steps.indexOf(step);
-    chat.patch(ui, { off: ui.off.includes(at) ? ui.off.filter((n) => n !== at) : [...ui.off, at] });
-  };
-  const decided = () => {
-    void chat.save();
-    chat.changed();
-    carryOn(chat);
-  };
-  const keepAll = () => {
-    steps.forEach((x) => chat.patch(x, { kept: true }));
-    decided();
-    chat.box?.focus();
-  };
-  const make = () => {
-    if (chat.working || !chosen.length || total > chat.credits) return;
-    steps.filter((x) => !chosen.includes(x)).forEach((x) => chat.patch(x, { kept: true }));
-    chosen.forEach((x) => void retake(chat, run, x));
-    decided();
-  };
-  const sendNote = () => {
-    const words = ui.note.trim();
-    if (!words) return;
-    const found = steps.map((x) => `- “${x.name}”: ${x.review?.problem}`).join('\n');
-    steps.forEach((x) => chat.patch(x, { kept: true }));
-    chat.patch(run, {
-      queuedAnswer: {
-        text: `The check of your shots found:\n${found}\n\n${words}`,
-        shown: words,
-        ids: [],
-        parts: [{ text: words }],
-      },
-    });
-    decided();
-  };
-  const keys = (e: ReactKeyboardEvent) => {
-    if ((e.target as Element).matches('input, [data-thumb]')) return;
-    const n = Number(e.key);
-    if (n >= 1 && n <= steps.length) {
-      e.preventDefault();
-      toggle(steps[n - 1]);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      make();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      keepAll();
-    }
-  };
-  return (
-    <div
-      className={s['ask-card']}
-      role="group"
-      aria-label="Shots the check found a problem with"
-      tabIndex={-1}
-      onKeyDown={keys}
-    >
-      <div className={s['ask-head']}>
-        <Icon name="chat" />
-        <b>
-          {steps.length > 1
-            ? `${steps.length} shots could be closer to what was asked`
-            : `“${steps[0].name}” could be closer to what was asked`}
-        </b>
-      </div>
-      <div className={s['ask-options']}>
-        {steps.map((step) => {
-          const on = chosen.includes(step);
-          return (
-            <div key={step.name} className={cx(s['ask-option'], s['ask-shot'], on && s.on)}>
-              <button
-                type="button"
-                className={s['ask-tick']}
-                role="checkbox"
-                aria-checked={on}
-                title={step.retake?.why || 'Make it again with the fixed prompt'}
-                onClick={() => toggle(step)}
-              >
-                <span className={s['ask-box']}>{on && <Icon name="check" />}</span>
-                <span className={s['ask-words']}>
-                  <b>{step.name}</b>
-                  <span className={s['ask-detail']}>{step.review?.problem}</span>
-                </span>
-                <span className={s['ask-price']}>{`${shownCredits(step.retake?.credits)} cr`}</span>
-              </button>
-              <button
-                type="button"
-                data-thumb
-                className={s['ask-thumb']}
-                title="Open it large"
-                aria-label={`Open “${step.name}” large`}
-                onClick={() => void openLarge(step.made)}
-              >
-                <img src={`/api/library/${step.made}/poster`} alt="" loading="lazy" />
-              </button>
-            </div>
-          );
-        })}
-        <label className={cx(s['ask-option'], s['ask-other'])}>
-          <input
-            type="text"
-            placeholder="Something else"
-            aria-label="What to do instead"
-            value={ui.note}
-            onChange={(e) => chat.patch(ui, { note: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                sendNote();
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                keepAll();
-              }
-            }}
-          />
-        </label>
-      </div>
-      <div className={s['ask-foot']}>
-        <span style={{ flex: 1 }} />
-        <button type="button" className="btn small quiet" onClick={keepAll}>
-          {steps.length > 1 ? 'Keep all' : 'Keep it'}
-          <kbd>esc</kbd>
-        </button>
-        <button type="button" className={cx('btn small primary', !typed && 'hidden')} onClick={sendNote}>
-          Send<kbd>↵</kbd>
-        </button>
-        <button
-          type="button"
-          className={cx('btn small primary', typed && 'hidden')}
-          disabled={chat.working || !chosen.length || total > chat.credits}
-          title={`The organization has ${creditsText(chat.credits)}`}
-          onClick={make}
-        >
-          {steps.length === 1 ? 'Retake' : chosen.length === steps.length ? 'Retake all' : `Retake ${chosen.length}`}
-          {` · ${shownCredits(total)} cr`}
-          <kbd>↵</kbd>
-        </button>
       </div>
     </div>
   );

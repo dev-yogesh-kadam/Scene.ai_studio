@@ -439,6 +439,7 @@ export function DirectorPanel({
         <textarea
           rows={2}
           aria-label="Message to Scene Director"
+          data-keep-typed=""
           maxLength={4000}
           placeholder="Tell Scene Director what you need…"
           value={text}

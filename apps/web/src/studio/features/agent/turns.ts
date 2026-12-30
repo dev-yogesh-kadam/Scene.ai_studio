@@ -13,7 +13,7 @@ import { approve } from './actions';
 import type { AgentChat } from './chat';
 import { carryOn } from './checks';
 import type { Piece } from './messageParts';
-import type { AccountOut, Activity, Chips, Part, Pending, Question, Run, RunContext, Step } from './types';
+import type { AccountOut, Activity, Chips, Part, Pending, Question, Run, RunContext, SkillMade, Step } from './types';
 import { capped, stopRunning, upsert } from './workRows';
 
 export const INTERRUPTED = 'Studio restarted before the agent finished. Send it again to go on.';
@@ -31,6 +31,7 @@ export type Answer = {
   memory_used?: string[];
   content_note?: string;
   unapproved_skill?: boolean;
+  skills_made?: SkillMade[];
   steps: Step[];
   total: number;
   llm?: Run['llm'];
@@ -94,6 +95,7 @@ export function runOf(chat: AgentChat, answer: Answer, pending: Pending): Run {
     memoryUsed: answer.memory_used || [],
     contentNote: answer.content_note || '',
     unapproved: !!answer.unapproved_skill,
+    ...(answer.skills_made?.length ? { skillsMade: answer.skills_made } : {}),
     steps: answer.steps || [],
     total: answer.total || 0,
     state: answer.steps?.length ? 'proposed' : 'answered',

@@ -4,10 +4,8 @@
 // sees it and can't change it. The canvas is made of uploaded pictures (no provider is asked).
 
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import { ACCOUNTS } from './accounts';
-import { joinOrgOf, placeOnBoard, shotOf } from './db';
+import { addGuest, joinOrgOf, placeOnBoard, shotOf } from './db';
 import { project } from './seed';
-import { signIn } from './signin';
 import { watch } from './watch';
 
 const ADDRESS = { 'cf-connecting-ip': `203.0.113.${1 + Math.floor(Math.random() * 250)}` };
@@ -29,14 +27,28 @@ async function person(browser: Browser, name: string) {
   };
   const made = await page.request.post('/api/auth/register', { data: account });
   expect(made.ok(), await made.text()).toBe(true);
-  joinOrgOf(ACCOUNTS.admin.email, account.email); // a Member of the owner's organization (else a guest: a Viewer at most)
+  joinOrgOf(ownerEmail, account.email); // a Member of the owner's organization (else a guest: a Viewer at most)
   return { page, ...account };
 }
+
+// The owner of each test's canvas: an account of this file's own, with its own organization, so that its uploads are
+// counted for it alone (the upload limit is per person: 60 in 10 minutes), not with the other files' uploads as the
+// shared e2e admin.
+let ownerEmail = '';
 
 async function owner(browser: Browser) {
   const context = await browser.newContext({ extraHTTPHeaders: ADDRESS });
   const page = await context.newPage();
-  await signIn(page, 'admin');
+  const account = {
+    email: `free-owner-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@local.test`,
+    name: 'Free owner',
+    password: 'Canvas-person-2026-pass',
+  };
+  const made = await page.request.post('/api/auth/register', { data: account });
+  expect(made.ok(), await made.text()).toBe(true);
+  const team = await page.request.post('/api/orgs', { data: { name: 'Free owner team' } });
+  expect(team.ok(), await team.text()).toBe(true);
+  ownerEmail = account.email;
   return page;
 }
 
@@ -276,10 +288,8 @@ test("a viewer sees a free frame where it is, and can't move it or save", async 
   const where = kept.data.free![String(place.ids.A)];
 
   const viewer = await person(browser, 'Free viewer');
-  const add = await ownerPage.request.post(`/api/projects/${place.id}/members`, {
-    data: { people: [{ email: viewer.email, role: 'viewer' }] },
-  });
-  expect(add.ok()).toBe(true);
+  // added from outside before Task 33 (part 4): a guest keeps the place; a project's Add now takes only its organization's people
+  addGuest(place.id, viewer.email, 'viewer');
   const page = viewer.page;
   const problems = watch(page);
   await open(page, place.ref, place.ids.A);

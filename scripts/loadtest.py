@@ -1,15 +1,23 @@
-"""Load test: many users at once on Home, Library and Create, each with the live socket open, while jobs render.
+"""Load test: many users at once on Home, Library and Create, each with the live socket open, while some generate,
+some have an agent plan running and some move frames on a canvas (Task 44).
 
-    python scripts/loadtest.py [--users 50] [--seconds 60] [--items 200] [--backend backend] [--out result.json]
+    python scripts/loadtest.py [--users 50] [--seconds 60] [--items 200] [--job-users 5] [--plan-users 3]
+                               [--canvas-users 3] [--job-seconds 3] [--fail-share 0] [--backend backend] [--out r.json]
 
 It never touches the live studio: it starts a studio of its own (this tree's backend, or --backend's) on port 8781
-with a throwaway database (scripts/testdb.py, beside SCENE_TEST_DATABASE_URL's). Each user has --items library items,
-signs in, keeps /api/events open, and loads the
-pages one after another with the API requests a browser makes for them (recorded from the React build, 10 Nov 2026),
-each page's requests at once as a browser sends them. A few of them would keep queueing image jobs, but no model
-provider is set up for the tests now (Studio_automation was removed on 2026-12-19): with no image model offered, no
-job is queued and the pages skip an image workflow's own page. At the end it
-prints requests per second and the latency (p50, p95, p99) of each request kind and of a whole page.
+(or SCENE_TEST_PORT_BASE + 81) with a throwaway database (scripts/testdb.py, beside SCENE_TEST_DATABASE_URL's), and
+the tests' fake model provider (backend/tests/fake_studio.py: a job takes --job-seconds; no paid model is called;
+--no-fake: the studio with no provider, as before Task 44). Each user has --items library items, signs in, keeps
+/api/events open, and loads the pages one after another with the API requests a browser makes for them (recorded from
+the React build, 10 Nov 2026), each page's requests at once as a browser sends them. Besides that:
+  --job-users      press Generate (a picture) every second;
+  --plan-users     each runs an agent plan (three pictures, approved as the card does), one after another;
+  --canvas-users   each moves a frame on its project's canvas every half second (saved with its rev, as the page does).
+At the end it waits for every job to end (--drain seconds at most) and prints requests per second, the latency (p50,
+p95, p99) of each request kind and of a whole page, the time from Generate to its answer, the time a job waited in the
+queue and the time until it was made, live messages per second, and the money check: every job has exactly one charge
+(or a charge and a refund); a plan's steps are paid from its reservation (one), each organization's balance is the sum
+of its events.
 """
 
 import argparse
@@ -26,7 +34,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
-PORT, CONSOLE_PORT = 8781, 8790
+PORT_BASE = int(os.environ.get("SCENE_TEST_PORT_BASE") or 8700)
+PORT, CONSOLE_PORT = PORT_BASE + 81, PORT_BASE + 90
+LIVE_PORTS = {8080, 8081, 8090, 3000, 5432, 8188}   # the live studio's and its services' (as backend/tests/fake_studio.py)
+
+
+def refuse_live_ports(*ports):
+    """Never start a load test studio on a live studio's port, with the fake provider or without (--no-fake)."""
+    taken = sorted(set(ports) & LIVE_PORTS)
+    if taken:
+        raise SystemExit("loadtest: refused. Port {} is a live studio's; set SCENE_TEST_PORT_BASE to a test port base "
+                         "(docs/ports.md).".format(", ".join(map(str, taken))))
 PASSWORD = "Load-test-2026-pass"
 
 # What each page asks for as it opens (a browser's requests, the React build of 10 Nov 2026): GETs at once, then the
@@ -51,7 +69,8 @@ def percentile(values, p):
     return values[min(len(values) - 1, int(round(p / 100 * (len(values) - 1))))]
 
 
-def start_studio(backend, database, home):
+def start_studio(backend, database, home, fake=None):
+    refuse_live_ports(PORT, CONSOLE_PORT)
     config = Path(home) / "config.json"
     config.write_text(json.dumps({
         "host": "127.0.0.1", "port": PORT, "console_host": "127.0.0.1", "console_port": CONSOLE_PORT,
@@ -62,7 +81,13 @@ def start_studio(backend, database, home):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SCENE_")}
     env.update(SCENE_CONFIG=str(config), PYTHONUNBUFFERED="1")
     log = open(Path(home) / "studio.log", "w", encoding="utf-8")
-    return subprocess.Popen([PYTHON, "-m", "scene"], cwd=str(backend), env=env, stdout=log, stderr=subprocess.STDOUT)
+    if fake is None:
+        command = [PYTHON, "-m", "scene"]
+    else:   # the same studio with the tests' fake model provider (tests only; it refuses any database testdb didn't make)
+        control = Path(home) / "fake-control.json"
+        control.write_text(json.dumps(fake), encoding="utf-8")
+        command = [PYTHON, str(Path(backend) / "tests" / "fake_studio.py"), "--control", str(control)]
+    return subprocess.Popen(command, cwd=str(backend), env=env, stdout=log, stderr=subprocess.STDOUT)
 
 
 async def wait_until_up(httpx, base, studio, home):
@@ -177,16 +202,154 @@ async def listen(websockets, base, cookie, deadline, sockets):
 
 
 async def job_loop(httpx, base, token, deadline, workflows, counts):
+    """Generate a picture every second: the time from the press to the studio's answer is kept."""
     async with httpx.AsyncClient(base_url=base, headers={"Sec-Fetch-Site": "same-origin"}, timeout=60,
                                  cookies={"scene_session": token}) as http:
         while time.monotonic() < deadline:
-            settings = {"workflow": workflows["flux"], "values": {"prompt": random.choice(WORDS)}, "name": "load"}
+            settings = {"workflow": workflows["flux"], "values": {workflows["prompt"]: random.choice(WORDS)}, "name": "load"}
+            started = time.perf_counter()
             answer = await http.post("/api/jobs", files={"settings": (None, json.dumps(settings))})
-            counts["queued" if answer.status_code == 200 else "refused"] += 1
+            counts["answer"].append(time.perf_counter() - started)
+            if answer.status_code == 200:
+                counts["queued"] += 1
+            else:
+                counts["refused"] += 1
+                counts["refusals"][str(answer.status_code)] = counts["refusals"].get(str(answer.status_code), 0) + 1
+                counts.setdefault("said", answer.text[:200])
             await asyncio.sleep(1.0)
 
 
+async def plan_loop(httpx, base, token, deadline, workflows, project, counts):
+    """An agent plan of three pictures, approved as the card does, followed to its end; then the next one."""
+    async with httpx.AsyncClient(base_url=base, headers={"Sec-Fetch-Site": "same-origin"}, timeout=60,
+                                 cookies={"scene_session": token}) as http:
+        while time.monotonic() < deadline:
+            steps = [{"name": "Shot {}".format(n + 1), "kind": "image",
+                      "settings": {"workflow": workflows["flux"], "name": "Shot {}".format(n + 1),
+                                   "values": {workflows["prompt"]: " ".join(random.sample(WORDS, 4))}}} for n in range(3)]
+            started = time.perf_counter()
+            made = await http.post("/api/agent/plans", json={"steps": steps, "project_id": project, "tab": "agent"})
+            if made.status_code != 200:
+                counts["refused"] += 1
+                counts["refusals"][str(made.status_code)] = counts["refusals"].get(str(made.status_code), 0) + 1
+                counts.setdefault("said", made.text[:200])
+                await asyncio.sleep(2)
+                continue
+            plan = made.json()
+            approved = await http.post("/api/agent/plans/{}/approve".format(plan["id"]), json={"shown": plan.get("total")})
+            if approved.status_code != 200:
+                counts["refused"] += 1
+                counts["refusals"][str(approved.status_code)] = counts["refusals"].get(str(approved.status_code), 0) + 1
+                counts.setdefault("said", approved.text[:200])
+                await asyncio.sleep(2)
+                continue
+            counts["approved"] += 1
+            while True:   # followed as the card does, to its end (past the deadline: a plan is never left half-run)
+                await asyncio.sleep(1.0)
+                found = await http.get("/api/agent/plans/{}".format(plan["id"]))
+                state = found.json().get("state") if found.status_code == 200 else ""
+                if state not in ("running", "stopping", "draft", "approved", ""):
+                    counts["ended"][state] = counts["ended"].get(state, 0) + 1
+                    counts["seconds"].append(time.perf_counter() - started)
+                    break
+                if time.monotonic() > deadline + 120:
+                    counts["ended"]["still running"] = counts["ended"].get("still running", 0) + 1
+                    break
+
+
+async def canvas_loop(httpx, base, token, deadline, project, counts):
+    """A frame moved every half second, saved with the rev it started from; a 409 reads the kept copy and saves again."""
+    async with httpx.AsyncClient(base_url=base, headers={"Sec-Fetch-Site": "same-origin"}, timeout=60,
+                                 cookies={"scene_session": token}) as http:
+        found = await http.get("/api/boards/canvas", params={"project": project})
+        rev = (found.json() or {}).get("rev") or 0 if found.status_code == 200 else 0
+        n = 0
+        while time.monotonic() < deadline:
+            n += 1
+            data = {"rows": [{"id": 1, "name": "Shot 1", "keys": [1, 2]}], "count": 1, "picks": {},
+                    "moved": {"x": n * 7 % 900, "y": n * 3 % 500}}
+            started = time.perf_counter()
+            saved = await http.put("/api/boards/canvas", json={"project": project, "data": data, "rev": rev})
+            counts["save"].append(time.perf_counter() - started)
+            if saved.status_code == 200:
+                counts["saved"] += 1
+                rev = saved.json().get("rev", rev)
+            elif saved.status_code == 409:
+                counts["conflicts"] += 1
+                rev = saved.json().get("rev") or rev
+            else:
+                counts["failed"] += 1
+            await asyncio.sleep(0.5)
+
+
+def wait_for_jobs(database, seconds):
+    """Waits until no job is waiting or being made (at most `seconds`). Returns how many still are."""
+    import psycopg
+    stop = time.monotonic() + seconds
+    while True:
+        with psycopg.connect(database) as conn:
+            conn.execute("SELECT set_config('app.user_id', 'all', false)")
+            open_jobs = conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued', 'running')").fetchone()[0]
+        if open_jobs == 0 or time.monotonic() > stop:
+            return open_jobs
+        time.sleep(1)
+
+
+def job_times_and_money(database):
+    """The jobs' times (queue wait, made) and the money check, read from the throwaway database."""
+    import psycopg
+    with psycopg.connect(database) as conn:
+        conn.execute("SELECT set_config('app.user_id', 'all', false)")
+        types = dict(conn.execute("SELECT column_name, data_type FROM information_schema.columns "
+                                  "WHERE table_name = 'jobs'").fetchall())
+        epoch = lambda c: "EXTRACT(EPOCH FROM {})".format(c) if types.get(c, "").startswith("timestamp") else c   # noqa: E731
+        jobs = conn.execute("SELECT id, status, plan_id, {}, {}, {} FROM jobs".format(
+            epoch("created"), epoch("started"), epoch("finished"))).fetchall()
+        events = conn.execute("SELECT job_id, plan_id, reason, amount, note FROM credit_events").fetchall()
+        orgs = conn.execute("SELECT o.id, o.credits, COALESCE((SELECT SUM(amount) FROM credit_events e WHERE e.org_id = o.id), 0) "
+                            "FROM organizations o").fetchall()
+        plans = conn.execute("SELECT id, state FROM agent_plans WHERE approved IS NOT NULL").fetchall()
+    waits = [float(s) - float(c) for _, _, _, c, s, _ in jobs if s is not None and c is not None]
+    made = [float(f) - float(c) for _, status, _, c, _, f in jobs if status == "done" and f is not None and c is not None]
+    by_job = {}
+    for job_id, _, reason, amount, _ in events:
+        if job_id:
+            by_job.setdefault(job_id, []).append((reason, amount))
+    wrong = []
+    for job_id, status, plan_id, *_ in jobs:
+        found = by_job.get(job_id, [])
+        charges = [a for r, a in found if r == "generation" and a < 0]
+        refunds = [a for r, a in found if r == "refund"]
+        ended_badly = status in ("failed", "cancelled")
+        if plan_id:   # paid from its plan's reservation: no charge of its own, a refund when it was not made
+            ok = not charges and len(refunds) == (1 if ended_badly else 0)
+        else:
+            ok = len(charges) == 1 and len(refunds) == (1 if ended_badly else 0) and \
+                (not refunds or sum(refunds) == -sum(charges))
+        if not ok:
+            wrong.append({"job": job_id, "status": status, "plan": plan_id, "events": found})
+    reservations = {}
+    for job_id, plan_id, reason, amount, _ in events:
+        if plan_id and not job_id and amount < 0:
+            reservations[plan_id] = reservations.get(plan_id, 0) + 1
+    plans_wrong = [p for p, _ in plans if reservations.get(p, 0) != 1]   # each approved plan: one reservation
+    orgs_wrong = [{"org": o, "credits": c, "events": int(e)} for o, c, e in orgs if int(c) != int(e)]
+    states = {}
+    for _, status, *_ in jobs:
+        states[status] = states.get(status, 0) + 1
+    return {"jobs": len(jobs), "states": states, "queue_wait": waits, "made": made,
+            "money": {"jobs_wrong": wrong[:20], "jobs_wrong_count": len(wrong), "plans_without_one_reservation": plans_wrong,
+                      "orgs_not_their_events": orgs_wrong,
+                      "ok": not wrong and not plans_wrong and not orgs_wrong}}
+
+
+def timings(values):
+    return {"n": len(values), "p50_ms": round(percentile(values, 50) * 1000, 1), "p95_ms": round(percentile(values, 95) * 1000, 1),
+            "p99_ms": round(percentile(values, 99) * 1000, 1), "max_ms": round(max(values) * 1000, 1) if values else 0.0}
+
+
 async def run(args):
+    refuse_live_ports(PORT, CONSOLE_PORT)   # before any database is made
     import httpx
     import websockets
     database = subprocess.run([PYTHON, str(ROOT / "scripts/testdb.py"), "create"], capture_output=True, text=True,
@@ -197,7 +360,8 @@ async def run(args):
         from urllib.parse import urlsplit, urlunsplit
         parts = urlsplit(database)
         reached = urlunsplit((parts.scheme, "{}@{}".format(parts.netloc.rsplit("@", 1)[0], args.via), parts.path, parts.query, ""))
-    studio = start_studio(Path(args.backend).resolve(), reached, home)
+    fake = None if args.no_fake else {"seconds": args.job_seconds, "fail_share": args.fail_share}
+    studio = start_studio(Path(args.backend).resolve(), reached, home, fake)
     base = "http://127.0.0.1:{}".format(PORT)
     try:
         await wait_until_up(httpx, base, studio, home)
@@ -207,9 +371,6 @@ async def run(args):
                                                                "password": PASSWORD})
             if made.status_code != 200:
                 raise SystemExit("Could not make the admin: {}".format(made.text[:200]))
-            flux = next((w["id"] for w in (await http.get("/api/workflows")).json()["workflows"] if w["kind"] == "image"), None)
-            if flux is None:
-                print("No image model is offered (no model provider is set up): no jobs are queued.")
         tokens = make_users(database, emails)   # straight into the database: sign-ups are limited per address
         with __import__("psycopg").connect(database) as conn:
             conn.execute("SELECT set_config('app.user_id', 'all', false)")
@@ -218,22 +379,53 @@ async def run(args):
             # Since Task 5 credits belong to organizations: each load user owns one, given credits as a Studio admin
             # would (a grant event, so its balance is the sum of its events). A throwaway database only.
             for n, user_id in enumerate(ids):
-                org = conn.execute("INSERT INTO organizations (ref, name, created, credits) VALUES (%s, %s, now(), 100000) RETURNING id",
+                # model_source 'both': the fake's models are paid API models (a new organization starts on ComfyUI only)
+                org = conn.execute("INSERT INTO organizations (ref, name, created, credits, model_source) "
+                                   "VALUES (%s, %s, now(), 100000, 'both') RETURNING id",
                                    ("ORGload{:09d}".format(n)[:16].ljust(16, "0"), "Load {}".format(n))).fetchone()[0]
                 conn.execute("INSERT INTO organization_members (org_id, user_id, role, joined) VALUES (%s, %s, 'owner', now())", (org, user_id))
                 conn.execute("INSERT INTO credit_events (user_id, amount, reason, note, created, org_id) "
                              "VALUES (%s, 100000, 'admin grant', 'load test', now(), %s)", (user_id, org))
             conn.commit()
         seed(database, ids, args.items)
-        workflows = {"flux": flux}
+        # the models a user (not the admin: an admins-only model is "switched off" for others) is offered
+        async with httpx.AsyncClient(base_url=base, headers={"Sec-Fetch-Site": "same-origin"},
+                                     cookies={"scene_session": tokens[emails[0]]}) as http:
+            listed = (await http.get("/api/workflows")).json()["workflows"]
+            # a picture model of the fake provider (not an upscaler)
+            flux = next((w["id"] for w in listed if w["kind"] == "image" and "upscale" not in w["id"]), None)
+            prompt = "prompt"
+            if flux is None:
+                print("No image model is offered (no model provider is set up): no jobs are queued.")
+            else:
+                schema = (await http.get("/api/workflows/" + flux)).json()
+                prompt = next((c["id"] for c in schema.get("controls", []) if c.get("role") == "prompt"), "prompt")
+        workflows = {"flux": flux, "prompt": prompt}
         results = {"requests": {}, "pages": {}, "errors": 0, "status": {}}
-        sockets, jobs = {"open": 0, "failed": 0, "messages": 0}, {"queued": 0, "refused": 0}
+        sockets = {"open": 0, "failed": 0, "messages": 0}
+        jobs = {"queued": 0, "refused": 0, "refusals": {}, "answer": []}
+        plans = {"approved": 0, "refused": 0, "refusals": {}, "ended": {}, "seconds": []}
+        canvas = {"saved": 0, "conflicts": 0, "failed": 0, "save": []}
+        # who does what besides browsing: the first ones generate, the next run plans, the next move frames
+        job_users = emails[:args.job_users] if flux else []
+        plan_users = emails[args.job_users:args.job_users + args.plan_users] if flux else []
+        canvas_users = emails[args.job_users + args.plan_users:args.job_users + args.plan_users + args.canvas_users]
+        projects = {}
+        for email in plan_users + canvas_users:   # a project of the user's organization, made as the page makes one
+            async with httpx.AsyncClient(base_url=base, headers={"Sec-Fetch-Site": "same-origin"},
+                                         cookies={"scene_session": tokens[email]}) as http:
+                ref = (await http.get("/api/orgs")).json()["orgs"][0]["ref"]
+                projects[email] = (await http.post("/api/projects", json={"name": "Load film", "org": ref})).json()["id"]
         started = time.monotonic()
         deadline = started + args.seconds
         await asyncio.gather(
             *(user_loop(httpx, websockets, base, tokens[e], deadline, results, workflows, sockets) for e in emails),
-            *(job_loop(httpx, base, tokens[e], deadline, workflows, jobs) for e in (emails[:args.job_users] if flux else [])))
+            *(job_loop(httpx, base, tokens[e], deadline, workflows, jobs) for e in job_users),
+            *(plan_loop(httpx, base, tokens[e], deadline, workflows, projects[e], plans) for e in plan_users),
+            *(canvas_loop(httpx, base, tokens[e], deadline, projects[e], canvas) for e in canvas_users))
         elapsed = time.monotonic() - started
+        still_open = wait_for_jobs(database, args.drain)
+        made = job_times_and_money(database)
     finally:
         studio.terminate()
         try:
@@ -247,7 +439,19 @@ async def run(args):
         "backend": str(args.backend), "via": args.via or "", "users": args.users, "seconds": round(elapsed, 1), "items_each": args.items,
         "requests": len(every), "requests_per_second": round(len(every) / elapsed, 1), "errors": results["errors"],
         "p50_ms": round(percentile(every, 50) * 1000, 1), "p95_ms": round(percentile(every, 95) * 1000, 1),
-        "p99_ms": round(percentile(every, 99) * 1000, 1), "statuses": results["status"], "sockets": sockets, "jobs": jobs,
+        "p99_ms": round(percentile(every, 99) * 1000, 1), "statuses": results["status"],
+        "fake_provider": fake or "none",
+        "live_messages": {"sockets": sockets["open"], "failed": sockets["failed"], "messages": sockets["messages"],
+                          "per_second": round(sockets["messages"] / elapsed, 2) if elapsed else 0.0},
+        "generate": {"users": len(job_users), "queued": jobs["queued"], "refused": jobs["refused"], "refusals": jobs["refusals"], "first_refusal": jobs.get("said", ""),
+                     "press_to_answer": timings(jobs["answer"])},
+        "plans": {"users": len(plan_users), "approved": plans["approved"], "refused": plans["refused"],
+                  "refusals": plans["refusals"], "first_refusal": plans.get("said", ""), "ended": plans["ended"], "approve_to_end": timings(plans["seconds"])},
+        "canvas": {"users": len(canvas_users), "saved": canvas["saved"], "conflicts": canvas["conflicts"],
+                   "failed": canvas["failed"], "save": timings(canvas["save"])},
+        "jobs": {"all": made["jobs"], "states": made["states"], "still_open_after_drain": still_open,
+                 "queue_wait": timings(made["queue_wait"]), "made_after": timings(made["made"])},
+        "money": made["money"],
         "by_request": {k: {"n": len(v), "p50_ms": round(percentile(v, 50) * 1000, 1),
                            "p95_ms": round(percentile(v, 95) * 1000, 1)} for k, v in sorted(results["requests"].items())},
         "by_page": {k: {"n": len(v), "p50_ms": round(percentile(v, 50) * 1000, 1),
@@ -263,6 +467,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--users", type=int, default=50)
     parser.add_argument("--job-users", type=int, default=5, help="how many of them keep queueing jobs")
+    parser.add_argument("--plan-users", type=int, default=3, help="how many of them run agent plans")
+    parser.add_argument("--canvas-users", type=int, default=3, help="how many of them move frames on a canvas")
+    parser.add_argument("--job-seconds", type=float, default=3, help="seconds the fake provider takes for a job")
+    parser.add_argument("--fail-share", type=float, default=0, help="share of jobs the fake provider fails (0..1)")
+    parser.add_argument("--drain", type=int, default=120, help="seconds to wait at the end for the jobs to end")
+    parser.add_argument("--no-fake", action="store_true", help="no model provider (as before Task 44): no job is made")
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--items", type=int, default=200, help="library items of each user")
     parser.add_argument("--backend", default=str(ROOT / "backend"), help="the backend folder to run (for a before/after)")

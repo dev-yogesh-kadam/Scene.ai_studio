@@ -252,6 +252,8 @@ def queue(request, user, body, module=None):
         facts = _project(request, user, body, settings, own) if op == "html" and body.get("project") else _written(op, body, settings, own)
         if op == "ffmpeg" and placement.clean_board(body.get("board")):   # a finished cut, a deliverable: on the canvas
             settings["board"] = placement.clean_board(body["board"])
+        if op == "ffmpeg" and settings.get("board") == placement.FINAL_VIDEO:
+            _ffmpeg_ending(settings, own.rows)
     elif op in MONTAGE_OPS:
         facts = _montage(op, body, settings, own, size, kind_of)
         if body.get("save_to"):
@@ -284,6 +286,19 @@ def queue(request, user, body, module=None):
     job_id = state.jobs.add(user["id"], name, workflow, settings, facts, settings.get("expected_seconds"), cost, project_id,
                             seconds=seconds, payer=payer, note=({"capture": "Website capture", "html": "Motion graphics"}[op] if cost else ""))
     return {"job": job_id, "name": name, **({"expected": settings["expected_seconds"]} if settings.get("expected_seconds") else {})}
+
+
+def _ffmpeg_ending(settings, rows):
+    """Task 59: an ffmpeg final cut (Final video) that ends on a designed ending keeps it as an assemble cut does:
+    "end_video", "routes" and the item's "details"; the job says where it is fully in (edits._ffmpeg). Best-effort:
+    anything unreadable records nothing and never stops the job."""
+    from .. import agent
+    try:
+        ending = agent.ffmpeg_ending(settings.get("inputs"), rows)
+    except Exception:   # noqa: BLE001 (a row that cannot be read: no ending recorded)
+        return
+    if ending:
+        settings.update(end_video=ending, routes={"title": "", "ending": ending["route"]}, details=[["Ending", ending["route"]]])
 
 
 def film_length(project_dir):

@@ -1,5 +1,5 @@
 // Ask for more (Task 6): a person stopped by their daily or monthly limit in an organization asks its Owner (and, for a
-// Member, its Admins) for more. How much, for today or this month, and an optional note. One waiting request per
+// Creator, its Owner) for more. How much, for today or this month, and an optional note. One waiting request per
 // person and organization: asking again updates it. Studio sends no email, so the request shows only inside Studio.
 // Loaded only when "Ask for more" is pressed.
 
@@ -51,7 +51,7 @@ export function askForMore(stop: LimitStop) {
   );
 }
 
-/** Ask the Owner and Admins for more of a module's (or the project's) credit limit (Task 14). They choose a new limit
+/** Ask the Owner for more of a module's (or the project's) credit limit (Task 14). They choose a new limit
  *  or decline; this limit has no day, so "for today" isn't offered. */
 function AskPlace({ stop, close }: { stop: LimitStop; close: (done?: boolean | null) => void }) {
   const client = useQueryClient();
@@ -67,7 +67,7 @@ function AskPlace({ stop, close }: { stop: LimitStop; close: (done?: boolean | n
       <div>
         <DialogHead title="Asked" onClose={() => close(true)} />
         <p role="status">
-          {`You asked for ${shownCredits(sent.amount)} more credits for ${place}. The Owner and Admins of ${standing?.name ?? 'the organization'} see your request in Studio. You can generate as soon as they raise its limit.`}
+          {`You asked for ${shownCredits(sent.amount)} more credits for ${place}. The Owner of ${standing?.name ?? 'the organization'} sees your request in Studio. You can generate as soon as they raise its limit.`}
         </p>
         <p className="muted small">Studio sends no email: requests show only inside Studio.</p>
         <div className={css('dialog-buttons')}>
@@ -101,7 +101,7 @@ function AskPlace({ stop, close }: { stop: LimitStop; close: (done?: boolean | n
     >
       <DialogHead title="Ask for more" onClose={() => close()} />
       <p className="muted">
-        {`Ask the Owner or an Admin to raise the credit limit of ${place}. A higher limit adds no credits to the organization.`}
+        {`Ask the Owner to raise the credit limit of ${place}. A higher limit adds no credits to the organization.`}
       </p>
       <Field label="How many credits more">
         <input
@@ -154,9 +154,7 @@ function AskForm({ stop, close }: { stop: LimitStop; close: (done?: boolean | nu
       <div>
         <DialogHead title="Asked" onClose={() => close(true)} />
         <p role="status">
-          {`You asked for ${shownCredits(sent.amount)} more credits ${sent.period === 'day' ? 'today' : 'this month'} in ${name}. ${
-            standing?.role === 'admin' ? 'Its Owner' : 'Its Owner and Admins'
-          } see your request in Studio. You'll see your new limit here as soon as they allow it.`}
+          {`You asked for ${shownCredits(sent.amount)} more credits ${sent.period === 'day' ? 'today' : 'this month'} in ${name}. ${'Its Owner'} sees your request in Studio. You'll see your new limit here as soon as they allow it.`}
         </p>
         <p className="muted small">Studio sends no email: requests show only inside Studio.</p>
         <div className={css('dialog-buttons')}>
@@ -190,7 +188,7 @@ function AskForm({ stop, close }: { stop: LimitStop; close: (done?: boolean | nu
     >
       <DialogHead title="Ask for more" onClose={() => close()} />
       <p className="muted">
-        {`Ask ${standing?.role === 'admin' ? 'the Owner' : 'the Owner or an Admin'} of ${name} to raise your limit. A higher limit adds no credits to the organization.`}
+        {`Ask the Owner of ${name} to raise your limit. A higher limit adds no credits to the organization.`}
       </p>
       {has.day && has.month && (
         <fieldset className={'field ' + s.periods}>

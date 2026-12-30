@@ -166,10 +166,57 @@ async def test_one(item, work):
         took = time.monotonic() - began
         if not video.is_file() or not video.stat().st_size:
             return {**out, "status": "fails", "reason": "the render made no video"}
+        # An item that says it works in several frames (the studio's own ad pieces): checked and a still made in each other
+        # frame too, kept as <name>@<w>x<h>.jpg; one that fails or comes out flat there fails.
+        for shape in (item.get("shapes") or []) if item["own"] else []:   # a registry item's shapes are only its own size
+            other = SHAPES.get(shape)
+            if not other or other == (width, height):
+                continue
+            problem = await shape_still(item, work, other, seconds)
+            if problem:
+                return {**out, "status": "fails", "reason": "{}: {}".format(shape, problem)[:600]}
+            out.setdefault("shapes_checked", []).append(shape)
     out["render_seconds"] = round(took, 1)
     out["render_per_second"] = round(max(0.1, took - BASE["seconds"]) / span, 1)
     out["status"] = "slow" if out["render_per_second"] > SLOW else "works"
     return out
+
+
+SHAPES = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
+
+
+async def shape_still(item, work, size, seconds):
+    """An item mounted at another frame's size: staged, checked as a render is, and a still at its end state (90% of its
+    length), kept as <name>@<w>x<h>.jpg. Returns "" or what went wrong."""
+    width, height = size
+    folder = work / "shape"
+    if folder.exists():
+        shutil.rmtree(folder)
+    used = library.use(folder, item["name"], duration=seconds, start=0, width=width, height=height, offered_only=False)
+    (folder / "index.html").write_text(host_page(width, height, seconds, used["mount"]), encoding="utf-8")
+    with tempfile.TemporaryDirectory(dir=work / "tmp", ignore_cleanup_errors=True) as tmp:
+        project = Path(tmp) / "project"
+        shutil.copytree(folder, project)
+        try:
+            approved = motion._stage(project, {}, any_item=True)
+            motion.check_project(project, approved)
+            for page in project.rglob("*.html"):
+                if page.relative_to(project).parts[0] != "lib":
+                    page.write_text(motion.sealed(page.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+            await motion._check(project, None, approved)
+            at = round(seconds * 0.9, 2)
+            shots = Path(tmp) / "stills"
+            await motion._run([motion.node_path(), str(motion.CLI), "snapshot", str(project), "--at", "{:g}".format(at), "--no-end",
+                               "--output", str(shots)], project.parent, timeout=300, scratch=tmp)
+        except motion.MotionError as error:
+            return str(error)
+        stills = sorted(shots.glob("*.png"))
+        if not stills:
+            return "no still was made"
+        save_still(stills[0], "{}@{}x{}".format(item["name"], width, height))
+        if blank(stills[0]):
+            return "the still at {:g} s is one flat colour".format(at)
+    return ""
 
 
 async def baseline(work):
@@ -197,6 +244,8 @@ async def main():
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--kind", default="")
     parser.add_argument("--work", default=str(ROOT / "motion" / ".library-test"))
+    parser.add_argument("--fields", action="store_true", help="only write every tested item's families, fits, needs, "
+                                                               "seconds, shapes and cost in the index (no render)")
     args = parser.parse_args()
     work = Path(args.work)
     (work / "tmp").mkdir(parents=True, exist_ok=True)
@@ -206,6 +255,13 @@ async def main():
         index = {}
     index.setdefault("items", {})
     items = library.catalogue()
+    if args.fields:   # Task 61's fields for items tested before them, by rule (a registry item) or its manifest (an own one)
+        for name, result in index["items"].items():
+            if name in items:
+                result.update(library.fields_of({**items[name], "test": result}))
+        library.INDEX_FILE.write_text(json.dumps(index, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+        print("fields written for {} items".format(len(index["items"])))
+        return
     names = [n for n in sorted(items) if items[n]["kind"] != "example"]
     if args.only:
         names = [n for n in args.only.split(",") if n in items]
@@ -229,6 +285,7 @@ async def main():
         except Exception as error:   # one item's fault never stops the rest
             result = {"status": "fails", "reason": "{}: {}".format(type(error).__name__, str(error)[:400])}
         result.update(files=digest, harness=HARNESS, kind=item["kind"], tested="{:.0f} s".format(time.monotonic() - began))
+        result.update(library.fields_of({**item, "test": result}))   # families, fits, needs, seconds, shapes, cost (Task 61)
         if item["brand"]:
             result["look_of"] = item["brand"]
         index["items"][name] = result

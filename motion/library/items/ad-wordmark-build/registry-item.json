@@ -1,0 +1,28 @@
+{
+  "name": "ad-wordmark-build",
+  "type": "hyperframes:component",
+  "title": "Wordmark Build",
+  "description": "Logo: the name is built letter by letter from its own shapes (each letter rises as an outline, then fills from the bottom), then an optional line rises under it; an optional logo picture wipes in above. Slots: plate (a shot or a picture), logo (a logo picture, optional).",
+  "tags": ["ad", "logo", "wordmark", "type", "letters", "outline", "mask", "build", "end card", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["logo"],
+  "fits": ["any"],
+  "needs": ["words", "a logo", "a video plate"],
+  "seconds": [2.5, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "name", "type": "string", "label": "The name (the wordmark)", "default": "AUREL"},
+    {"id": "line", "type": "string", "label": "Line under the name (blank hides it)", "default": "Made in small batches"},
+    {"id": "font", "type": "enum", "label": "Typeface", "default": "Fraunces", "options": ["Fraunces", "Playfair Display", "DM Serif Display", "Bebas Neue", "Montserrat", "Syne"]},
+    {"id": "ink", "type": "color", "label": "Colour of the letters", "default": "#f3ede2"},
+    {"id": "accent", "type": "color", "label": "Colour of the outline", "default": "#c8a36a"},
+    {"id": "ground", "type": "color", "label": "Ground when there is no plate", "default": "#1e2a2c"},
+    {"id": "case", "type": "enum", "label": "Letter case", "default": "upper", "options": ["as typed", "upper"]},
+    {"id": "stagger", "type": "number", "label": "Time between letters (s)", "default": 0.09, "min": 0.02, "max": 0.3},
+    {"id": "at", "type": "number", "label": "When the build starts (s)", "default": 0.2, "min": 0, "max": 4}
+  ],
+  "files": [
+    {"path": "ad-wordmark-build.html", "target": "compositions/ad/ad-wordmark-build.html", "type": "hyperframes:composition"}
+  ]
+}

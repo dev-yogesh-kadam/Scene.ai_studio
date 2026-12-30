@@ -1,5 +1,5 @@
 """Asking for more, and usage (Task 6: 2-video-links-and-organizations.md Part 4): a person stopped by a limit asks for
-more; the Owner (and for a Member, the Admins) allow it until the day or month ends, change the limit for good, or
+more; the Owner (Task 32: the Owner only) allows it until the day or month ends, change the limit for good, or
 decline. Approving raises only a limit. The usage page counts as the limits do. Migration 0041."""
 
 import threading
@@ -64,39 +64,40 @@ def member_row(client, ref, who):
 
 
 def test_who_may_see_and_decide_each_request(client):
-    north, south, film = team(client)
+    north, south, film = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=100, admin_day=200)
     register(client, **FRED, org=False)
     as_(client, ADMIN)
-    put_in_org(client, north, FRED, role="admin")   # a second Admin
+    put_in_org(client, north, FRED, role="manager")   # a second Manager (Bob is one too)
 
     made = ask(client, north, CAT, note="The trailer needs two more shots.")
     assert made.status_code == 200, made.text
     cat_request = made.json()["mine"]
     assert (cat_request["state"], cat_request["amount"], cat_request["period"]) == ("waiting", 100, "day")
-    # a Member's request goes to the Admins and the Owner
-    for decider in (ADMIN, BOB, FRED):
-        found = requests_of(client, north, decider).json()["waiting"]
-        assert [r["id"] for r in found] == [cat_request["id"]], decider
-        assert found[0]["note"] == "The trailer needs two more shots." and found[0]["name"] == "Cat"
-        assert count(client, north, decider) == 1
+    # a Creator's request goes to the Owner only (Task 32: Managers decide no requests)
+    found = requests_of(client, north, ADMIN).json()["waiting"]
+    assert [r["id"] for r in found] == [cat_request["id"]]
+    assert found[0]["note"] == "The trailer needs two more shots." and found[0]["name"] == "Cat"
+    assert count(client, north, ADMIN) == 1
+    for manager in (BOB, FRED):
+        assert requests_of(client, north, manager).json()["waiting"] == [] and count(client, north, manager) == 0
     assert requests_of(client, north, CAT).json() == {"waiting": [], "mine": cat_request, "mine_places": []}   # her own only, never to decide (Task 14: module requests apart)
     assert count(client, north, CAT) == 0
     for outsider in (EVE, DAN):   # another organization's people, and someone in none, see nothing
         assert requests_of(client, north, outsider).status_code == 404
         assert ask(client, north, outsider).status_code == 404
         assert decide(client, north, outsider, cat_request["id"]).status_code == 404
-    # an Admin's request goes to the Owner only
+    # a Manager's request goes to the Owner only
     bob_request = ask(client, north, BOB).json()["mine"]
     assert [r["id"] for r in requests_of(client, north, ADMIN).json()["waiting"]] == [cat_request["id"], bob_request["id"]]
-    assert [r["id"] for r in requests_of(client, north, FRED).json()["waiting"]] == [cat_request["id"]]
-    assert count(client, north, ADMIN) == 2 and count(client, north, FRED) == 1
-    assert decide(client, north, FRED, bob_request["id"]).status_code == 403          # an Admin can't decide an Admin's
-    assert decide(client, north, CAT, cat_request["id"]).status_code == 403           # a Member decides nothing
+    assert count(client, north, ADMIN) == 2
+    assert decide(client, north, FRED, bob_request["id"]).status_code == 403          # a Manager decides nothing
+    assert decide(client, north, FRED, cat_request["id"]).status_code == 403
+    assert decide(client, north, CAT, cat_request["id"]).status_code == 403           # a Creator decides nothing
     assert decide(client, north, BOB, bob_request["id"]).status_code == 403           # nobody their own
     assert decide(client, south, EVE, cat_request["id"]).status_code == 404           # not South's request
-    assert decide(client, north, BOB, cat_request["id"]).status_code == 200
+    assert decide(client, north, ADMIN, cat_request["id"]).status_code == 200
     assert decide(client, north, ADMIN, bob_request["id"], "decline").status_code == 200
     assert count(client, north, ADMIN) == 0
     with as_everyone():
@@ -105,7 +106,7 @@ def test_who_may_see_and_decide_each_request(client):
 
 
 def test_asking_again_updates_the_one_waiting_request_and_what_can_not_be_asked(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=100)
     first = ask(client, north, CAT, amount=50).json()["mine"]
@@ -128,7 +129,7 @@ def test_asking_again_updates_the_one_waiting_request_and_what_can_not_be_asked(
 
 
 def test_asking_is_limited_in_how_often(client):
-    north, _, _ = team(client)
+    north, _, _ = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=100)
     as_(client, CAT)
@@ -141,7 +142,7 @@ def test_asking_is_limited_in_how_often(client):
 
 
 def test_allowing_for_today_raises_only_the_limit_and_ends_at_midnight(client, monkeypatch):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 1000)
     set_limits(client, north, member_day=100)
@@ -153,7 +154,7 @@ def test_allowing_for_today_raises_only_the_limit_and_ends_at_midnight(client, m
     assert stopped.value.limit == {"period": "day", "org": north, "need": 60, "left": 0}
     request = ask(client, north, CAT, amount=60).json()["mine"]
     before = org_balance(client, north)
-    done = decide(client, north, BOB, request["id"], "allow", amount=80)   # the amount changed before approving
+    done = decide(client, north, ADMIN, request["id"], "allow", amount=80)   # the amount changed before approving
     assert done.status_code == 200, done.text
     assert done.json()["request"]["state"] == "allowed" and done.json()["request"]["granted"] == 80
     assert org_balance(client, north) == before == 900                       # no credit moved
@@ -171,7 +172,7 @@ def test_allowing_for_today_raises_only_the_limit_and_ends_at_midnight(client, m
 
 
 def test_allowing_for_this_month_ends_on_the_first(client, monkeypatch):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 1000)
     set_limits(client, north, member_month=100)
@@ -190,7 +191,7 @@ def test_allowing_for_this_month_ends_on_the_first(client, monkeypatch):
 
 
 def test_changing_the_limit_for_good_and_declining(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=100)
     request = ask(client, north, CAT, amount=40).json()["mine"]
@@ -198,28 +199,28 @@ def test_changing_the_limit_for_good_and_declining(client):
     assert done.status_code == 200 and done.json()["request"]["decision"] == "for_good"
     row = member_row(client, north, CAT)
     assert (row["day_rule"], row["day_limit"], row["day_raise"]) == ("own", 140, None)
-    assert decide(client, north, BOB, request["id"], "decline").status_code == 409   # decided already
+    assert decide(client, north, ADMIN, request["id"], "decline").status_code == 409   # decided already
     second = ask(client, north, CAT, amount=10).json()["mine"]
     assert second["id"] != request["id"]
-    assert decide(client, north, BOB, second["id"], "decline").status_code == 200
+    assert decide(client, north, ADMIN, second["id"], "decline").status_code == 200
     assert member_row(client, north, CAT)["day_limit"] == 140
     mine = requests_of(client, north, CAT).json()["mine"]
-    assert (mine["state"], mine["decision"], mine["decided_by_name"]) == ("declined", "decline", "Bob")
+    assert (mine["state"], mine["decision"], mine["decided_by_name"]) == ("declined", "decline", "Ada")
     assert org_balance(client, north) == 1000
 
 
 def test_a_daily_raise_is_still_stopped_by_the_monthly_limit(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 1000)
     set_limits(client, north, member_day=100, member_month=120)
     cat = payer(client, north, CAT, film)
     credits.charge(cat, 100, "generation")
     request = ask(client, north, CAT, amount=100).json()["mine"]
-    shown = requests_of(client, north, BOB).json()["waiting"][0]
+    shown = requests_of(client, north, ADMIN).json()["waiting"][0]
     assert shown["still_stops"] == ["Their monthly limit would still stop them: 2 credits left this month."]   # Task 8: the words say credits (10 stored units each)
     assert shown["standing"]["left_month"] == 20
-    assert decide(client, north, BOB, request["id"]).status_code == 200
+    assert decide(client, north, ADMIN, request["id"]).status_code == 200
     assert credits.standing(cat.org_id, cat.user_id)["month_limit"] == 120   # the monthly limit is not raised
     with pytest.raises(OverCap) as month:
         credits.charge(cat, 50, "generation")
@@ -228,13 +229,13 @@ def test_a_daily_raise_is_still_stopped_by_the_monthly_limit(client):
 
 
 def test_two_decisions_at_once_decide_it_once(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=100)
     request = ask(client, north, CAT, amount=50).json()["mine"]
     state = client.app.state
-    org = {"id": org_row(client, north)["id"], "role": "admin", "name": "North Films"}
-    deciders = [{"id": user_id(client, ADMIN["email"])}, {"id": user_id(client, BOB["email"])}] * 4
+    org = {"id": org_row(client, north)["id"], "role": "owner", "name": "North Films"}
+    deciders = [{"id": user_id(client, ADMIN["email"])}] * 8
     done, refused = [], []
 
     def one(who):
@@ -253,14 +254,14 @@ def test_two_decisions_at_once_decide_it_once(client):
 
 
 def test_a_role_lost_since_and_a_person_who_left(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=100)
     request = ask(client, north, CAT).json()["mine"]
-    put_in_org(client, north, BOB, role="member")                            # Bob is no longer an Admin
+    put_in_org(client, north, BOB, role="member")                            # a Creator decides nothing
     assert decide(client, north, BOB, request["id"]).status_code == 403
-    put_in_org(client, north, CAT, role="admin")                             # Cat became an Admin: only the Owner decides
-    put_in_org(client, north, BOB, role="admin")
+    put_in_org(client, north, CAT, role="manager")                           # nor a Manager (Task 32): only the Owner
+    put_in_org(client, north, BOB, role="manager")
     assert decide(client, north, BOB, request["id"]).status_code == 403
     as_(client, ADMIN)
     assert client.delete("/api/orgs/{}/members/{}".format(north, user_id(client, CAT["email"]))).status_code == 200
@@ -271,7 +272,7 @@ def test_a_role_lost_since_and_a_person_who_left(client):
 
 
 def test_handing_over_ends_the_new_owners_waiting_request(client):
-    north, _, _ = team(client)
+    north, _, _ = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, admin_day=100)
     request = ask(client, north, BOB).json()["mine"]
@@ -282,7 +283,7 @@ def test_handing_over_ends_the_new_owners_waiting_request(client):
 
 
 def test_no_asking_in_an_organization_switched_off(client):
-    north, _, _ = team(client)
+    north, _, _ = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=100)
     with as_everyone():
@@ -292,7 +293,7 @@ def test_no_asking_in_an_organization_switched_off(client):
 
 
 def test_a_request_gone_while_deciding_is_404_not_a_crash(client, monkeypatch):
-    north, _, _ = team(client)
+    north, _, _ = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=100)
     request = ask(client, north, CAT).json()["mine"]
@@ -319,7 +320,7 @@ def test_an_agent_turn_stopped_by_a_limit_says_which(client):
 
 
 def test_a_plan_approval_stopped_by_a_limit_says_which(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=0)
     as_(client, CAT)
@@ -333,7 +334,7 @@ def test_a_plan_approval_stopped_by_a_limit_says_which(client):
 
 
 def test_a_limit_stop_says_which_limit_for_ask_for_more(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 1000)
     set_limits(client, north, member_day=0)
     as_(client, CAT)
@@ -353,7 +354,7 @@ def test_a_limit_stop_says_which_limit_for_ask_for_more(client):
 
 
 def test_usage_equals_the_limit_counters_with_refunds(client, monkeypatch):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 5000)
     monkeypatch.setattr(credits_module, "clock", lambda: at("2026-12-20 06:00"))
@@ -392,7 +393,7 @@ def test_usage_equals_the_limit_counters_with_refunds(client, monkeypatch):
 
 
 def test_usage_names_models_never_workflows(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     grant(client, north, 2000)
     as_(client, CAT)
     made = client.post("/api/motion/render", json={"template": "title_card", "values": {"title": "Hi"}, "project_id": film})
@@ -404,7 +405,7 @@ def test_usage_names_models_never_workflows(client):
 
 
 def test_the_low_balance_warning_follows_the_last_top_up(client):
-    north, _, film = team(client)
+    north, _, film = team(client, admin=False)
     credits = client.app.state.credits
     grant(client, north, 1000)
     cat = payer(client, north, CAT, film)

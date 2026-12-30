@@ -57,6 +57,15 @@ export function runSql(statement: string, values: unknown[] = []): unknown[][] {
   return JSON.parse(done.stdout.trim() || '[]') as unknown[][];
 }
 
+/** The tests' fake model provider (backend/tests/fake_studio.py, kind test_models) switched off or on again, for a
+ *  file that sets up a provider world of its own (its own fake ComfyUI / paid providers) and reads the model lists:
+ *  its models are then the only ones offered. The studio reads the providers again within 5 s (workflows.FRESH): on
+ *  again, it waits that long, so the next file (which may make a picture at once) finds the models back. */
+export async function testModels(on: boolean) {
+  runSql("UPDATE providers SET active = %s WHERE kind = 'test_models'", [on ? 1 : 0]);
+  if (on) await new Promise((done) => setTimeout(done, 6_000));
+}
+
 /** Put a person in the organization of another, as a Member (since 0039 someone outside a project's organization is
  *  a guest there: a viewer at most). `ownerEmail`: someone in it (its first organization). */
 export function joinOrgOf(ownerEmail: string, email: string) {
@@ -65,6 +74,17 @@ export function joinOrgOf(ownerEmail: string, email: string) {
       "SELECT m.org_id, p.id, 'member', now() FROM organization_members m JOIN users o ON o.id = m.user_id " +
       'JOIN users p ON p.email = %s WHERE o.email = %s ORDER BY m.joined LIMIT 1 ON CONFLICT DO NOTHING',
     [email, ownerEmail],
+  );
+}
+
+/** Task 33: someone made the first result in an organization (organizations.started, as jobs.py sets it when a job
+ *  records one): by its ref, or the first organization of the person with this email. */
+export function startOrg(refOrEmail: string) {
+  runSql(
+    'UPDATE organizations SET started = now() WHERE started IS NULL AND (ref = %s OR id = ' +
+      '(SELECT m.org_id FROM organization_members m JOIN users u ON u.id = m.user_id WHERE u.email = %s ' +
+      'ORDER BY m.joined LIMIT 1))',
+    [refOrEmail, refOrEmail],
   );
 }
 
@@ -179,4 +199,15 @@ export function forgetSound(itemId: number) {
     env: { ...process.env, E2E_DATABASE_URL: url },
   });
   if (done.status !== 0) throw new Error(`Could not change the item: ${done.stderr || done.stdout}`);
+}
+
+/** Put someone in a project's people list straight in the database, as people from outside its organization were
+ *  added before Task 33 (part 4): since then a project's Add puts in only people of its organization; those added
+ *  before keep their place (a guest: a Viewer at most). */
+export function addGuest(projectId: number, email: string, role = 'viewer') {
+  runSql(
+    'INSERT INTO project_members (project_id, user_id, role, created) SELECT %s, id, %s, now() ' +
+      'FROM users WHERE email = %s ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role',
+    [projectId, role, email.toLowerCase()],
+  );
 }

@@ -92,7 +92,22 @@ export type Spot = {
   kept?: boolean; // its own place (or its stack's) is in the marks: it can be put back
   z?: number; // a free frame's place in the pile: the one moved last on top
   name?: string; // a free frame's label: its shot's name and take, as it no longer stands beside them
+  newer?: number; // the approved take of a stack (Task 57): how many takes of its shot came after it
+  approvedTakes?: number; // on an approved take, when more than one of its stack is approved (its stack changed since)
 };
+
+/** The approved take of a stack that counts (approval.winner_first on the server): the latest approved, then the
+ *  higher id. `approvedAt`: when a key was approved, -1 when it isn't. */
+export function winnerOf(members: Key[], approvedAt: (key: Key) => number) {
+  let best: Key | undefined;
+  for (const key of members) {
+    const at = approvedAt(key);
+    if (at < 0) continue;
+    const was = best === undefined ? -1 : approvedAt(best);
+    if (best === undefined || at > was || (at === was && Number(key) > Number(best))) best = key;
+  }
+  return best;
+}
 
 export type Band = { row: Row; y: number; h: number };
 
@@ -173,11 +188,38 @@ export function rowName(rows: Row[], row: Row, plain = false) {
   return `Shot ${top + rows.filter((r) => !r.shot).indexOf(row) + 1}`;
 }
 
+/** rowName(rows, row) for the rows of `rows`, each name worked out once: the highest shot number and each unnumbered
+ *  row's place among the unnumbered ones are found once for all rows, not again for every row (arrange() names them
+ *  all). The same names as rowName gives. */
+export function rowNamer(rows: Row[]) {
+  let top: number | null = null;
+  let unnumbered: Map<Row, number> | null = null;
+  return (row: Row) => {
+    if (row.name) return row.name;
+    if (row.shot) return `Shot ${row.shot}`;
+    top ??= Math.max(0, ...rows.filter((r) => r.shot).map((r) => r.shot ?? 0));
+    if (!unnumbered) {
+      unnumbered = new Map();
+      let i = 0;
+      for (const r of rows) {
+        if (r.shot) continue;
+        if (!unnumbered.has(r)) unnumbered.set(r, i); // indexOf: the first place it is at
+        i++;
+      }
+    }
+    return `Shot ${top + (unnumbered.get(row) ?? -1) + 1}`;
+  };
+}
+
 /** A stack's members put in the order they are drawn: the one on top first. The newest is on top unless the user
- *  switched to another take since the last one came. */
-export function stacked(layout: Layout, key: string, members: Key[]) {
+ *  switched to another take since the last one came, or one is approved (Task 57): the approved take stays on top
+ *  when a new take arrives (the user may still look at another by switching to it). */
+export function stacked(layout: Layout, key: string, members: Key[], approvedAt?: (key: Key) => number) {
   const pick = layout.picks[key];
-  const top = pick && pick.count === members.length && members.includes(pick.key) ? pick.key : members[0];
+  const top =
+    pick && pick.count === members.length && members.includes(pick.key)
+      ? pick.key
+      : ((approvedAt && winnerOf(members, approvedAt)) ?? members[0]);
   return [top, ...members.filter((k) => k !== top)];
 }
 

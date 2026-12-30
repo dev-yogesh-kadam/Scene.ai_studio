@@ -84,6 +84,7 @@ type Props = {
   camera: Camera;
   arranged: Arranged;
   items: Item[];
+  byId: Map<number, Item>; // the items by id (the first of an id, as items.find gives)
   selected: Set<Key>;
   spotlight: { id: number; n: number };
   agentJobs: Set<string>;
@@ -110,6 +111,7 @@ type Props = {
   onFiles: (files: File[]) => void;
   onDropping: (over: boolean) => void;
   overlay?: ReactNode; // drawn on top of the world, moving with it: the selection's bar (Selection.tsx)
+  dimmed?: Set<number>; // the items the state filter leaves out (Task 57): drawn faint where they are
 };
 
 /** The part of the world drawn: what is in view and most of a screen around it, out to whole tiles, so the frames are
@@ -126,6 +128,29 @@ function useDrawn(camera: Camera) {
   });
   const [x, y, right, bottom] = key.split(':').map(Number);
   return { x, y, right, bottom };
+}
+
+/** The places on the canvas by the tiles they are on, and the order the frames are drawn in (the spots' order, and the
+ *  items' for the library's frames: the one drawn later is on top), so a redraw goes over the places in view only. */
+function tilesOf(spots: Map<Key, Spot>, items: Item[]) {
+  const tiles = new Map<string, Key[]>();
+  const order = new Map<Key, number>();
+  let n = 0;
+  for (const [key, spot] of spots) {
+    order.set(key, n++);
+    const right = Math.floor((spot.x + FRAME) / TILE);
+    const bottom = Math.floor((spot.y + spot.h + SLATE) / TILE);
+    for (let tx = Math.floor(spot.x / TILE); tx <= right; tx++)
+      for (let ty = Math.floor(spot.y / TILE); ty <= bottom; ty++) {
+        const at = tx + ':' + ty;
+        const list = tiles.get(at);
+        if (list) list.push(key);
+        else tiles.set(at, [key]);
+      }
+  }
+  const itemOrder = new Map<Key, number>();
+  items.forEach((item, i) => itemOrder.has(item.id) || itemOrder.set(item.id, i));
+  return { tiles, order, itemOrder };
 }
 
 /** Frames let go. Over a shot, or the line between two (a new shot there): the frames that can be in a shot join it at
@@ -177,7 +202,7 @@ function drop(now: Props, all: Key[], grabbed: Key, at: Drag) {
 /** A frame clicked (or tapped) without moving: while a panel asks for a frame ("From canvas") it gets this one; an
  *  earlier take of a stack goes on top. Otherwise it was only selected. */
 function clickFrame(now: Props, id: Key) {
-  const item = typeof id === 'number' ? now.items.find((i) => i.id === id) : undefined;
+  const item = typeof id === 'number' ? now.byId.get(id) : undefined;
   if (item && now.onClickFrame(item)) return;
   const held = now.arranged.spots.get(id);
   if (held?.depth && held.stack) now.onPickTake(held.stack, id);
@@ -442,6 +467,31 @@ export const Board = memo(function Board(props: Props) {
   const { spots, bands, cards, onBoard, jobs, layout } = arranged;
   const atOf = (id: Key, spot: { x: number; y: number }) =>
     drag && drag.ids.includes(id) ? { x: spot.x + drag.ddx, y: spot.y + drag.ddy } : spot;
+  // the places in view (by their tiles, worked out once for each layout) and the frames held: selected, dragged or
+  // shown with a ring. Drawn in the order they always were.
+  const tiles = useMemo(() => tilesOf(spots, items), [spots, items]);
+  const inView = new Set<Key>();
+  const [left, top, right, bottom] = [seen.x, seen.y, seen.right, seen.bottom].map((n) => Math.floor(n / TILE));
+  if (Number.isFinite(left + top + right + bottom) && (right - left + 1) * (bottom - top + 1) < spots.size) {
+    for (let tx = left; tx <= right; tx++)
+      for (let ty = top; ty <= bottom; ty++) for (const key of tiles.tiles.get(tx + ':' + ty) ?? []) inView.add(key);
+  } else for (const key of spots.keys()) inView.add(key);
+  for (const key of selected) inView.add(key);
+  for (const key of drag?.ids ?? []) inView.add(key);
+  inView.add(spotlight.id);
+  const shownKeys = [...inView].filter((key) => spots.has(key));
+  const files = shownKeys
+    .filter(
+      (key) =>
+        String(key).startsWith('kit:') &&
+        spots.get(key)!.entry &&
+        (near(spots.get(key)!) || selected.has(key) || drag?.ids.includes(key)),
+    )
+    .sort((a, b) => tiles.order.get(a)! - tiles.order.get(b)!);
+  const frames = shownKeys
+    .filter((key) => typeof key === 'number' && tiles.itemOrder.has(key))
+    .sort((a, b) => tiles.itemOrder.get(a)! - tiles.itemOrder.get(b)!)
+    .map((key) => items[tiles.itemOrder.get(key)!]);
   return (
     <div
       ref={stage}
@@ -484,14 +534,9 @@ export const Board = memo(function Board(props: Props) {
           />
         </div>
         <div>
-          {[...spots.entries()]
-            .filter(
-              ([key, spot]) =>
-                String(key).startsWith('kit:') &&
-                spot.entry &&
-                (near(spot) || selected.has(key) || drag?.ids.includes(key)),
-            )
-            .map(([key, spot]) => (
+          {files.map((key) => {
+            const spot = spots.get(key)!;
+            return (
               <FileFrame
                 key={key}
                 id={key}
@@ -504,12 +549,12 @@ export const Board = memo(function Board(props: Props) {
                 dropped={glide.dropped.has(key)}
                 onGrab={grab}
               />
-            ))}
+            );
+          })}
         </div>
         <div>
-          {items.map((item) => {
-            const spot = spots.get(item.id);
-            if (!spot) return null;
+          {frames.map((item) => {
+            const spot = spots.get(item.id)!;
             const held = selected.has(item.id) || drag?.ids.includes(item.id) || spotlight.id === item.id;
             if (!held && !near(spot)) return null;
             return (
@@ -529,6 +574,7 @@ export const Board = memo(function Board(props: Props) {
                 onAttach={props.onAttach}
                 onShare={props.onShare}
                 onPickTake={props.onPickTake}
+                dim={!!props.dimmed?.has(item.id)}
               />
             );
           })}

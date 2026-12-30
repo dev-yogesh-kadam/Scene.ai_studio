@@ -1,0 +1,32 @@
+{
+  "name": "ad-two-line",
+  "type": "hyperframes:component",
+  "title": "Two Line",
+  "description": "Type: a two-line statement, a lighter first line rises in its mask and a heavy second line (accent colour if wanted) lands a beat later with a stronger move, then the pair holds. Slot: plate (a shot or a picture, with a quiet scrim).",
+  "tags": ["ad", "type", "statement", "headline", "two lines", "tagline", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["type"],
+  "fits": ["any"],
+  "needs": ["words"],
+  "seconds": [2.5, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "first", "type": "string", "label": "First line (lighter, smaller)", "default": "The first cold one of the season"},
+    {"id": "second", "type": "string", "label": "Second line (heavy, larger)", "default": "Clear. Crisp. Now."},
+    {"id": "font_first", "type": "enum", "label": "Font of the first line", "default": "Inter", "options": ["Inter", "Montserrat", "Space Grotesk", "Fraunces", "Playfair Display"]},
+    {"id": "font_second", "type": "enum", "label": "Font of the second line", "default": "Archivo Black", "options": ["Archivo Black", "Bebas Neue", "Montserrat", "Syne", "DM Serif Display"]},
+    {"id": "ink", "type": "color", "label": "Colour of the words", "default": "#f5f3ee"},
+    {"id": "accent", "type": "color", "label": "Accent colour", "default": "#ffb547"},
+    {"id": "accent_second", "type": "boolean", "label": "Second line in the accent colour", "default": true},
+    {"id": "ground", "type": "color", "label": "Ground when there is no plate", "default": "#1f2a33"},
+    {"id": "align", "type": "enum", "label": "Alignment", "default": "left", "options": ["left", "center"]},
+    {"id": "place", "type": "enum", "label": "Where the words sit", "default": "bottom", "options": ["top", "middle", "bottom"]},
+    {"id": "scrim", "type": "number", "label": "Scrim strength (0 to 0.8)", "default": 0.5, "min": 0, "max": 0.8},
+    {"id": "at", "type": "number", "label": "When the first line starts (s)", "default": 0.25, "min": 0, "max": 4},
+    {"id": "gap", "type": "number", "label": "Beat before the second line (s)", "default": 0.35, "min": 0.1, "max": 1.5}
+  ],
+  "files": [
+    {"path": "ad-two-line.html", "target": "compositions/ad/ad-two-line.html", "type": "hyperframes:composition"}
+  ]
+}

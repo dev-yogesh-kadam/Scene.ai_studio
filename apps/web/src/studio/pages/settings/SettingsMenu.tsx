@@ -1,25 +1,22 @@
-// The settings pages' one side menu (Task 15), around each of them (/settings, /settings/organization, /settings/plan,
-// /settings/team), in two groups: Organization (its settings, Manage team, Plan and credits) and Account (what the
-// account menu had before). On a phone it folds up under one button. Only entries Studio has: nothing empty.
+// The settings pages' one side menu (Task 15), around each of them (/settings, /settings/organization, /settings/team,
+// /settings/analytics, /settings/plan), in two groups: Organization (the pages the person's role sees there, Task 35)
+// and Account. On a phone it folds up under one button. Only entries Studio has: nothing empty.
 
 import { useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { Icon, type IconName } from '../../../common/components/Icon/Icon';
-import { ORG_LINKS } from '../../orgs';
-import { useUser } from '../../session';
+import { useOrgLinks } from '../../orgs';
 import s from './SettingsMenu.module.css';
 
 type Entry = readonly [to: string, label: string, icon: IconName];
 
 export default function SettingsMenu() {
-  const user = useUser();
   const { pathname, hash } = useLocation();
   const [open, setOpen] = useState(false);
+  const orgLinks = useOrgLinks();
   const account: Entry[] = [['/settings', 'Settings', 'sliders']];
-  // Studio accounts (was Manage team) are the Studio admin's, as in the account menu
-  if (user.role === 'admin' && !user.viewing) account.push(['/settings/team', 'Studio accounts', 'people']);
   const groups: [string, readonly Entry[]][] = [
-    ['Organization', ORG_LINKS],
+    ...(orgLinks.length ? [['Organization', orgLinks] as [string, readonly Entry[]]] : []),
     ['Account', account],
   ];
   const here = (to: string) => {

@@ -1,14 +1,17 @@
 // The Home page: the best work, picked here, that every user sees under "Made on Scene.ai" (backend/scene/showcase.py).
 // Sections of the admin's naming (Shorts & Reels, Microdrama, Ads…) are the tabs over it; the order here is its order.
+// Task 35A fix 14: the Site media section's Home tab, filled by Upload only (the user's decision: "Add from library"
+// is gone). Items chosen from users' work before keep showing until removed. While it is empty, people see their own
+// latest work there.
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../../../common/api';
 import { Segmented } from '../../../common/components/Segmented';
 import { useConsole, useSection } from '../shared/context';
 import { Loaded, failed, sure } from '../shared/ui';
 import { ItemCard } from './ItemCard';
-import { PickDialog } from './PickDialog';
-import { BASE, moved, type Data, type ShowItem } from './showcaseData';
+import { BASE, moved, uploadShowcase, type Data, type ShowItem } from './showcaseData';
+import { ACCEPT, RULES, problemOf } from '../sitemedia/siteMediaData';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
@@ -94,11 +97,32 @@ function Sections({ data, save }: { data: Data; save: (sections: string[]) => vo
   );
 }
 
+type Sending = { name: string; share: number; converting: boolean };
+
 export default function Showcase() {
-  const { refresh } = useConsole();
+  const { user, refresh } = useConsole();
   const [section, setSection] = useState('');
-  const [picking, setPicking] = useState(false);
+  const [sending, setSending] = useState<Sending | null>(null);
+  const [problem, setProblem] = useState('');
+  const picker = useRef<HTMLInputElement>(null);
   const query = useSection('showcase', ['list'], () => api<Data>(BASE));
+  const studio = `${window.location.protocol}//${window.location.hostname}:${user.studio.port}`;
+  // An upload goes into the section shown (none under All), at the end
+  const send = (file: File) => {
+    const refused = problemOf(file);
+    setProblem(refused);
+    if (refused) return;
+    setSending({ name: file.name, share: 0, converting: false });
+    uploadShowcase(
+      file,
+      section,
+      (share) => setSending((was) => was && { ...was, share }),
+      () => setSending((was) => was && { ...was, share: 1, converting: true }),
+    )
+      .then(refresh)
+      .catch((e: Error) => setProblem(e.message))
+      .finally(() => setSending(null));
+  };
   return (
     <Loaded query={query}>
       {(data) => {
@@ -120,9 +144,15 @@ export default function Showcase() {
         const shown = data.items.filter((i) => !section || i.section === section);
         return (
           <>
-            <p className="muted" style={{ margin: '0 0 14px' }}>
-              Every user sees this work on their Home page, under &quot;Made on Scene.ai&quot;. The file is copied when
-              you add it, so it stays even if its owner deletes it. The owner&apos;s name is never shown.
+            <div className={css('card-head')} style={{ marginTop: 18 }}>
+              <h2>Home · Made on Scene.ai</h2>
+              <a className="btn small" href={`${studio}/home`} target="_blank" rel="noopener">
+                Preview
+              </a>
+            </div>
+            <p className="muted small" data-testid="showcase-shows" style={{ margin: '0 0 14px' }}>
+              Shows on: Home, under &quot;Made on Scene.ai&quot;, for everyone signed in, in these sections. Filled by
+              upload only. While it is empty, people see their own latest work there. {RULES}
             </p>
             <Sections data={data} save={(sections) => save(sections, data.items)} />
             <div className={css('toolbar')} style={{ marginTop: 16 }}>
@@ -137,12 +167,49 @@ export default function Showcase() {
               <span className={css('muted small push')}>{`${data.items.length} of ${data.limit}`}</span>
               <button
                 className="btn primary small"
-                disabled={data.items.length >= data.limit}
-                onClick={() => setPicking(true)}
+                disabled={data.items.length >= data.limit || !!sending}
+                title={
+                  section
+                    ? `Uploads go into ${section}`
+                    : 'Uploads go under All; choose a section first to put it in one'
+                }
+                onClick={() => picker.current?.click()}
               >
-                Add from library
+                Upload
               </button>
+              <input
+                ref={picker}
+                type="file"
+                hidden
+                accept={ACCEPT}
+                aria-label="Upload to Made on Scene.ai"
+                tabIndex={-1}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) send(file);
+                }}
+              />
             </div>
+            {sending && (
+              <div className="row" role="status" style={{ margin: '8px 0' }}>
+                <span className="small">
+                  {sending.converting
+                    ? `Converting ${sending.name}…`
+                    : `Uploading ${sending.name} · ${Math.round(sending.share * 100)}%`}
+                </span>
+                {sending.converting ? (
+                  <progress aria-label="Converting" />
+                ) : (
+                  <progress aria-label="Uploaded" max={1} value={sending.share} />
+                )}
+              </div>
+            )}
+            {problem && (
+              <p className="error small" role="alert">
+                {problem}
+              </p>
+            )}
             {shown.length ? (
               <div className={css('showcase-grid')}>
                 {shown.map((item) => {
@@ -170,18 +237,8 @@ export default function Showcase() {
               <div className={css('empty')}>
                 {data.items.length
                   ? 'Nothing in this section yet.'
-                  : 'Nothing on the Home page yet: users see their own latest work there. Add the best from the library.'}
+                  : 'Nothing here yet: people see their own latest work there. Upload the best to show everyone.'}
               </div>
-            )}
-            {picking && (
-              <PickDialog
-                data={data}
-                section={section}
-                onClose={(changed) => {
-                  setPicking(false);
-                  if (changed) void refresh();
-                }}
-              />
             )}
           </>
         );

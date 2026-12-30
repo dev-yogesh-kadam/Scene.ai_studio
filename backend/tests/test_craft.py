@@ -28,14 +28,18 @@ def test_presets_are_found_by_words_and_category_and_say_what_they_clash_with():
 def test_the_agent_looks_up_presets_and_loads_a_skill_from_the_catalogue(client, monkeypatch):
     register(client)
     seen = hosted(monkeypatch, client, {"tool": "preset_search", "query": "push in"},
-                  {"tool": "read_skill", "op": "camera-coverage", "query": "0"},
+                  {"tool": "read_skill", "op": "image-set", "query": "0"},
                   {"tool": "finish", "reply": "ok", "steps": []})
-    client.post("/api/agent/plan", json={"instruction": "hello there, with camera-coverage"})   # the user names the skill
+    client.post("/api/agent/plan", json={"instruction": "hello there, with the image set skill"})   # the user names the skill
     told = [m["content"] for m in seen[-1] if m["role"] == "user"]
     asked = "\n".join(m["content"] for m in seen[0])
-    assert "camera-coverage (craft" in asked and "Presets:" in asked   # the catalogue (craft skills marked) and the rules went with it
+    assert "- image-set:" in asked and "Presets:" in asked   # the catalogue and the rules went with it
+    # Task 37A: no craft skill or note offered as a skill to load; Task 37B: with no skill in use only the finishing
+    # craft skills' descriptions are with the agent, never a film stage's (shot-planner) or a scene note
+    assert "- shot-planner" not in asked and "- scene-horror" not in asked and "- captions (Craft Captions): Use when" in asked
     assert any('"id": "push-in"' in t for t in told)
-    assert any("Study the subject first" in t for t in told)            # the whole skill, loaded
+    opening = next(line for line in skills.find("image-set")["text"].splitlines() if len(line) > 60)
+    assert any(opening in t for t in told)            # the whole skill, loaded
 
 
 def test_a_steps_check_goes_with_it_and_its_review_reads_it(client, monkeypatch):
@@ -73,26 +77,20 @@ def test_a_deep_look_studies_a_picture_and_keeps_its_facts(client, monkeypatch, 
 
 
 def test_craft_skills_are_never_picked_by_their_words_alone():
-    # a craft skill is loaded by a skill that calls for it, or named with /<id>; its words alone do not pick it. The
-    # director is the one that comes on its own, and only for multi-shot story work (skills.wants_directing)
-    assert "camera-coverage" not in [s["id"] for s in skills.pick("give me different angles of this cafe")]
-    assert [s.get("auto") for s in skills.pick("direct this script for me") if s["id"] == "shot-planner"] == [True]
-    assert "sound-pass" not in [s["id"] for s in skills.pick("add background music to it")]
+    # a craft skill is loaded by a skill in use that lists it in "uses" (Task 37A), or by the Studio admin with /<id>;
+    # its words alone never pick it, and the director no longer comes on its own (Studio's shot-planner has no "auto")
+    assert skills.pick("give me different angles of this cafe") == []
+    assert skills.pick("direct this script for me") == []
+    assert skills.pick("add background music to it") == []
 
 
-def test_the_director_comes_on_its_own_for_multi_shot_story_work_only():
-    def directs(said, history=()):
-        return "shot-planner" in [s["id"] for s in skills.pick(said, history)]
+def test_the_director_comes_only_through_script_to_video_or_by_name():
+    # Task 37A: Studio's shot-planner has no "auto: story" (the old director came on its own for multi-shot story
+    # work); Script to Video loads it at stage 5 (its "uses"), and only the Studio admin may name it
     for said in ("a short film: two brothers fix their father's boat", "plan the shots of this scene: she enters, argues and leaves",
-                 "a music video for my song about the monsoon", "turn this story into scenes", "write me a three minute drama"):
-        assert directs(said), said
-    for said in ("a single shot of a cat on a windowsill", "make a 5 second video of a dog running", "trim this film to 10 seconds",
-                 "a kinetic typography video of our story", "make a logo reveal for our brand film", "a picture of a dragon",
-                 "I always make short films for clients", "hello, what can you do?", "split the movie in three"):
-        assert not directs(said), said
-    # a short follow-up is read with the message before it
-    assert directs("yes, portrait", [{"instruction": "a short film about a lighthouse keeper", "reply": "Which shape?"}])
-    # a user who names the director gets it as theirs, not as the studio's own; a long skill named is the whole procedure
+                 "turn this story into scenes", "write me a three minute drama"):
+        assert "shot-planner" not in [s["id"] for s in skills.pick(said)], said
+    assert not any(s.get("loads_for") for s in skills.load())
+    assert "shot-planner" in skills.find("story-to-screen")["uses"]
     assert [s.get("auto") for s in skills.pick("a short film about rain", force=["shot-planner"])] == [None]
-    assert [s["id"] for s in skills.pick("angles please", force=["camera-coverage"])][0] == "camera-coverage"
-    assert all(s["craft"] for s in skills.load() if s["id"] in ("shot-planner", "camera-coverage", "callback-frames", "sound-pass"))
+    assert all(s["craft"] for s in skills.load() if s["id"] in ("shot-planner", "director-shots", "callback-frames", "sound-voice"))

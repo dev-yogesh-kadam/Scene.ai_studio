@@ -1,0 +1,171 @@
+<!doctype html>
+<!--
+  Mark Sheen (the studio's own ad piece, Task 61): a mark in metal, crossed by one sheen. The mark is the logo picture
+  (a see-through ground) or, with no logo, the name set as a wordmark. Text gets a metal gradient clipped to its
+  letters; a picture gets a mild grey or sepia treatment per metal plus a brightened copy of itself masked to a
+  moving diagonal band (screen blend). The mark is revealed by a clip from its centre outward while it settles from
+  1.04 to 1; then ONE sheen crosses it; then it holds still.
+
+  Slots: "plate" (a picture or a clip of the film, full bleed; the default is a plain studio ground) and "logo" (a logo
+  picture with a see-through ground; the default is the name set in text).
+  Variables: see data-composition-variables. Timing: IN = sheen_at (never before 0.75 s) + 1.1 s + 0.1 s, then a
+  still HOLD; when the mount is shorter than IN, the whole move shrinks to fit. Seek-safe: one paused timeline tweens
+  every style directly.
+
+  Mount contract: a mountable sub-composition. #root fills the host box (container-type: size), sizes are cq units, so
+  one page works at 16:9, 9:16 and 1:1; the timeline is registered under the literal "ad-mark-sheen".
+-->
+<html
+  lang="en"
+  data-composition-id="ad-mark-sheen"
+  data-composition-duration="4"
+  data-composition-variables='[
+    {"id":"name","type":"string","label":"The name (used when there is no logo)","default":"AUREL"},
+    {"id":"metal","type":"enum","label":"Metal","default":"gold","options":["gold","silver","copper","graphite"]},
+    {"id":"angle","type":"number","label":"Angle of the sheen (degrees)","default":115,"min":60,"max":160},
+    {"id":"sheen_at","type":"number","label":"When the sheen starts (s)","default":1,"min":0.75,"max":6},
+    {"id":"ground","type":"color","label":"Ground when there is no plate","default":"#17181b"},
+    {"id":"font","type":"enum","label":"Typeface of the name","default":"Cormorant Garamond","options":["Cormorant Garamond","Playfair Display","Fraunces","Bebas Neue","Montserrat","Archivo Black"]}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mark Sheen</title>
+  </head>
+  <body>
+    <template>
+      <div id="root" data-composition-id="ad-mark-sheen" data-duration="4" data-fps="30">
+        <style>
+          #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
+            --ams-ground: #17181b; --ams-angle: 115deg; --ams-band: 0;
+            --ams-metal: linear-gradient(180deg, #f6e3a1 0%, #d4a945 38%, #8a6420 52%, #c99a3a 70%, #f1d488 100%);
+            background: var(--ams-ground); }
+          #root *, #root *::before, #root *::after { box-sizing: border-box; }
+          .ams-fonts-1 { font-family: "Cormorant Garamond", serif; }
+          .ams-fonts-2 { font-family: "Playfair Display", serif; }
+          .ams-fonts-3 { font-family: "Fraunces", serif; }
+          .ams-fonts-4 { font-family: "Bebas Neue", sans-serif; }
+          .ams-fonts-5 { font-family: "Montserrat", sans-serif; }
+          .ams-fonts-6 { font-family: "Archivo Black", sans-serif; }
+          .ams-frame, .ams-plate, .ams-scrim, .ams-slot { position: absolute; inset: 0; }
+          .ams-frame { overflow: hidden; }
+          .ams-slot > img, .ams-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .ams-default-plate { position: absolute; inset: 0;
+            background: radial-gradient(80% 70% at 50% 46%, color-mix(in srgb, var(--ams-ground) 88%, #fff) 0%, var(--ams-ground) 72%); }
+          .ams-scrim { display: none;
+            background: radial-gradient(72% 58% at 50% 50%, color-mix(in srgb, var(--ams-ground) 76%, transparent) 0%, color-mix(in srgb, var(--ams-ground) 34%, transparent) 70%, transparent 100%); }
+          .ams-reveal { position: absolute; left: 8cqw; right: 8cqw; top: 50%; height: 40cqmin; margin-top: -20cqmin;
+            padding: 2cqmin; clip-path: inset(30% 50% 30% 50%); }
+          .ams-scale { position: relative; width: 100%; height: 100%; transform-origin: 50% 50%;
+            filter: drop-shadow(0 0.4cqmin 0.9cqmin rgba(0, 0, 0, 0.35)); }
+          .ams-mark, .ams-glint { position: absolute; inset: 0; }
+          .ams-mark > .ams-slot > img, .ams-glint > img { object-fit: contain; }
+          .ams-mark > .ams-slot > img { filter: var(--ams-filter, none); }
+          /* the word box hugs the letters, so the metal gradient spans the letters' own height */
+          .ams-word { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: block; text-align: center;
+            padding: 0.06em 0.1em 0.1em; font-size: 18cqmin; font-weight: 600; line-height: 1.05; letter-spacing: 0.06em; white-space: nowrap; color: transparent;
+            background-image:
+              linear-gradient(var(--ams-angle), transparent 0 42%, rgba(255, 255, 255, 0.85) 50%, transparent 58% 100%),
+              var(--ams-metal);
+            background-size: 300% 300%, 100% 100%; background-repeat: no-repeat;
+            background-position: calc((1 - var(--ams-band)) * 100%) calc((1 - var(--ams-band)) * 100%), 0 0;
+            -webkit-background-clip: text; background-clip: text; }
+          .ams-glint { mix-blend-mode: screen; filter: brightness(2.4) saturate(0.4);
+            -webkit-mask-image: linear-gradient(var(--ams-angle), transparent 0 40%, #000 48% 52%, transparent 60% 100%);
+            mask-image: linear-gradient(var(--ams-angle), transparent 0 40%, #000 48% 52%, transparent 60% 100%);
+            -webkit-mask-size: 300% 300%; mask-size: 300% 300%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+            -webkit-mask-position: calc((1 - var(--ams-band)) * 100%) calc((1 - var(--ams-band)) * 100%);
+            mask-position: calc((1 - var(--ams-band)) * 100%) calc((1 - var(--ams-band)) * 100%); }
+        </style>
+        <div class="ams-frame">
+          <div class="ams-plate">
+            <div class="ams-slot" data-slot="plate">
+              <div class="ams-default-plate"></div>
+            </div>
+          </div>
+          <div class="ams-scrim"></div>
+          <div class="ams-reveal">
+            <div class="ams-scale">
+              <div class="ams-mark">
+                <div class="ams-slot" data-slot="logo">
+                  <div class="ams-word" role="img"></div>
+                </div>
+              </div>
+              <div class="ams-glint" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+        <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+        <script>
+          (function () {
+            "use strict";
+            var ID = "ad-mark-sheen";
+            var root = document.getElementById("root");
+            var V = window.__hyperframes && window.__hyperframes.getVariables ? window.__hyperframes.getVariables() : {};
+            function num(v, d, lo, hi) { var n = Number(v); n = isFinite(n) && v !== "" && v !== null && v !== undefined ? n : d; return Math.max(lo, Math.min(hi, n)); }
+            function colour(v, d) { v = String(v == null ? "" : v).trim(); return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : d; }
+            function words(v, d, max) { v = v == null ? d : String(v).replace(/\s+/g, " ").trim(); return v.slice(0, max); }
+            function pick(v, list, d) { return list.indexOf(v) >= 0 ? v : d; }
+            function media(slot) { var el = slot ? slot.firstElementChild : null; while (el && !/^(IMG|VIDEO|SVG|svg)$/.test(el.tagName)) el = el.nextElementSibling; return el; }
+
+            // each metal: a gradient for letters, a mild filter for a picture
+            var METALS = {
+              gold: ["linear-gradient(180deg, #f6e3a1 0%, #d4a945 38%, #8a6420 52%, #c99a3a 70%, #f1d488 100%)", "grayscale(0.3) sepia(0.45) saturate(1.3)"],
+              silver: ["linear-gradient(180deg, #f4f6f8 0%, #bcc1c8 38%, #6f757d 52%, #a9afb7 70%, #eef1f4 100%)", "grayscale(0.75) brightness(1.08)"],
+              copper: ["linear-gradient(180deg, #f6c7a5 0%, #c97b4e 38%, #7a3c22 52%, #b86a43 70%, #efb08a 100%)", "grayscale(0.2) sepia(0.55) saturate(1.5) hue-rotate(-12deg)"],
+              graphite: ["linear-gradient(180deg, #b4bac2 0%, #6c727a 38%, #33373d 52%, #575d65 70%, #a3a9b1 100%)", "grayscale(0.85) brightness(0.85) contrast(1.1)"]
+            };
+            var metal = pick(V.metal, ["gold", "silver", "copper", "graphite"], "gold");
+            var FONTS = ["Cormorant Garamond", "Playfair Display", "Fraunces", "Bebas Neue", "Montserrat", "Archivo Black"];
+            var font = pick(V.font, FONTS, "Cormorant Garamond");
+            var name = words(V.name, "AUREL", 32) || "AUREL";
+            var angle = num(V.angle, 115, 60, 160);
+            var sheenAt = num(V.sheen_at, 1, 0.75, 6);
+            root.style.setProperty("--ams-ground", colour(V.ground, "#17181b"));
+            root.style.setProperty("--ams-angle", angle + "deg");
+            root.style.setProperty("--ams-metal", METALS[metal][0]);
+            root.style.setProperty("--ams-filter", METALS[metal][1]);
+            if (media(root.querySelector('[data-slot="plate"]'))) root.querySelector(".ams-scrim").style.display = "block";
+
+            var glint = root.querySelector(".ams-glint");
+            var logo = media(root.querySelector('[data-slot="logo"]'));
+            if (logo && logo.tagName !== "VIDEO") {
+              // a picture: the band lights the logo's own pixels (a brightened copy, masked to the moving band)
+              var copy = logo.cloneNode(true);
+              copy.removeAttribute("id");
+              copy.style.position = "absolute"; copy.style.inset = "0"; copy.style.width = "100%"; copy.style.height = "100%";
+              glint.appendChild(copy);
+            } else {
+              glint.style.display = "none";
+              var word = root.querySelector(".ams-word");
+              if (word) {
+                word.textContent = name;
+                word.setAttribute("aria-label", name);
+                word.style.fontFamily = '"' + font + '", ' + (/Bebas|Montserrat|Archivo/.test(font) ? "sans-serif" : "serif");
+                // one line, fitted to 80% of the width (letters about 0.7 em wide with the tracking)
+                word.style.fontSize = "min(18cqmin, " + (80 / (Math.max(1, name.length) * 0.7)).toFixed(2) + "cqw)";
+              }
+            }
+
+            var D = Math.max(0.5, parseFloat(root.getAttribute("data-duration")) || 4);
+            var REVEAL_AT = 0.15, REVEAL = 0.8, SETTLE = 1.1, SHEEN = 1.1;
+            var IN = Math.max(sheenAt + SHEEN, REVEAL_AT + SETTLE) + 0.1;
+            var k = D < IN ? D / IN : 1;   // a short mount: the whole move shrinks to fit, never cut
+            var END = IN * k;
+
+            var reveal = root.querySelector(".ams-reveal");
+            var scaler = root.querySelector(".ams-scale");
+            var tl = gsap.timeline({ paused: true });
+            tl.fromTo(reveal, { clipPath: "inset(30% 50% 30% 50%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: REVEAL * k, ease: "power3.out", immediateRender: true }, REVEAL_AT * k);
+            tl.fromTo(scaler, { scale: 1.04 }, { scale: 1, duration: SETTLE * k, ease: "power3.out", immediateRender: true }, REVEAL_AT * k);
+            // ONE sheen: --ams-band 0 = the band is off the leading edge, 1 = off the trailing edge
+            tl.fromTo(root, { "--ams-band": 0 }, { "--ams-band": 1, duration: SHEEN * k, ease: "power2.inOut", immediateRender: true }, sheenAt * k);
+            if (D > END) tl.to({}, { duration: D - END }, END);   // HOLD: still to the end
+            window.__timelines = window.__timelines || {};
+            window.__timelines[ID] = tl;
+          })();
+        </script>
+      </div>
+    </template>
+  </body>
+</html>

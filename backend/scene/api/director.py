@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from .. import agent, claude, claude_connection, conversations, guardrails, kit, refs, core, runs, sharing
+from .. import agent, agent_stop, claude, claude_connection, conversations, guardrails, kit, refs, core, runs, sharing, traces
 from .. import units as credit_units
 from ..db import act_for, offload, as_everyone
 from ..plans import Inside
@@ -77,7 +77,8 @@ def project_context(db, uid, project, question):
     owner(db, uid, project)
     kept = keeper(db, project)
     with as_everyone():
-        modules = db.all("SELECT id, name, canvas_name, kind FROM projects WHERE (id=? OR parent_id=?) ORDER BY (kind='assets'), id",
+        modules = db.all("SELECT id, name, canvas_name, kind FROM projects WHERE (id=? OR parent_id=?) AND deleted IS NULL "
+                         "ORDER BY (kind='assets'), id",
                          (project, project))
     # The project's Assets is in the catalogue, marked: it is not a module and is never given an instruction (children).
     index = {m["id"]: {"canvas": m["id"], "name": (m["canvas_name"] or "Main") if m["id"] == project else m["name"],
@@ -160,7 +161,9 @@ def brief(body):
 def children(db, uid, project):
     """The project's own modules (not its Main canvas, nor its Assets, which is no module): {id: name}."""
     with as_everyone():   # the modules of a project the caller owns (owner() asked), whoever made them
-        return {r["id"]: r["name"] for r in db.all("SELECT id,name FROM projects WHERE parent_id=? AND kind='module'", (project,))}
+        # never one in Recently deleted (Task 55): the Director neither sees nor instructs it
+        return {r["id"]: r["name"] for r in db.all("SELECT id,name FROM projects WHERE parent_id=? AND kind='module' AND deleted IS NULL",
+                                                   (project,))}
 
 
 def validate(rows, modules, least=1):
@@ -440,6 +443,7 @@ def save(db, run):
 def control(state, user, project, body):
     db, uid = state.db, user["id"]
     action, target = body.get("action"), body.get("module")
+    stopped = []   # the plans a Stop stopped: their shots are cancelled after this (change, agent_stop: Task 42)
     with db.transaction():
         owner(db, uid, project)
         run = locked(db, body.get("id"), uid, project)
@@ -454,6 +458,7 @@ def control(state, user, project, body):
             for m in run["modules"]:
                 if m.get("plan") and m["status"] in ("launch", "running"):
                     state.plans.stop(user, m["plan"])
+                    stopped.append(m["plan"])
                 if m["status"] != "done":
                     m["status"] = "stopped"
         elif action == "pause":
@@ -505,12 +510,20 @@ def control(state, user, project, body):
                     raise HTTPException(400, "Unknown Director action.")
         event(run, (chosen[0]["name"] + " · " if target and action not in ("stop","pause","resume") else "") + action.capitalize())
         save(db, run)
+    return stopped
 
 
 @router.post("/{project}/control", dependencies=[limited("director-control", 100, 60)])
 async def change(project: int, body: dict, request: Request, user: dict = Depends(current_user)):
-    await offload(control, request.app.state, user, project, body)
-    return {"ok": True}
+    stopped = await offload(control, request.app.state, user, project, body)
+    if not stopped:
+        return {"ok": True}
+    # The production's Stop is the agent's Stop (Task 42): the stopped plans' waiting and running shots are cancelled
+    # too, a paid clip already sent is made and charged, and the answer says what happened to each shot.
+    try:
+        return {"ok": True, "stop": await offload(agent_stop.stop, request.app.state, user, stopped, [])}
+    except HTTPException as refused:   # a plan no longer theirs to follow: the production is stopped all the same
+        return {"ok": True, "stop_problem": refused.detail}
 
 
 def collect(state, user, project, rid, target):
@@ -566,8 +579,10 @@ def reconcile(state, uid, m):
                          reply="Review progress before continuing." if m.get("turns", 0) >= 4 else m.get("reply", ""))
             else:
                 m.update(status="done", result=made["id"], kind=made["kind"], manual=False, paused=False)
-        else:
-            m.update(status="input", reply="The plan ended without an accessible output. Check the module.")
+        else:   # Task 57B: a step held for an approved shot says why (the owner asks for another take in the module)
+            held = " ".join(dict.fromkeys(s["held"] for s in plan["steps"] if s.get("held")))
+            m.update(status="input", reply=held + " Ask for another take in the module's chat to make one." if held
+                     else "The plan ended without an accessible output. Check the module.")
             m.pop("plan", None)
     elif plan["state"] == "stopped" and m.get("suspended"):
         m.update(status="queued", suspended=False, approved=False)
@@ -625,14 +640,27 @@ def tick(state, uid, rid):
 
 
 def finish(state, uid, rid, task, changes):
+    """A module's work ended a step. A plan that started after its production was stopped is stopped, and (after this
+    transaction) its shots are cancelled by the same server stop as the agent's (agent_stop, Task 42)."""
+    late = _finish(state, uid, rid, task, changes)
+    if late is not None:
+        try:
+            agent_stop.stop(state, {"id": uid}, [late], [])
+        except HTTPException as refused:   # no longer theirs to follow: it stops queueing all the same
+            log.info("director: plan %s stopped without its shots: %s", late, refused.detail)
+
+
+def _finish(state, uid, rid, task, changes):
     db = state.db
+    late = None
     with db.transaction():
         run = locked(db, rid, uid)
         m = next(x for x in run["modules"] if x["module"] == task["module"])
         if run["status"] == "stopped" and changes.get("status") == "running":
             state.plans.stop({"id": uid}, task["plan"])
+            late = task["plan"]
         if m["ticket"] != task["ticket"] or m["status"] != task["status"]:
-            return
+            return late
         if changes.get("status") == "running" and (m.get("manual") or m.get("paused")):
             m["suspended"] = True
             state.plans.stop({"id": uid}, m["plan"])
@@ -643,6 +671,7 @@ def finish(state, uid, rid, task, changes):
             turn(db, uid, m["module"], asked, m["reply"])
         event(run, m["name"] + " · " + {"ready":"Plan prepared","queued":"Retry scheduled"}.get(m["status"],m["status"]))
         save(db,run)
+    return late
 
 
 async def prepare(state, user, m):
@@ -654,7 +683,7 @@ async def prepare(state, user, m):
         if resume:
             cost = (await state.plans.redo(user, m["plan"]))["total"]
         else:
-            cost = await state.plans.price(user, json.loads(plan["steps"]), json.loads(plan["progress"]))
+            cost = await state.plans.price(user, json.loads(plan["steps"]), json.loads(plan["progress"]), plan.get("project_id"))
         return dict(status="ready", cost=cost, resume=resume, approved=False)
     check(await offload(sharing.may_make, db, user["id"], mid), "Module was deleted.")
     await offload(guardrails.turn_check, db)
@@ -668,8 +697,14 @@ async def prepare(state, user, m):
     instruction = m["instruction"]
     if m.get("continues"):
         instruction += "\nContinue from your saved progress. Completed item IDs: " + str(m.get("previous", []))
-    result = await workspace.agent_plan({"project_id":mid,"instruction":instruction,"selection":[],
-                 "history":m.get("history", []),"skills":[],"model":None,"run":f"director-{mid}","tab":"director"},request,user)
+    # each module's turn is a run of its own (traces.py): the supervisor works outside any request, where none is set,
+    # and its skills are written down by it (skill_stats.py, Task 37E)
+    started = traces.new_run()
+    try:
+        result = await workspace.agent_plan({"project_id":mid,"instruction":instruction,"selection":[],
+                     "history":m.get("history", []),"skills":[],"model":None,"run":f"director-{mid}","tab":"director"},request,user)
+    finally:
+        traces.RUN.reset(started)
     steps = result.get("steps",[])
     reply = str(result.get("reply") or "")[:3000]
     spent += (result.get("llm") or {}).get("credits",0)

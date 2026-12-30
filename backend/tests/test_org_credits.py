@@ -46,9 +46,12 @@ def grant(client, ref, amount):
     return client.app.state.credits.grant(org_row(client, ref)["id"], amount, admin, "tests")[1]
 
 
-def team(client):
-    """Ada (the first account: a Studio admin) owns North Films, Bob is its Admin and Cat a Member; Eve owns South
-    Studio; Dan is in none. Ada's project "Film" is in North. North has 0 credits. Returns (north, south, film)."""
+def team(client, admin=True):
+    """Ada (the first account: a Studio admin) owns North Films, Bob is its Manager (stored 'admin', read as a Manager
+    since Task 32) and Cat a Creator; Eve owns South Studio; Dan is in none. Ada's project "Film" is in North, opened to
+    it as creator. North has 0 credits. `admin=False`: Ada is an ordinary account (a Studio admin passes every limit of
+    a person, project or module since Task 32: tests of those limits on the Owner use this). Returns (north, south,
+    film)."""
     client.app.state.settings.signups_per_day = 0
     for who in (ADMIN, BOB, CAT, DAN, EVE):
         register(client, **who, org=False)
@@ -61,6 +64,8 @@ def team(client):
     film = client.post("/api/projects", json={"name": "Film", "org": north}).json()["id"]
     with as_everyone():   # Cat may make things in Film (a creator there)
         db_of(client).run("UPDATE projects SET org_open = 'creator' WHERE id = ?", (film,))
+        if not admin:
+            db_of(client).run("UPDATE users SET role = 'user' WHERE email = ?", (ADMIN["email"],))
     return north, south, film
 
 
@@ -171,10 +176,10 @@ def test_the_owner_has_no_limit_and_an_admin_follows_the_admins_limit(client):
         credits.charge(bob, 1, "generation")
 
 
-def test_a_studio_admin_has_no_freedom_from_limits_inside_an_organization(client):
+def test_a_studio_admin_passes_every_limit_but_not_the_balance(client):
     _, south, _ = team(client)
     credits = client.app.state.credits
-    put_in_org(client, south, ADMIN, role="member")   # Ada, a Studio admin, is a Member of Eve's organization
+    put_in_org(client, south, ADMIN, role="member")   # Ada, a Studio admin, is a Creator of Eve's organization
     grant(client, south, 500)
     set_limits(client, south, member_day=20)
     as_(client, EVE)
@@ -183,11 +188,11 @@ def test_a_studio_admin_has_no_freedom_from_limits_inside_an_organization(client
         db_of(client).run("UPDATE projects SET org_open = 'creator' WHERE id = ?", (project,))
     ada = payer(client, south, ADMIN, project)
     assert credits.charge(ada, 20, "generation")
-    with pytest.raises(OverCap):
-        credits.charge(ada, 1, "generation")
+    assert credits.charge(ada, 1, "generation")   # Task 32: no limit of a person stops the Studio admin
+    with pytest.raises(NoCredits):
+        credits.charge(ada, 1000, "generation")   # the balance does
     as_(client, ADMIN)
-    refused = post_job(client, project_id=project)
-    assert refused.status_code == 429 and "left today in South Studio" in refused.json()["detail"]
+    assert post_job(client, project_id=project).status_code == 200
 
 
 def test_twenty_charges_at_once_never_pass_a_limit_or_the_balance(client):
@@ -684,25 +689,28 @@ def test_the_first_account_signs_in_makes_an_organization_and_the_console_adds_c
     money_check(client)
 
 
-def test_limits_are_set_by_the_owner_and_admins_and_shown_to_each_as_their_own(client):
+def test_limits_are_set_by_the_owner_and_shown_to_each_as_their_own(client):
     north, _, _ = team(client)
     bob, cat = user_id(client, BOB["email"]), user_id(client, CAT["email"])
     grant(client, north, 1000)
     settings = client.put("/api/orgs/{}/limits".format(north), json={"member_day": 100, "member_month": 500,
                                                                       "admin_day": 200, "admin_month": None}).json()
     assert settings["credits"]["limits"] == {"member_day": 100, "member_month": 500, "admin_day": 200, "admin_month": None}
-    assert settings["credits"]["lasts_days"] == 3   # 1,000 / (Bob, an Admin, 200 + Cat, a Member, 100) a day
-    as_(client, BOB)
+    assert settings["credits"]["lasts_days"] == 3   # 1,000 / (Bob, a Manager, 200 + Cat, a Creator, 100) a day
+    as_(client, BOB)   # a Manager sets no limits (Task 32)
     assert client.put("/api/orgs/{}/limits".format(north), json={"admin_day": 5}).status_code == 403
-    assert client.put("/api/orgs/{}/limits".format(north), json={"member_day": 50}).status_code == 200
+    assert client.put("/api/orgs/{}/limits".format(north), json={"member_day": 50}).status_code == 403
     assert client.put("/api/orgs/{}/members/{}/limits".format(north, bob), json={"day": {"rule": "none"}}).status_code == 403
+    assert client.put("/api/orgs/{}/members/{}/limits".format(north, cat),
+                      json={"day": {"rule": "own", "limit": 0}}).status_code == 403
+    as_(client, ADMIN)
     assert client.put("/api/orgs/{}/members/{}/limits".format(north, cat),
                       json={"day": {"rule": "own", "limit": 0}}).status_code == 200
     seen = client.get("/api/orgs/" + north).json()["credits"]
     assert seen["people"][str(cat)]["day_limit"] == 0 and seen["lasts_days"] is None or isinstance(seen["lasts_days"], int)
     as_(client, CAT)
-    mine = client.get("/api/orgs/" + north).json()["credits"]
-    assert "people" not in mine and mine["mine"]["day_limit"] == 0   # her own only, never another member's use
+    # Changed on purpose in Task 35 (fix 18): a Creator gets no settings page at all; her own limit is the panel's
+    assert client.get("/api/orgs/" + north).status_code == 403
     assert client.put("/api/orgs/{}/limits".format(north), json={"member_day": 1}).status_code == 403
     panel = client.get("/api/orgs/{}/credits".format(north)).json()
     assert panel["balance"] == 1000 and panel["left_today"] == 0 and panel["left_month"] == 500

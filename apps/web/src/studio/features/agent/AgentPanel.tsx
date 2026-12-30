@@ -1,5 +1,5 @@
 // One conversation in the panel: the log, the dock above the message box (the newest plan waiting for approval, the
-// questions of the newest turn, or what the check of the newest plan found), and the box. Esc stops a reply or turns
+// questions of the newest turn, or the steps not made), and the box. Esc stops a reply or turns
 // down the plan that waits.
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
@@ -8,9 +8,9 @@ import type { Item } from '../../../common/media/item';
 import { Composer, type ComposerHandle } from './Composer';
 import { Conversation } from './Conversation';
 import { askOpen } from './Message';
-import { ApprovalCard, docked, retakeOpen } from './PlanView';
+import { ApprovalCard, docked } from './PlanView';
 import { RedoCard, redoOpen } from './RedoCard';
-import { AskCard, RetakeCard } from './Review';
+import { AskCard } from './Review';
 import type { ConversationProps } from './useConversation';
 import { useConversation } from './useConversation';
 import s from './Conversation.module.css';
@@ -48,17 +48,8 @@ export const AgentPanel = forwardRef<PanelHandle, Props>(function AgentPanel(
   const newest = chat.runs[chat.runs.length - 1];
   const run = chat.pending ? null : docked(chat);
   const ask = !run && askOpen(chat, newest) ? newest : null;
-  const offer = !run && !ask && retakeOpen(chat, newest) ? newest : null;
-  const redo = !run && !ask && !offer && redoOpen(chat, newest) ? newest : null;
-  const key = run
-    ? String(run.at)
-    : ask
-      ? 'ask:' + ask.at
-      : offer
-        ? 'retake:' + offer.at
-        : redo
-          ? 'redo:' + redo.at
-          : '';
+  const redo = !run && !ask && redoOpen(chat, newest) ? newest : null;
+  const key = run ? String(run.at) : ask ? 'ask:' + ask.at : redo ? 'redo:' + redo.at : '';
   // A plan's note, or a card, takes the focus when it first shows.
   useEffect(() => {
     if (!key || !dock.current) return;
@@ -85,8 +76,6 @@ export const AgentPanel = forwardRef<PanelHandle, Props>(function AgentPanel(
           <ApprovalCard chat={chat} run={run} />
         ) : ask ? (
           <AskCard key={ask.at} chat={chat} run={ask} />
-        ) : offer ? (
-          <RetakeCard chat={chat} run={offer} />
         ) : redo ? (
           <RedoCard key={redo.at} chat={chat} run={redo} />
         ) : null}
@@ -94,7 +83,7 @@ export const AgentPanel = forwardRef<PanelHandle, Props>(function AgentPanel(
       <Composer
         ref={composer}
         chat={chat}
-        hidden={!!run || ((!!ask || !!offer || !!redo) && !chat.generating())}
+        hidden={!!run || ((!!ask || !!redo) && !chat.generating())}
         selection={selectionNow}
         pick={pick}
       />

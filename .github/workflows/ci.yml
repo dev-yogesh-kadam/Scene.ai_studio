@@ -1,9 +1,11 @@
 # The checks every push and pull request must pass (T4): the code (types, lint, design tokens, unit tests of the web
 # app and shared package), the backend (pytest on PostgreSQL), the web app built (with its bundle
-# budget) and driven end to end by Playwright against the fake Scene provider (apps/web/tests/support/fake-v1.mjs), the
-# the smoke test (against the same fake provider), the agent's evals in replay
+# budget) and driven end to end by Playwright against a test studio with the tests' fake model provider
+# (backend/tests/fake_studio.py, started by apps/web/tests/support/studio.mjs), the smoke test (the same: one picture
+# made, charged and shown in the Library), the agent's evals in replay
 # (recorded answers: free, never the real Claude), the order check of two test files, and the audits (pip-audit,
-# npm audit, a secret scan). scripts/gate.ps1 and gate.sh run the same on a PC.
+# npm audit, a secret scan; each stops a push on something new, see the audit job). scripts/gate.ps1 and gate.sh run
+# the same on a PC, except the audits.
 # Nothing here reaches a real provider or anyone's data: every studio is started on a database of its own.
 
 name: CI
@@ -133,10 +135,10 @@ jobs:
       - name: Playwright's browser
         working-directory: apps/web
         run: npx playwright install --with-deps chromium
-      - name: Playwright, against the fake Scene provider
+      - name: Playwright, against the tests' fake model provider
         working-directory: apps/web
         run: npx playwright test
-      - name: Smoke test, against the fake Scene provider
+      - name: Smoke test, against the tests' fake model provider
         run: node apps/web/tests/smoke/smoke.mjs
       - name: What Playwright saw when a test failed
         if: failure()
@@ -147,7 +149,7 @@ jobs:
           retention-days: 7
 
   audit:
-    name: Audits (report)
+    name: Audits
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -160,19 +162,24 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-      - name: pip-audit of the backend's packages (a report; a known vulnerability is listed in the summary)
-        continue-on-error: true
+      - name: pip-audit of the backend's packages (fails on a vulnerability not on backend/pip-audit-ignore.txt)
         run: |
+          set +e -o pipefail
           python -m pip install --quiet pip-audit
-          pip-audit -r backend/requirements.txt --progress-spinner off --desc | tee pip-audit.txt
+          ignored=$(grep -oE '^[A-Z]+-[0-9A-Za-z-]+' backend/pip-audit-ignore.txt | sed 's/^/--ignore-vuln /' | tr '\n' ' ')
+          pip-audit -r backend/requirements.txt --progress-spinner off --desc $ignored | tee pip-audit.txt
+          status=$?
           { echo '### pip-audit'; echo '```'; cat pip-audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
       - name: npm audit of what the apps ship (fails on high or critical; moderate and low are reported)
         run: |
-          npm ci --ignore-scripts
+          set +e -o pipefail   # npm audit's result counts, not tee's
+          npm ci --ignore-scripts || exit 1
           npm audit --omit=dev --audit-level=high | tee npm-audit.txt
+          status=$?
           { echo '### npm audit --omit=dev'; echo '```'; tail -40 npm-audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
       - name: Secret scan of the tree and its history (gitleaks; what it finds is shown redacted)
-        # a report until its first run is clean (allow-list the tests' made-up keys in .gitleaks.toml), then blocking
-        continue-on-error: true
+        # blocking: what it found on 29 Dec 2026 (33, none a real key) is on the short list in .gitleaks.toml
         run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.18.4 detect --source /repo --redact --no-banner --verbose
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.18.4 detect --source /repo --config /repo/.gitleaks.toml --redact --no-banner --verbose

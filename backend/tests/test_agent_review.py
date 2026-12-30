@@ -63,7 +63,7 @@ def test_a_verdict_keeps_only_known_checks_and_fails_only_on_a_major_one():
     passed = review.verdict_from(PASSED)
     assert passed["passed"] is True and passed["problem"] == "" and passed["fix"] == {}
     assert review.summary(passed) == "Passed the review (minor: soft focus)"
-    assert review.summary(failed) == "Failed the review: She looks older than in her reference picture."
+    assert review.summary(failed) == "Failed the review (not answered by the user yet): She looks older than in her reference picture."
     # A major check with no problem written still tells the user what is wrong.
     assert review.verdict_from({"checks": [{"check": "what", "level": "major", "note": "No dog in the shot."}]})["problem"] == "No dog in the shot."
 
@@ -82,7 +82,7 @@ def test_a_failed_shot_is_kept_with_its_verdict_and_comes_with_a_priced_retake(c
     found = client.post("/api/agent/review", json={"item": shot, "prompt": "The girl walks home in the rain.",
                                                    "uses": [{"asset": meera}, {"id": 999}], "previous": before}).json()
     # The model saw the reference, the last frame of the shot before and the result, each named.
-    assert seen["labels"] == ["reference: Meera", "the last frame of the shot before", "the result at 0.5 s", "the result at 2.0 s"]
+    assert seen["labels"] == ["reference, a character: Meera", "the last frame of the shot before", "the result at 0.5 s", "the result at 2.0 s"]
     assert seen["pictures"] == ["still", "last", "f1", "f2"]
     assert found["verdict"]["passed"] is False
     retake = found["retake"]
@@ -120,7 +120,8 @@ def test_a_passed_shot_has_no_retake_and_a_shot_can_be_checked_on_its_own(client
     assert seen["prompt"] == "The girl walks home in the rain."   # its own prompt, when none is given
     # A failed one checked with retake false gets no retake (the second take of a shot: one retake per shot).
     model_says(monkeypatch, client, FAILED)
-    assert client.post("/api/agent/review", json={"item": shot, "retake": False}).json()["retake"] is None
+    other = into_quick(client, made(client, me["id"], "Walk home again"))   # a verdict kept already is given again
+    assert client.post("/api/agent/review", json={"item": other, "retake": False}).json()["retake"] is None
 
 
 def test_review_refuses_what_it_cannot_look_at(client, monkeypatch):

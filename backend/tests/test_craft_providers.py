@@ -14,23 +14,19 @@ from scene.providers import workflows as provider_workflows
 from test_api import register
 
 TABLE_ROW = re.compile(r"^\| (`[^|]+`) \| ([\w-]+-shots) \| ([^|]+) \|$", re.M)
+SETUP_ROW = re.compile(r"^\| ([^|]+?) \| ((?:[\w-]+-shots)|prompter-general) \| ([^|]+?) \| ([^|]+?) \|$", re.M)
 
 
 def test_every_video_model_in_the_table_has_its_prompter_and_chain_only_where_v2_offers_it():
-    rows = TABLE_ROW.findall(skills.find("story-to-screen")["text"])
-    assert len(rows) == 4
-    for models, prompter, methods in rows:
+    # Task 37A: Studio's own Script to Video table (one row a model family, its prompter, route and continuity); every
+    # prompter is a craft skill Script to Video may load ("uses"), and Chain is offered only on Wan 3
+    rows = SETUP_ROW.findall(skills.find("story-to-screen")["text"])
+    assert len(rows) == 14
+    uses = skills.find("story-to-screen")["uses"]
+    for models, prompter, route, continuity in rows:
         found = skills.find(prompter)
-        assert found and found["craft"] and found["id"] == skills.canonical(prompter), prompter
-        ids = re.findall(r"`([\w.]+)`", models)
-        assert all(i in found["text"] for i in ids[:1]), (prompter, ids)
-        # Seedance takes no reference video on the studio's route (OpenRouter): Chain only on Wan 3 (24 December)
-        assert ("Chain" in methods) == (ids[0] == "wan_3_0"), (ids, methods)
-    for sid in ("seedance-2-5-shots", "seedance-2-shots", "wan-3-shots"):
-        assert "## Studio: " in skills.find(sid)["text"]
-    assert "reference audio slot" in skills.find("wan-3-shots")["text"]
-    for sid in ("seedance-2-5-shots", "seedance-2-shots"):   # no reference sound or video on Seedance here
-        assert "No reference sound here" in skills.find(sid)["text"] and "No reference video here" in skills.find(sid)["text"]
+        assert found and found["craft"] and found["id"] == prompter and prompter in uses, prompter
+        assert ("Chain" in continuity) == models.startswith("Wan 3"), (models, continuity)
 
 
 SEEDANCE = {"model_id": "seedance_x", "name": "Seedance X", "capability": "text_to_video", "best_for": "",

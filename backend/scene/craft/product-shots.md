@@ -55,4 +55,4 @@ catalogue — one angle, one light, one detail that sells.
 - A garbled label in plain view.
 - Hands doing fine work (opening a tiny clasp, typing) in close-up.
 
-See also: `ad-structures`, `lighting`, `model-limits`, `skills/product-ad.md`, `scene_presets/reveal.md`.
+See also: `ad-structures`, `lighting`, `model-limits`, `skills/ad-film.md`, `scene_presets/reveal.md`.

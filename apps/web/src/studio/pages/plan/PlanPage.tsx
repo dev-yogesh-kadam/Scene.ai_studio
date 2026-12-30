@@ -3,12 +3,12 @@
 // at, and one Contact sales button that says it is coming soon.
 //
 // In this order: Current plan (the last plan a Studio admin gave the organization shown now, orgs.tsx: its name and
-// credits for everyone, its price before GST and the date it was given for the Owner and Admins only, as the server
+// credits for everyone, its price before GST and the date it was given for the Owner only, as the server
 // sends them; beside it the balance and what was used this month); Credit plans (GET /api/credit-plans, the active
 // ones of the console's Credit packages, lowest price first, the one it has marked "Current plan"; a plan no longer
 // offered shows only in Current plan); Usage and limits (used today and this month, and my own limits as the balance
 // panel's bars, myLimits.tsx); Contact sales. The organization's numbers: GET /api/orgs/{ref}/credits (kept live).
-// Its Owner and Admins also see what everyone used (GET /api/orgs/{ref}/usage, Task 6); a Member's page asks for
+// Its Owner also sees what everyone used (GET /api/orgs/{ref}/usage, Task 6); a Member's page asks for
 // nothing but their own. One centred column of grouped lists (Task 26, A4).
 
 import { useQuery } from '@tanstack/react-query';
@@ -94,9 +94,9 @@ export default function PlanPage() {
 
 type Totals = { totals: { today: number; month: number } };
 
-/** What everyone used (the Owner and Admins), or my own use (a Member: the page never asks for anybody else's). */
+/** What everyone used (the Owner), or my own use (anyone else: the page never asks for anybody else's). */
 function useUsed(d: Standing, orgRef: string) {
-  const everyone = d.role === 'owner' || d.role === 'admin';
+  const everyone = d.role === 'owner';
   const usage = useQuery({
     queryKey: ['org', orgRef, 'usage', 'plan'],
     queryFn: () => api<Totals>(`/api/orgs/${orgRef}/usage`),
@@ -121,7 +121,7 @@ export function changedWords(given: CurrentPlan, offered: Plan | undefined) {
   const renamed = offered.name !== given.name;
   const repriced = given.price_inr != null && Math.abs(offered.price_inr - given.price_inr) > 0.005;
   if (!renamed && !repriced) return '';
-  // the prices only where the price given is known (the Owner and Admins): a Member's page never names it
+  // the prices only where the price given is known (the Owner): anyone else's page never names it
   const at = (value: number) => (given.price_inr != null ? ` at ${rupees(value)}` : '');
   return `Given as ${given.name}${at(given.price_inr ?? 0)}. Now offered as ${offered.name}${at(offered.price_inr)}.`;
 }
@@ -163,7 +163,7 @@ function PlanFacts({ plan, offered }: { plan: CurrentPlan; offered: Plan | undef
           <span className={s.bonus}>{` · includes ${shownCredits(plan.bonus_credits)} bonus`}</span>
         ) : null}
       </p>
-      {/* only for the Owner and Admins: the server sends a Member neither */}
+      {/* only for the Owner: the server sends anyone else neither */}
       {plan.price_inr != null ? (
         <p className={s.currentLine} data-testid="plan-current-price">{`${rupees(plan.price_inr)} before GST`}</p>
       ) : null}
@@ -274,7 +274,7 @@ function Usage({ d, orgRef }: { d: Standing; orgRef: string }) {
       note={
         d.role === 'owner'
           ? 'Credits belong to the organization. The Studio admin adds them. 1 credit is ₹1 before GST.'
-          : 'Credits belong to the organization. Your limits are set by its Owner or Admins. 1 credit is ₹1 before GST.'
+          : 'Credits belong to the organization. Your limits are set by its Owner. 1 credit is ₹1 before GST.'
       }
     >
       <dl className={g.list}>

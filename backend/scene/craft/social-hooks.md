@@ -57,4 +57,4 @@ scrolling.
 - A hook that promises something the piece never delivers.
 - Text the video model is asked to render ("a neon sign that says SALE" inside the clip): it will be misspelt.
 
-See also: `skills/social-video.md` (the studio's social skill), `scene_presets/reveal.md`, `pacing`, `platform-specs`.
+See also: `skills/reel.md` (the studio's social skill), `scene_presets/reveal.md`, `pacing`, `platform-specs`.

@@ -10,6 +10,7 @@
 
 import { useCanvasPayer } from '../../features/credits/credits';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { fetchAhead } from '../../../common/media/wholeItem';
 import {
   Suspense,
   lazy,
@@ -23,7 +24,7 @@ import {
 } from 'react';
 import { useNavigate } from 'react-router';
 import { OlderNotice, openQuick } from '../../orgDialogs';
-import { useCurrentOrg } from '../../orgs';
+import { useCurrentOrg, visitingRef } from '../../orgs';
 import { listProjects } from '@scene/shared/api/projects';
 import { cx } from '../../../common/cx';
 import { tabTitle } from '../../../common/format';
@@ -41,6 +42,7 @@ import { shareLink } from '../../links';
 import { sayPage } from '../../live';
 import { agentModule } from '../../routes';
 import { nudge } from './arrange';
+import { useOpenTiming } from './openTiming';
 import { Board } from './Board';
 import { Camera } from './camera';
 import { rowName, shotNumber, type Key } from './geometry';
@@ -61,7 +63,7 @@ import {
   type InkMark,
   type TextMark,
 } from './ink';
-import { useCanvasMarks, useForgetGone } from './useCanvasMarks';
+import { marksRevKey, useCanvasMarks, useForgetGone } from './useCanvasMarks';
 import { TINY, boardMoved, setHoverGate, stopAll, stopHovered } from './hover';
 import { useUserPrefs } from '../../userPrefs';
 import { Lost, Minimap } from './Overlay';
@@ -69,12 +71,17 @@ import { Selection } from './Selection';
 import { Shelf } from './Shelf';
 import { ToolNote, Tools, TopActions, ZoomBar } from './Toolbar';
 import { openBugReport } from '../../features/bug-report/openBugReport';
+import { openVersions } from './openVersions';
 import { openVideoShare } from '../../features/share/openVideoShare';
 import { useUser } from '../../session';
 import { prefs } from '../../../common/prefs';
 import { useCanvasActions, useNote } from './useCanvasActions';
-import { canvasKeys, useCanvasLayout } from './useCanvasLayout';
+import { canvasKeys, canvasRevKey, useCanvasLayout } from './useCanvasLayout';
+import type { ReliableSaver } from './reliableSave';
+import { SaveState } from './SaveState';
 import { removeItems } from './keys';
+import { dimmedBy, setStates, type Filter, type State } from '../../../common/media/approval';
+import { openCompare } from '../../../common/media/openCompare';
 import { shortcutSheet } from '../../features/shortcuts/shortcutSheet';
 import { CanvasTip } from './Tip';
 import { inDialogOrMenu, pressable, toolKey, type Tool } from './tools';
@@ -84,11 +91,43 @@ import s from './Board.module.css';
 // there waits for it.
 const AgentTabs = lazy(() => agentModule().then((found) => ({ default: found.AgentTabs })));
 
-/** The newest library id of the numbered shot a free key's item is a take of (0: not a numbered take). */
-function newestOfShot(items: Item[], key: string) {
-  const n = /^\d+$/.test(key) ? shotNumber(items.find((i) => i.id === Number(key))?.settings) : null;
-  return n ? Math.max(...items.filter((i) => shotNumber(i.settings) === n).map((i) => i.id)) : 0;
+/** The items looked up by id, and the newest library id of each numbered shot (worked out the first time it is asked,
+ *  once for these items). */
+function lookupOf(items: Item[], byId: Map<number, Item>) {
+  let newest: Map<number, number> | null = null;
+  /** The newest library id of the numbered shot a free key's item is a take of (0: not a numbered take). */
+  const newestOfShot = (key: string) => {
+    const n = /^\d+$/.test(key) ? shotNumber(byId.get(Number(key))?.settings) : null;
+    if (!n) return 0;
+    if (!newest) {
+      newest = new Map();
+      for (const item of items) {
+        const shot = shotNumber(item.settings);
+        if (shot) newest.set(shot, Math.max(newest.get(shot) ?? -Infinity, item.id));
+      }
+    }
+    return newest.get(n)!;
+  };
+  let order: Map<number, number> | null = null;
+  /** The selected items, in the library's order (as a pass over every item gave them): looked up by id. */
+  const chosen = (selected: Set<Key>) => {
+    const list: Item[] = [];
+    for (const key of selected) {
+      const item = typeof key === 'number' ? byId.get(key) : undefined;
+      if (item) list.push(item);
+    }
+    if (list.length < 2) return list;
+    if (!order) {
+      order = new Map();
+      for (const id of byId.keys()) order.set(id, order.size);
+    }
+    return list.sort((a, b) => order!.get(a.id)! - order!.get(b.id)!);
+  };
+  return { byId, newestOfShot, chosen };
 }
+
+/** How long a frame stays selected before its whole item is asked for ahead (a pass of clicks asks for nothing). */
+const AHEAD_MS = 400;
 
 const moveInk = moved;
 
@@ -139,7 +178,10 @@ export default function CanvasPage() {
     waitingText.current = '';
     handle.focus();
   }, []);
-  const projects = useQuery({ queryKey: ['projects'], queryFn: () => listProjects().then((found) => found.projects) });
+  const projects = useQuery({
+    queryKey: ['projects'],
+    queryFn: () => listProjects(visitingRef()).then((found) => found.projects),
+  });
   const here = projects.data?.find((p) => p.id === project) ?? null;
   // the project a module is in (its people are the project's)
   const top = here?.parent_id ? (projects.data?.find((p) => p.id === here.parent_id) ?? null) : here;
@@ -152,13 +194,24 @@ export default function CanvasPage() {
   // the top bar's balance is the one of the organization that pays here (the project decides; '' an older project)
   useCanvasPayer(top ? (top.org?.ref ?? '') : undefined);
   const [dragging, setDragging] = useState(false);
-  const saved = useCanvasMarks(project, { readOnly: viewOnly || viewing, hold: dragging });
-  const { arranged, items, entries, change, error, problem } = useCanvasLayout(project, {
+  // changes kept in this browser and put back as the canvas opened (canvasCopy.ts): said once, for both boards
+  const sayRef = useRef<(text: string, error?: boolean) => void>(() => {});
+  const putBackSaid = useCallback(() => sayRef.current('Your last canvas changes were put back.'), []);
+  const saved = useCanvasMarks(project, {
+    readOnly: viewOnly || viewing,
+    hold: dragging,
+    user: me.id,
+    onPutBack: putBackSaid,
+  });
+  const { arranged, items, byId, entries, change, error, saver } = useCanvasLayout(project, {
     readOnly: viewOnly || viewing,
     hold: dragging,
     free: saved.marks?.free ?? null,
+    user: me.id,
+    onPutBack: putBackSaid,
   });
   const { update, step, quietly } = saved;
+  useOpenTiming(arranged ? arranged.spots.size : null); // canvas_open (Task 45): opened to its first frames drawn
   const ink = useMemo(() => readInks(saved.marks?.items ?? {}), [saved.marks]);
   // what is on the canvas: a free place of something that is gone goes too
   const on = useMemo(() => {
@@ -168,9 +221,10 @@ export default function CanvasPage() {
     return { items: items.map((i) => i.id), files: entries.map((e) => e.id), stacks };
   }, [arranged, items, entries]);
   useForgetGone(project, on, saved.marks, quietly); // not undone: it follows what happened elsewhere
-  const listed = useRef(items);
+  const lookup = useMemo(() => lookupOf(items, byId), [items, byId]);
+  const listed = useRef(lookup);
   useLayoutEffect(() => {
-    listed.current = items;
+    listed.current = lookup;
   });
   /** Frames moved freely (a place each, the last moved on top) or put back (null). A numbered shot's take freed now
    *  notes the newest id of its shot: a take with a higher id is a later one, drawn beside it (free.ts). */
@@ -193,7 +247,7 @@ export default function CanvasPage() {
             continue;
           }
           const was = marks.free[key];
-          const after = was ? was.after : newestOfShot(listed.current, key);
+          const after = was ? was.after : listed.current.newestOfShot(key);
           patch[key] = { x: spot.x, y: spot.y, z: z++, at: was?.at ?? at, ...(after ? { after } : {}) };
         }
         return withFree({ ...marks, items }, patch);
@@ -269,13 +323,41 @@ export default function CanvasPage() {
   }, []);
   const edit = useCallback((id: string | null) => setEditing(id ? { id } : null), []);
   const { note, say } = useNote();
+  // Task 57: the states. The filter dims the frames not in the state chosen and moves nothing; it is this visit's.
+  const [filter, setFilter] = useState<Filter>('all');
+  const dimmed = useMemo(() => dimmedBy(filter, items), [filter, items]);
+  const role = viewOnly || viewing ? 'viewer' : (top?.role ?? '');
+  const changedStates = useCallback(
+    () => void client.invalidateQueries({ queryKey: canvasKeys.items(project) }),
+    [client, project],
+  );
+  const setState = useCallback(
+    (list: Item[], state: State) => void setStates(list, state, { say }).then((n) => n && changedStates()),
+    [say, changedStates],
+  );
+  const compare = useCallback(
+    (pair: [Item, Item]) => openCompare(pair, { role, onChanged: changedStates }),
+    [role, changedStates],
+  );
   const shareItem = useCallback((item: Item) => openVideoShare(item, publicUrl), [publicUrl]);
   useEffect(() => {
-    if (problem) say(problem, true);
-  }, [problem, say]);
+    sayRef.current = say;
+  }, [say]);
   useEffect(() => {
     if (saved.problem) say(saved.problem, true);
   }, [saved.problem, say]);
+  // An earlier version put back (Task 40B): the boards' new versions, as the live message would tell them, so this page
+  // loads them at once (and puts any change of its own not saved yet on top, as for anyone's save).
+  const restored = useCallback(
+    (revs: Record<string, number>) => {
+      for (const [kind, rev] of Object.entries(revs)) {
+        const key = kind === 'canvas' ? canvasRevKey(project) : marksRevKey(project);
+        if ((client.getQueryData<number>(key) ?? 0) < rev) client.setQueryData(key, rev);
+      }
+      say('An earlier version of the canvas was put back.');
+    },
+    [client, project, say],
+  );
   const picker = useRef<HTMLInputElement>(null); // the upload tool's file picker (the U key opens it)
   const room = useCallback(() => root.current?.clientWidth || 9999, []);
   const panel = usePanel(room);
@@ -335,8 +417,15 @@ export default function CanvasPage() {
     tabTitle(here?.name ?? 'Canvas');
   }, [here, fresh]);
 
-  const chosen = useMemo(() => items.filter((i) => selected.has(i.id)), [items, selected]);
+  const chosen = useMemo(() => lookup.chosen(selected), [lookup, selected]);
   const one = chosen.length === 1 ? chosen[0] : null;
+  // a frame selected for a moment: its whole item (prompt, options) is asked for ahead, so the viewer, Re-run and Reuse
+  // seed have it at once (the canvas's list is light, wholeItem.ts)
+  useEffect(() => {
+    if (!one || !one.light) return;
+    const timer = setTimeout(() => fetchAhead(client, one), AHEAD_MS);
+    return () => clearTimeout(timer);
+  }, [one, client]);
   // the selected texts and strokes
   const chosenInk = useMemo(
     () => [...selected].filter((key): key is string => isInk(key) && !!ink[inkId(key)]).map(inkId),
@@ -409,14 +498,14 @@ export default function CanvasPage() {
   /** "From canvas" in a panel's + menu: what is selected, or, with nothing selected, the next frame clicked. */
   const pick = useCallback(
     (onPick: (list: Item[]) => void) => {
-      const list = items.filter((i) => selected.has(i.id));
+      const list = lookup.chosen(selected);
       if (list.length) return onPick(list);
       setPicking({ give: (item) => onPick([item]) });
       setTool('move'); // a frame is asked for with a click: the arrow
       holdSpace(false);
       say('Click a frame to use it', false, true);
     },
-    [items, selected, say, holdSpace],
+    [lookup, selected, say, holdSpace],
   );
   const addToChat = useCallback(
     (list: Item[]) => {
@@ -705,7 +794,7 @@ export default function CanvasPage() {
       } else if (e.key === 'Enter' && k.one && !pressable(e.target))
         open(k.one); // a button's Enter presses it
       else if ((e.key === 'Delete' || e.key === 'Backspace') && (k.chosen.length || k.chosenInk.length)) {
-        // texts and strokes go at once (undo brings them back); with frames, it asks first, as library items go for good
+        // texts and strokes go at once (undo brings them back); with frames, it asks first (they go to Recently deleted)
         const gone = () => {
           if (k.chosenInk.length) inkEdit(Object.fromEntries(k.chosenInk.map((id) => [id, null])));
         };
@@ -792,11 +881,13 @@ export default function CanvasPage() {
           camera={camera}
           arranged={arranged}
           items={items}
+          byId={byId}
           selected={selected}
           spotlight={spotlight}
           agentJobs={agentJobs}
           onSelect={setSelected}
           readOnly={viewOnly}
+          dimmed={dimmed}
           tool={shownTool}
           onLayout={change}
           onPress={() => {
@@ -846,6 +937,9 @@ export default function CanvasPage() {
               onKeep={(item) => void keep(item)}
               onShare={shareItem}
               onPutBack={viewOnly || viewing ? undefined : () => putBack(shownKeys)}
+              role={role}
+              onState={setState}
+              onCompare={compare}
             />
           }
         />
@@ -861,6 +955,9 @@ export default function CanvasPage() {
         onFiles={(files) => void upload(files)}
         onLibrary={() => setLibrary(!library)}
         onReport={viewing ? undefined : () => openBugReport(project)}
+        onVersions={viewOnly || viewing || !project ? undefined : () => openVersions(project, restored)}
+        filter={filter}
+        onFilter={project ? setFilter : undefined}
       />
       {shownTool === 'brush' && !viewOnly && (
         <BrushBar
@@ -885,6 +982,7 @@ export default function CanvasPage() {
           note={say}
         />
       )}
+      <SaveState layout={saver as ReliableSaver<unknown> | null} marks={saved.saver as ReliableSaver<unknown> | null} />
       <ToolNote
         text={note.text}
         error={note.error}

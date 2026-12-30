@@ -20,6 +20,10 @@ export type Me = User & {
   console?: { url: string; port: number };
   /** The studio's address on the internet, for the links people copy ("" = the browser's own). */
   public_url?: string;
+  /** Task 36: a Studio sign-in ends after this many minutes away (0: never, as in a read-only view), and how many
+   *  seconds of them are left now. */
+  idle_minutes?: number;
+  idle_left?: number;
 };
 
 /** GET /api/auth/state (backend/scene/api/auth.py, auth_state): what the sign-in page needs before anyone is signed in.
@@ -200,6 +204,8 @@ export type ProjectRow = {
   /** How many modules a project has (0 for a module). */
   modules: number;
   items: number;
+  /** How many approved items it holds, its modules' too (Task 57): deleting it says so. */
+  approved?: number;
   cover_id: number | null;
   cover_kind: ItemKind | null;
   updated: number | null;
@@ -221,6 +227,7 @@ export type ModuleRow = {
   created: number;
   main: boolean;
   items: number;
+  approved?: number; // approved items in it (Task 57)
   updated: number | null;
   cover_id: number | null;
   cover_kind: ItemKind | null;
@@ -238,6 +245,7 @@ export type ProjectDetail = {
     role: string;
     members: Member[];
     items: number;
+    approved?: number; // approved items in it and its modules (Task 57)
     updated: number | null;
     cover_id: number | null;
     cover_kind: ItemKind | null;

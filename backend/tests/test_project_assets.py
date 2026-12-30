@@ -3,6 +3,7 @@ apart from its modules. Opening it never shows a module's canvas, Module 1 never
 modules of old projects keep their numbers and names, it is made once whatever happens at once, video work is refused
 there by the server, rights are the project's, and a module takes a linked copy of an asset (never a second one)."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
 import csv
 import io
 import threading
@@ -402,9 +403,9 @@ def test_an_item_moved_or_deleted_and_an_asset_deleted_leave_the_assets_and_copi
     assert client.get("/api/kit/{}/file".format(copy["id"])).content.startswith(PNG)
     # a deleted module's copies go with it; the project's delete takes its Assets along
     again = upload(client, place, "Ravi")
-    assert client.delete("/api/projects/{}".format(ep2)).status_code == 200
+    assert delete_for_good(client, ep2).status_code == 200
     assert client.get("/api/kit/{}/file".format(again["id"])).status_code == 200
-    assert client.delete("/api/projects/{}".format(film)).status_code == 200
+    assert delete_for_good(client, film).status_code == 200
     with as_everyone():
         assert db_of(client).one("SELECT COUNT(*) AS n FROM projects WHERE id = ?", (place,))["n"] == 0
 

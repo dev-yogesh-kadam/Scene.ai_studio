@@ -54,9 +54,11 @@
   scale: var(--press);
   filter: brightness(0.88);
 }
-.media {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 250px;
+/* No content-visibility: the Library draws only the rows near the view (VirtualGrid) and measures a row by its first
+   card, which must have its real height even out of view. A card is one tab stop (its tools are reached inside it). */
+.media:focus-visible {
+  outline-offset: 4px;
+  border-radius: var(--radius-media);
 }
 .media .meta {
   padding: 10px 4px 0;

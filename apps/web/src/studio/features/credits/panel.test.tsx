@@ -56,15 +56,18 @@ const period = (which: 'day' | 'month') => screen.getByTestId(`my-limit-${which}
 describe('the balance panel (Task 29, Fix 9)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('in order: the organization and balance, Your limits, the notice, the link', () => {
+  // Changed on purpose in Task 35 (fix 1): the organization's balance moved under my limits (the button shows what I
+  // may spend now)
+  it('in order: the organization, Your limits, the balance, the notice, the link', () => {
     show(standing({ day_limit: 1000, used_today: 1000, left_today: 0 }));
     const text = document.body.textContent ?? '';
     const at = (words: string) => text.indexOf(words);
-    expect(at('Monsoon Films')).toBeLessThan(at('10,000'));
-    expect(at('10,000')).toBeLessThan(at('Your limits'));
+    expect(at('Monsoon Films')).toBeLessThan(at('Your limits'));
     expect(at('Your limits')).toBeLessThan(at('Today'));
     expect(at('Today')).toBeLessThan(at('This month'));
-    expect(at('This month')).toBeLessThan(at("You've reached your daily limit"));
+    expect(at('This month')).toBeLessThan(at('Organization balance'));
+    expect(at('Organization balance')).toBeLessThan(at('10,000'));
+    expect(at('10,000')).toBeLessThan(at("You've reached your daily limit"));
     expect(at("You've reached your daily limit")).toBeLessThan(at('Plan and credits'));
   });
 
@@ -190,10 +193,7 @@ describe('the balance panel (Task 29, Fix 9)', () => {
 
   it('an Owner stopped by a limit gets a link to the limits, not Ask for more; an Admin asks', () => {
     const { view } = show(standing({ role: 'owner', day_limit: 100, left_today: 0 }));
-    expect(screen.getByRole('link', { name: 'Your limits, in Organization settings' })).toHaveAttribute(
-      'href',
-      '/settings/organization#people',
-    );
+    expect(screen.getByRole('link', { name: 'Your limits, in Manage team' })).toHaveAttribute('href', '/settings/team');
     expect(screen.queryByRole('button', { name: 'Ask for more' })).toBeNull();
     view.unmount();
     show(standing({ role: 'admin', month_limit: 100, left_month: 0 }));
@@ -250,5 +250,23 @@ describe('the request for more, decided while the panel is open (Task 29 review)
     await client.invalidateQueries({ queryKey: ['org'] });
     expect(await screen.findByRole('button', { name: 'Ask for more' })).toBeInTheDocument();
     expect(screen.queryByText('Request sent')).toBeNull();
+  });
+});
+
+describe('the top bar number (Task 35, fix 1)', () => {
+  it('is the smallest of what is left today, this month and the balance; the balance with no limit; none for a Viewer', async () => {
+    const { spendNow, spendWords } = await import('./credits');
+    expect(spendNow(standing({}))).toEqual({ credits: 100_000, by: 'balance' });
+    expect(spendWords(spendNow(standing({}))!)).toBe('10,000 credits');
+    const day = standing({ day_limit: 5000, left_today: 4000, month_limit: 9000, left_month: 8000 });
+    expect(spendNow(day)).toEqual({ credits: 4000, by: 'day' });
+    expect(spendWords(spendNow(day)!)).toBe('400 credits left today');
+    const month = standing({ day_limit: 5000, left_today: 4000, month_limit: 9000, left_month: 2500 });
+    expect(spendWords(spendNow(month)!)).toBe('250 credits left this month');
+    expect(spendNow(standing({ balance: 0, day_limit: 5000, left_today: 4000 }))).toEqual({
+      credits: 0,
+      by: 'balance',
+    });
+    expect(spendNow(standing({ role: 'viewer' }))).toBeNull();
   });
 });

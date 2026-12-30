@@ -18,7 +18,7 @@ import s from './credits.module.css';
 export type Standing = {
   ref?: string;
   name: string;
-  role: 'owner' | 'admin' | 'member';
+  role: 'owner' | 'manager' | 'member' | 'viewer' | 'admin';
   balance: number;
   day_limit: number | null;
   month_limit: number | null;
@@ -33,14 +33,14 @@ export type Standing = {
   switched_off?: boolean;
   day_raise?: number;
   month_raise?: number;
-  /** for an Owner or Admin: the balance is under 20% of what it was after the last top-up (Task 6) */
+  /** for the Owner: the balance is under 20% of what it was after the last top-up (Task 6) */
   low?: LowBalance | null;
   /** the plan the organization has (Task 29 Fix 7, org_plan.py), or null */
   plan?: CurrentPlan | null;
 };
 
 /** The last plan a Studio admin gave the organization, as it was that day. `price_inr` and `given` come only to its
- *  Owner and Admins: the server never sends them to a Member. `id` is null once that plan was deleted. */
+ *  Owner: the server never sends them to anyone else. `id` is null once that plan was deleted. */
 export type CurrentPlan = {
   id: number | null;
   name: string;
@@ -97,16 +97,36 @@ export function usePayerRef(): string | null {
   return shown.isOlder ? null : (shown.current?.ref ?? null);
 }
 
+/** What this person may still spend now (Task 35, fix 1): the smallest of what is left today, this month and the
+ *  organization's balance, and which of them it is. No limit: the balance. A Viewer spends nothing (null: no number). */
+export function spendNow(d: Standing): { credits: number; by: 'day' | 'month' | 'balance' } | null {
+  if (d.role === 'viewer') return null;
+  let found: { credits: number; by: 'day' | 'month' | 'balance' } = { credits: Math.max(0, d.balance), by: 'balance' };
+  if (d.day_limit != null && (d.left_today ?? 0) < found.credits)
+    found = { credits: Math.max(0, d.left_today ?? 0), by: 'day' };
+  if (d.month_limit != null && (d.left_month ?? 0) < found.credits)
+    found = { credits: Math.max(0, d.left_month ?? 0), by: 'month' };
+  return found;
+}
+
+/** "1,000 credits left today", "… left this month", or the balance alone ("1,000 credits"). */
+export function spendWords(now: { credits: number; by: 'day' | 'month' | 'balance' }) {
+  const base = `${shownCredits(now.credits)} ${creditWord(now.credits)}`;
+  return now.by === 'day' ? `${base} left today` : now.by === 'month' ? `${base} left this month` : base;
+}
+
 /** "midnight" for tomorrow, else the day ("1 January"). */
 export function resets(seconds: number, day = false) {
   const at = new Date(seconds * 1000);
   return day ? 'at midnight' : 'on ' + at.toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
 }
 
-/** The balance: a button that opens the panel. Nothing in no organization (the page says what to do). At the foot of
- *  the sidebar (`plain`: the number and the word, no coin), or in the bar across the top where there is none (Task 29:
- *  the coin and the number, always seen, just before the account's button; on a phone a large number is said short,
- *  "1.2M", with the whole number in its name and the panel). */
+/** What I may spend now (Task 35, fix 1: spendNow, the smallest of what is left today, this month and the balance;
+ *  the balance itself is in the panel): a button that opens the panel. Nothing in no organization (the page says what
+ *  to do); for a Viewer no number, only "Credits". At the foot of the sidebar (`plain`: the number and the word, no
+ *  coin), or in the bar across the top where there is none (Task 29: the coin and the number, always seen, just before
+ *  the account's button; on a phone a large number is said short, "1.2M", with the whole number in its name and the
+ *  panel). */
 export function CreditBadge({
   className,
   wordClass,
@@ -120,14 +140,16 @@ export function CreditBadge({
   const found = useStanding(ref);
   const [open, setOpen] = useState(false); // its panel is open (aria-expanded)
   if (!ref || !found.data) return null;
-  const balance = found.data.balance;
+  const now = spendNow(found.data);
+  const amount = now?.credits ?? 0;
   const low = !!found.data.low && !lowSeen(ref, found.data.low);
   // Task 29: the dot also says when I can't spend here now (a limit reached, no credits, switched off), and its name why
   const stop = spendStop(found.data);
   const why = [stop ? STOP_WORDS[stop] : '', low ? 'running low' : ''].filter(Boolean).join(', ');
-  // its name starts with the words it shows ("1,000 credits"), so a voice can call it by them (label in name)
-  const shown = `${shownCredits(balance)} ${creditWord(balance)}`;
-  const short = shortCredits(balance);
+  // its name starts with the words it shows ("1,000 credits left today"), so a voice can call it by them (label in name)
+  const shown = now ? spendWords(now) : 'Credits';
+  const short = now ? shortCredits(amount) : '';
+  const tail = now?.by === 'day' ? ' left today' : now?.by === 'month' ? ' left this month' : '';
   return (
     <button
       type="button"
@@ -155,16 +177,16 @@ export function CreditBadge({
       }}
     >
       {!plain && <CreditMark />}
-      {short ? (
+      {!now ? null : short ? (
         <>
-          <b className={s.full}>{shownCredits(balance)}</b>
+          <b className={s.full}>{shownCredits(amount)}</b>
           <b className={s.short}>{short}</b>
         </>
       ) : (
-        <b>{shownCredits(balance)}</b>
+        <b>{shownCredits(amount)}</b>
       )}
       {why ? <span className={s.dot} aria-hidden="true" title={why[0].toUpperCase() + why.slice(1)} /> : null}{' '}
-      <span className={wordClass}>{creditWord(balance)}</span>
+      <span className={wordClass}>{now ? creditWord(amount) + tail : 'Credits'}</span>
     </button>
   );
 }
@@ -295,11 +317,11 @@ export const useLimitsRev = () =>
   useQuery({ queryKey: LIMITS_REV, queryFn: () => 0, enabled: false, initialData: 0 }).data;
 
 /** "Ask for more", beside the words of a limit that stopped something. Opens the request window (loaded when used).
- *  A module's or project's limit stopping its organization's Owner or an Admin: "Set credit limit" instead (Task 14). */
+ *  A module's or project's limit stopping its organization's Owner: "Set credit limit" instead (Task 14). */
 export function AskForMore({ stop, quiet = false }: { stop: LimitStop | null; quiet?: boolean }) {
   const role = useStanding(stop?.org ?? null).data?.role;
   if (!stop) return null;
-  if ((stop.period === 'module' || stop.period === 'project') && (role === 'owner' || role === 'admin'))
+  if ((stop.period === 'module' || stop.period === 'project') && role === 'owner')
     return (
       <button
         type="button"

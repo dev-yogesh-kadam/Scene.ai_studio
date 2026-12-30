@@ -106,8 +106,8 @@ test('someone with no organization sees the organization screen, and makes one',
 test('the Owner invites someone, who joins in another browser', async ({ browser }) => {
   const page = owner.page;
   member = await person(browser, 'Theo Member');
-  await page.goto('/settings/organization');
-  await expect(page.getByRole('heading', { level: 1, name: 'Harbour Films' })).toBeVisible();
+  await page.goto('/settings/team'); // invite links are Manage team's (Task 35)
+  await expect(page.getByRole('heading', { level: 1, name: 'Manage team' })).toBeVisible();
   await page.getByLabel('Emails').fill(member.email);
   await page.getByLabel('Also to a project (optional)').selectOption(String(film.id));
   await page.getByRole('button', { name: 'Make invite links' }).click();
@@ -116,7 +116,7 @@ test('the Owner invites someone, who joins in another browser', async ({ browser
   const link = await field.inputValue();
   expect(link).toMatch(/\/join#.{30,}/);
   await shots(page, 'organization-settings', async () => {
-    await page.goto('/settings/organization');
+    await page.goto('/settings/team');
     await expect(page.getByRole('heading', { level: 2, name: 'People' })).toBeVisible();
   });
 

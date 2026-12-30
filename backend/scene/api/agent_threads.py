@@ -178,8 +178,8 @@ def _missed_text(missed):
     turns = agent.past_turns(missed)
     if not turns:
         return ""
-    return ("While you were away, another model answered these turns of this conversation. They are not in your "
-            "session; read them as part of it:\n" + "\n".join("[{}] {}".format(t["role"], t["content"]) for t in turns))
+    return ("While you were away, another model answered these turns of this conversation (or the studio did itself: a "
+            "stop is answered at once). They are not in your session; read them as part of it:\n" + "\n".join("[{}] {}".format(t["role"], t["content"]) for t in turns))
 
 
 def row_model(state, user, project, run):
@@ -205,7 +205,7 @@ async def compact(state, user, body, project):
     from .. import payer as payer_lock
     await payer_lock.use(state, user, project)   # a call to Claude: for the module's payer
     try:
-        await claude.compact(hosted, thread, account)
+        await claude.compact(hosted, thread, account, keep=sessions.COMPACT_KEEP)   # Task 39B: what the summary keeps
     except claude.Busy as error:
         raise HTTPException(429, str(error))
     except claude.Lost:

@@ -13,7 +13,7 @@ import { changeStep } from './cardChanges';
 import type { AgentChat } from './chat';
 import { SoundPlayer } from './SoundPlayer';
 import { Settings } from './StepSettings';
-import { linksOf, tagsOf } from './shots';
+import { linksOf, recount, tagsOf } from './shots';
 import type { Run, Step } from './types';
 import s from './PlanStep.module.css';
 import { classesOf } from '../../../common/cx';
@@ -143,6 +143,7 @@ function PromptEdit({ chat, run, step, index }: { chat: AgentChat; run: Run; ste
         className={s['agent-prompt-edit']}
         rows={Math.min(14, Math.max(6, String(step.prompt).split('\n').length + 2))}
         aria-label="Prompt"
+        data-keep-typed=""
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
@@ -161,6 +162,42 @@ function PromptEdit({ chat, run, step, index }: { chat: AgentChat; run: Run; ste
           Save
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Task 57B: the step would make an approved shot again. The card asks; only a yes here makes it (the server holds it
+ *  otherwise, and it is not priced). */
+function ApprovedAsk({ chat, run, step }: { chat: AgentChat; run: Run; step: Step }) {
+  const shot = step.approved_shot as { item: number; ask: string };
+  const yes = step.remake_yes === shot.item;
+  if (run.state !== 'proposed')
+    return yes ? null : <span className={s['approval-left']}>{shot.ask.replace(' Make another take?', ' Not made again.')}</span>;
+  const answer = (value: boolean) => {
+    chat.patch(step, { remake_yes: value ? shot.item : undefined });
+    recount(run);
+    void chat.save();
+    chat.changed();
+  };
+  return (
+    <div className="row" role="group" aria-label={shot.ask}>
+      <span className="small">{shot.ask}</span>
+      <button
+        type="button"
+        className={cx('btn small', yes ? 'primary' : 'quiet')}
+        aria-pressed={yes}
+        onClick={() => answer(true)}
+      >
+        Yes
+      </button>
+      <button
+        type="button"
+        className={cx('btn small', !yes ? 'primary' : 'quiet')}
+        aria-pressed={!yes}
+        onClick={() => answer(false)}
+      >
+        No
+      </button>
     </div>
   );
 }
@@ -260,6 +297,7 @@ export function PlanStep({ chat, run, step }: { chat: AgentChat; run: Run; step:
           </div>
         )}
         {step.skipped ? <span className={s['approval-left']}>Left out</span> : <Refs step={step} />}
+        {step.approved_shot && !step.skipped && <ApprovedAsk chat={chat} run={run} step={step} />}
         {proposed && step.menu && step.settings && !step.editing && <Settings chat={chat} run={run} step={step} />}
         {!proposed && step.error && <p className="small error">{'Not changed: ' + step.error}</p>}
         {step.cardError && (

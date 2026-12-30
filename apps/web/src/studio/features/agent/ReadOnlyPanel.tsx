@@ -7,6 +7,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { followOthers, othersConversation } from '@scene/shared/api/agent';
 import { cx } from '../../../common/cx';
 import { AgentChat, type FocusHow } from './chat';
+import { freshVerdicts } from './checks';
 import { Conversation } from './Conversation';
 import { pendingOf } from './turns';
 import type { Activity, Part, Pending, Run } from './types';
@@ -78,6 +79,7 @@ function readAlong(chat: AgentChat, owner: number, tab: string, project: number,
       if (!live) return;
       setProblem('');
       seen = show(chat, data, seen);
+      void freshVerdicts(chat); // a verdict the owner's page has not kept yet (Task 50): shown, never saved here
       if (ended && (chat.runs.length > ended.runs || Date.now() - ended.at > KEPT_WAIT)) {
         ended = null;
         chat.pending = null; // its answer is in the conversation now

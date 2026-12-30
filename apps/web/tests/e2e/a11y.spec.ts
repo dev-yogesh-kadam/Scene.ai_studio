@@ -54,9 +54,13 @@ test('the canvas: each tab of the panel, a frame selected, the library drawer', 
   const problems: string[] = [];
   await page.goto(`/canvas/${seeded.ref}`);
   await expect(page.locator('[data-picture]')).toHaveCount(4, { timeout: 15_000 });
-  const panel = page.getByRole('complementary', { name: 'Make something' });
+  // the panel's tabs are a strip beside it (toolbar "Panel"); the tab already showing is not pressed again (that
+  // closes the panel)
+  const strip = page.getByRole('toolbar', { name: 'Panel' });
   for (const tab of ['Quick actions', 'Agent', 'NeuralCore']) {
-    await panel.getByRole('button', { name: tab, exact: true }).click();
+    const button = strip.getByRole('button', { name: tab, exact: true });
+    if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
     await settled(page);
     problems.push(...(await axe(page, `canvas, ${tab}`)));
   }
@@ -148,7 +152,7 @@ const SECTIONS = [
   'settings',
 ];
 
-test('the console: its sign-in, every section, a drawer of a person and the search', async ({ page }) => {
+test("the console: its sign-in, every section, a person's page and the search", async ({ page }) => {
   const problems: string[] = [];
   await page.goto(`${CONSOLE}/signin`);
   await settled(page);
@@ -158,10 +162,11 @@ test('the console: its sign-in, every section, a drawer of a person and the sear
     problems.push(...(await axe(page, `console ${section}`)));
   }
   await openConsole(page, 'users');
+  // Task 35A: a person opens a page of their own (/users/12), not a drawer
   await page.getByRole('main').getByText('e2e-user@local.test').click();
-  await expect(page.getByRole('dialog', { name: 'User' })).toBeVisible();
+  await expect(page.getByRole('main').getByTestId('user-page')).toBeVisible();
   await settled(page);
-  problems.push(...(await axe(page, 'console, a drawer of a person')));
+  problems.push(...(await axe(page, "console, a person's page")));
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible();
   problems.push(...(await axe(page, 'console search')));

@@ -7,7 +7,7 @@ import { writeScenes, type MotionScene } from '@scene/shared/api/make';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { cx } from '../../../common/cx';
 import { userPrefs } from '../../userPrefs';
-import { Sending, useMotionCost, useRender } from './MotionForm';
+import { PriceFailed, Sending, useMotionCost, useRender } from './MotionForm';
 import { AskForMore } from '../credits/credits';
 import s from './QuickActions.module.css';
 import { classesOf } from '../../../common/cx';
@@ -137,6 +137,7 @@ export function SequenceForm({
           <textarea
             rows={4}
             aria-label="What the video is about"
+            data-keep-typed=""
             placeholder="What is the video about? For example: a short intro for a coffee shop called Ember, warm and friendly"
             value={about}
             onChange={(e) => setAbout(e.target.value)}
@@ -176,6 +177,7 @@ export function SequenceForm({
           {render.note.text}
         </p>
         <AskForMore stop={render.stop} />
+        {!render.note.text && <PriceFailed cost={cost} />}
       </div>
       <div className={s['quick-foot']}>
         <div className={s['quick-pills']}>
@@ -193,11 +195,13 @@ export function SequenceForm({
               shape: state.shape,
               name: state.name,
               project_id: project,
-            })
+            }, cost)
           }
         >
           <span>{render.sending ? <Sending /> : 'Render'}</span>
-          <span className="cost">{cost}</span>
+          <span className="cost" style={cost.faded ? { opacity: 0.45 } : undefined}>
+            {cost.text}
+          </span>
         </button>
       </div>
     </div>

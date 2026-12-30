@@ -1,0 +1,30 @@
+{
+  "name": "ad-headline-beat",
+  "type": "hyperframes:component",
+  "title": "Headline Beat",
+  "description": "Type: a headline that lands word by word on the beat; each word cuts on with a short settle (no fade) every `beat` seconds or at the listed `beats` times, wraps centred and large in any frame, the last word can take the accent, then it holds. Slots: plate (a shot or a picture, under a quiet scrim).",
+  "tags": ["ad", "type", "headline", "kinetic", "words", "beat", "music", "cut", "slots"],
+  "duration": 3,
+  "license": "The studio's own (Task 61).",
+  "families": ["type"],
+  "fits": ["any"],
+  "needs": ["words", "a video plate"],
+  "seconds": [2, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "words", "type": "string", "label": "The headline", "default": "Made slow. Poured fast."},
+    {"id": "beat", "type": "number", "label": "Seconds between words", "default": 0.4, "min": 0.1, "max": 2},
+    {"id": "beats", "type": "string", "label": "Word times in seconds, comma-separated (empty = every beat); these win", "default": ""},
+    {"id": "accent_last", "type": "boolean", "label": "Last word in the accent colour", "default": true},
+    {"id": "case", "type": "enum", "label": "Letter case", "default": "as typed", "options": ["as typed", "upper"]},
+    {"id": "place", "type": "enum", "label": "Where the words sit", "default": "middle", "options": ["top", "middle", "bottom"]},
+    {"id": "font", "type": "enum", "label": "Font", "default": "Archivo Black", "options": ["Archivo Black", "Bebas Neue", "Montserrat", "Inter", "Syne", "Playfair Display"]},
+    {"id": "ink", "type": "color", "label": "Colour of the words", "default": "#f4efe6"},
+    {"id": "accent", "type": "color", "label": "Colour of the last word", "default": "#e8a857"},
+    {"id": "ground", "type": "color", "label": "Ground (and the scrim over a plate)", "default": "#161411"},
+    {"id": "at", "type": "number", "label": "When the first word lands (s)", "default": 0, "min": 0, "max": 4}
+  ],
+  "files": [
+    {"path": "ad-headline-beat.html", "target": "compositions/ad/ad-headline-beat.html", "type": "hyperframes:composition"}
+  ]
+}

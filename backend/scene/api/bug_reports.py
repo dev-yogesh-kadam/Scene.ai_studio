@@ -1,7 +1,14 @@
 """Report a bug (bug_reports.py): the studio's form sends a report here, it is kept at once and answered with its number
 (BUG-42), and the sender takes it to Slack after; Slack is never called inside the request. The admin console's System
 section reads them (GET /api/admin/system/bug-reports), as the system area's rights allow; sending a test message and
-sending a failed report again are for an admin only."""
+sending a failed report again are for an admin only.
+
+Task 33 part 3: the cards the agent offers (bug_offers.py). Nothing is sent without the person's click:
+GET  /api/bug-offers?project=&tab=   the person's own cards in an agent tab (open and sent ones)
+POST /api/bug-offers/{id}/send       Send report: the draft as it is, through the same checks, hourly limit, table and
+                                     Slack sender as the form (a second click answers with the same number)
+POST /api/bug-offers/{id}/dismiss    Not now
+POST /api/bug-reports with "offer_id": the form opened from See what is sent, edited, files added: sends that card."""
 
 import json
 import time
@@ -9,7 +16,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from .. import bug_reports as reports
+from .. import bug_offers, bug_reports as reports
 from .. import sharing
 from ..db import as_everyone, offload
 from ..references import media_kind, read_upload
@@ -55,12 +62,42 @@ def _too_many(db, user_id, now):
     return db.one("SELECT COUNT(*) AS n FROM bug_reports WHERE user_id = ? AND created >= ?", (user_id, now - 3600))["n"] >= reports.PER_HOUR
 
 
-def _save_row(db, user, project_id, fields, details, files, now):
-    return db.run(
-        "INSERT INTO bug_reports (user_id, project_id, title, type, description, page, details, files, status, next_try, created) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
-        (user["id"], project_id or None, fields["title"], fields["type"], fields["description"], fields["page"],
-         json.dumps(details), json.dumps(files), now, now))
+def _save_row(db, user, project_id, fields, details, files, now, offer_id=None):
+    """The report, kept. With `offer_id` (an agent's card, Task 33): in one transaction with the card, which is locked
+    first, so a double click (or two windows) sends once: a card already sent answers with its report's id."""
+    if offer_id is None:
+        return db.run(
+            "INSERT INTO bug_reports (user_id, project_id, title, type, description, page, details, files, status, next_try, created) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+            (user["id"], project_id or None, fields["title"], fields["type"], fields["description"], fields["page"],
+             json.dumps(details), json.dumps(files), now, now))
+    with db.transaction():
+        card = db.one("SELECT status, report_id FROM bug_offers WHERE id = ? AND user_id = ? FOR UPDATE", (offer_id, user["id"]))
+        if card is None:
+            raise HTTPException(404, "That report card is gone.")
+        if card["status"] == "sent":
+            return -(card["report_id"] or 0)   # sent already: nothing new is kept
+        if _too_many(db, user["id"], now):
+            raise HTTPException(429, TOO_MANY)
+        report_id = db.run(
+            "INSERT INTO bug_reports (user_id, project_id, title, type, description, page, details, files, status, next_try, created) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+            (user["id"], project_id or None, fields["title"], fields["type"], fields["description"], fields["page"],
+             json.dumps(details), json.dumps(files), now, now))
+        db.run("UPDATE bug_offers SET status = 'sent', report_id = ?, decided = to_timestamp(?) WHERE id = ?",
+               (report_id, now, offer_id))
+        return report_id
+
+
+TOO_MANY = "You have sent {} reports in the last hour. Wait a little and send this one then.".format(reports.PER_HOUR)
+
+
+def _offer_id(value):
+    try:
+        found = int(str(value or "").strip())
+    except ValueError:
+        return None
+    return found if 0 < found < 2 ** 62 else None
 
 
 @router.post("/bug-reports", dependencies=[limited("bug-reports", 30, 3600), uploading])
@@ -77,9 +114,13 @@ async def send_report(request: Request, user: dict = Depends(current_user)):
         raise HTTPException(413, reports.TOO_LARGE)
     now = time.time()
     if await offload(_too_many, db, user["id"], now):
-        raise HTTPException(429, "You have sent {} reports in the last hour. Wait a little and send this one then.".format(
-            reports.PER_HOUR), headers={"Retry-After": "600"})
-    form = await request.form(max_files=reports.MAX_FILES + 1, max_fields=20)
+        # an agent's card sent already (from another window): its number, not the limit (?offer=, as the form sends it)
+        sent = await offload(_sent_card, db, user["id"], _offer_id(request.query_params.get("offer")))
+        if sent:
+            return {"id": sent, "number": reports.number(sent)}
+        raise HTTPException(429, TOO_MANY, headers={"Retry-After": "600"})
+    form = await request.form(max_files=reports.MAX_FILES + 1, max_fields=21)
+    offer_id = _offer_id(form.get("offer_id"))   # Task 33: sent from an agent's card's See what is sent
     fields = {"title": " ".join(_text(form, "title", reports.TITLE_MOST, "A title").split()),
               "type": _text(form, "type", 60, "The kind of bug"),
               "description": _text(form, "description", reports.DESCRIPTION_MOST, "A description"),
@@ -107,6 +148,8 @@ async def send_report(request: Request, user: dict = Depends(current_user)):
                "ping": reports.ping_of(form.get("ping")),
                "project": where.get("project", ""), "module": where.get("module", ""), "canvas": where.get("canvas"),
                "failed_jobs": await offload(reports.failed_jobs, state, user["id"], now)}
+    if offer_id is not None:   # "Reported with the agent" in the console and on Slack; failed jobs as the card shows them
+        details.update(agent=True, offer=offer_id, failed_jobs=_classified(details["failed_jobs"]))
 
     store, folder, kept, total = state.storage, reports.new_folder(now), [], 0
     try:
@@ -119,7 +162,13 @@ async def send_report(request: Request, user: dict = Depends(current_user)):
             key = "{}/{}{}".format(folder, n, Path(name).suffix.lower())   # named here: never the user's own name
             await offload(store.save, reports.KIND, key, data)
             kept.append({"key": key, "name": name, "size": len(data), "kind": media_kind(name)})
-        report_id = await offload(_save_row, db, user, project_id, fields, details, kept, now)
+        report_id = await offload(_save_row, db, user, project_id, fields, details, kept, now, offer_id)
+        if report_id < 0:   # the card was sent already (another click or window): its files are not kept
+            raise _AlreadySent(-report_id)
+    except _AlreadySent as sent:
+        for f in kept:
+            await offload(store.delete, reports.KIND, f["key"])
+        return {"id": sent.report_id, "number": reports.number(sent.report_id)}
     except BaseException:
         for f in kept:   # the row was not kept: nor are its files
             try:
@@ -130,7 +179,123 @@ async def send_report(request: Request, user: dict = Depends(current_user)):
     sender = getattr(state, "bug_sender", None)
     if sender is not None:
         sender.wake()
+    if offer_id is not None:
+        await offload(_told_about, state, user["id"], offer_id)
     return {"id": report_id, "number": reports.number(report_id)}
+
+
+class _AlreadySent(Exception):
+    def __init__(self, report_id):
+        super().__init__(report_id)
+        self.report_id = report_id
+
+
+# ---------------------------------------------------------------- the agent's cards (Task 33)
+
+def _card_of(db, user_id, offer_id):
+    """The person's own card (own rows: someone else's is not found), with its project's names, or 404."""
+    row = db.one("SELECT * FROM bug_offers WHERE id = ? AND user_id = ?", (offer_id, user_id))
+    if row is None:
+        raise HTTPException(404, "That report card is gone.")
+    return row
+
+
+def _sent_card(db, user_id, offer_id):
+    """The report a card of this person became, when it was sent already; else None."""
+    if not offer_id:
+        return None
+    row = db.one("SELECT report_id FROM bug_offers WHERE id = ? AND user_id = ? AND status = 'sent'", (offer_id, user_id))
+    return row["report_id"] if row else None
+
+
+def _classified(jobs):
+    """The failed jobs a card sends: id, model, time and a fixed classification of the error, never its words."""
+    return [{"id": j["id"], "model": j["model"], "at": j["at"], "error": bug_offers.classify(j.get("error"))} for j in jobs]
+
+
+async def _card_facts(request, user, project_id, now):
+    """What the server adds to a card's report, the same for Send report and See what is sent (read only there):
+    who, the page, the browser, the project and its canvas, and the failed jobs of the last hour, classified."""
+    state, db = request.app.state, request.app.state.db
+    where = {}
+    if project_id:
+        try:
+            where = await offload(_where, db, user, project_id)
+        except HTTPException:   # no longer theirs to see: sent without its names
+            project_id = None
+    host = request.headers.get("host", "")
+    details = {"name": user["name"], "email": user["email"],
+               "site": "{}://{}".format("https" if is_https(request) else "http", host) if host else "",
+               "build": "", "browser": reports.browser_of(request.headers.get("user-agent")),
+               "user_agent": str(request.headers.get("user-agent") or "")[:300], "window": "", "ping": None,
+               "project": where.get("project", ""), "module": where.get("module", ""), "canvas": where.get("canvas"),
+               "failed_jobs": _classified(await offload(reports.failed_jobs, state, user["id"], now))}
+    return project_id, details
+
+
+def _told_about(state, user_id, offer_id):
+    row = state.db.one("SELECT project_id, tab FROM bug_offers WHERE id = ?", (offer_id,))
+    if row:
+        bug_offers.tell(state, user_id, row["project_id"], row["tab"])
+
+
+@router.get("/bug-offers")
+async def offers_in_tab(request: Request, project: int = 0, tab: str = "", user: dict = Depends(current_user)):
+    """The person's own cards in one agent tab, the oldest first: {"offers": [{"id", "status", "turn", "plan", "number",
+    "title", "type", "description"}]}. Another member's cards are never listed."""
+    if project:
+        await offload(sharing.require, request.app.state.db, user, project, "viewer")
+    return {"offers": await offload(bug_offers.listed, request.app.state.db, user["id"], project or None, tab[:100])}
+
+
+@router.post("/bug-offers/{offer_id}/send", dependencies=[limited("bug-reports", 30, 3600)])
+async def send_offer(offer_id: int, request: Request, user: dict = Depends(current_user)):
+    """Send report: the card's draft as the server made it, as the form would send it (the same checks, hourly limit,
+    table and Slack sender), marked as reported with the agent. A card sent already answers with its number. Answers
+    {"id", "number"}; at the hourly limit, 429 and the draft is kept."""
+    state, db = request.app.state, request.app.state.db
+    row = await offload(_card_of, db, user["id"], offer_id)
+    if row["status"] == "sent" and row["report_id"]:
+        return {"id": row["report_id"], "number": reports.number(row["report_id"])}
+    draft = row["draft"] if isinstance(row["draft"], dict) else json.loads(row["draft"] or "{}")
+    now = time.time()
+    if await offload(_too_many, db, user["id"], now):
+        raise HTTPException(429, TOO_MANY, headers={"Retry-After": "600"})
+    project_id, details = await _card_facts(request, user, row["project_id"], now)
+    details.update(agent=True, offer=offer_id)
+    type_ = draft.get("type") if draft.get("type") in reports.types(state) else "Other"
+    fields = {"title": " ".join(str(draft.get("title") or "A problem in the agent chat").split())[:reports.TITLE_MOST],
+              "type": type_, "description": str(draft.get("description") or "")[:reports.DESCRIPTION_MOST] or "No description.",
+              "page": "/canvas"}
+    report_id = await offload(_save_row, db, user, project_id, fields, details, [], now, offer_id)
+    if report_id < 0:
+        return {"id": -report_id, "number": reports.number(-report_id)}
+    sender = getattr(state, "bug_sender", None)
+    if sender is not None:
+        sender.wake()
+    await offload(_told_about, state, user["id"], offer_id)
+    return {"id": report_id, "number": reports.number(report_id)}
+
+
+@router.get("/bug-offers/{offer_id}/facts")
+async def offer_facts(offer_id: int, request: Request, user: dict = Depends(current_user)):
+    """See what is sent: what the server adds to the card's report, shown read only beside the editable form, so what
+    is shown is what is sent: {"name", "email", "page", "browser", "project", "module", "canvas", "failed_jobs"}."""
+    row = await offload(_card_of, request.app.state.db, user["id"], offer_id)
+    _, details = await _card_facts(request, user, row["project_id"], time.time())
+    return {k: details[k] for k in ("name", "email", "browser", "project", "module", "canvas", "failed_jobs")}
+
+
+@router.post("/bug-offers/{offer_id}/dismiss")
+async def dismiss_offer(offer_id: int, request: Request, user: dict = Depends(current_user)):
+    """Not now: the card goes, and the same problem in the same project is not offered again for a day."""
+    db = request.app.state.db
+    row = await offload(_card_of, db, user["id"], offer_id)
+    if row["status"] == "offered":
+        await db.arun("UPDATE bug_offers SET status = 'dismissed', decided = to_timestamp(?) WHERE id = ? AND status = 'offered'",
+                      (time.time(), offer_id))
+    await offload(_told_about, request.app.state, user["id"], offer_id)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- the console
@@ -146,7 +311,7 @@ def _listed(row):
             "status": row["status"], "created": row["created"], "sent": row["sent"], "attempts": row["attempts"],
             "last_error": reports.plain(row["last_error"]) if row["last_error"] and row["status"] != "sent" else "",
             "email": row["details"].get("email", ""), "name": row["details"].get("name", ""),
-            "files": len(files)}
+            "files": len(files), "agent": bool(row["details"].get("agent"))}
 
 
 def _card(db, settings):

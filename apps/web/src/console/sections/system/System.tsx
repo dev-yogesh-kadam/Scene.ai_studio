@@ -1,5 +1,5 @@
 // The console's System section: alerts, maintenance, the guardrails (the studio's stop and limits), the agent's model,
-// the app, the disk, backups, who uses the space, and how many of everything there is.
+// the app, the disk, backups, who uses the space, how fast the studio is (Speed), and how many of everything there is.
 
 import { api } from '../../../common/api';
 import { Meter } from '../../../common/components/Charts';
@@ -19,6 +19,7 @@ import {
 import { StorageCards, type Storage } from './Storage';
 import { ClientErrorsCard, type ClientErrors } from './ClientErrors';
 import { BugReportsCard, type BugReports } from './BugReports';
+import { SpeedCard, type Speed } from './Speed';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
@@ -58,7 +59,7 @@ const gb = (v: number) => (v / 1024 ** 3).toFixed(1) + ' GB';
 
 export default function System() {
   const query = useSection('system', [], async () => {
-    const [s, b, st, alerts, browsers, guard, bugs] = await Promise.all([
+    const [s, b, st, alerts, browsers, guard, bugs, speed] = await Promise.all([
       api<State>('/api/admin/system'),
       api<Backups>('/api/admin/backups'),
       api<Storage>('/api/admin/storage'),
@@ -67,12 +68,13 @@ export default function System() {
       // shown to those whose role may read it
       api<Guardrails>('/api/admin/guardrails').catch(() => null),
       api<BugReports>('/api/admin/system/bug-reports').catch(() => null), // a studio older than this page has none
+      api<Speed>('/api/admin/system/speed').catch(() => null), // Task 45; a studio older than this page has none
     ]);
-    return { s, b, st, alerts, browsers, guard, bugs };
+    return { s, b, st, alerts, browsers, guard, bugs, speed };
   });
   return (
     <Loaded query={query}>
-      {({ s, b, st, alerts, browsers, guard, bugs }) => {
+      {({ s, b, st, alerts, browsers, guard, bugs, speed }) => {
         const disk = s.storage;
         return (
           <div className={css('grid-2')}>
@@ -117,6 +119,7 @@ export default function System() {
             </div>
             {bugs && <BugReportsCard b={bugs} />}
             <ClientErrorsCard c={browsers} />
+            {speed && <SpeedCard s={speed} />}
             <BackupsCard b={b} />
             <StorageCards st={st} />
             <div className={css('card')}>

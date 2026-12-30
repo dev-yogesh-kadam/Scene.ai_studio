@@ -1,6 +1,8 @@
 id: ffmpeg-recipes
 title: ffmpeg recipes — your own commands with the ffmpeg tool
 version: 2
+owner: Scene.ai Studio
+mark: SAI-GF-5M2Q
 desc: Load before writing a command for the ffmpeg tool, and again when one fails: the rules of its folder, quoting, and tested commands for cutting, joining, fitting, grading, effects, sound, captions and measuring.
 words: (?!)
 guide: true

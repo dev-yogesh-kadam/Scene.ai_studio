@@ -72,8 +72,8 @@ async def export_timeline(body: dict, request: Request, user: dict = Depends(cur
 async def assemble(body: dict, request: Request, user: dict = Depends(current_user)):
     """Queue the finished cut: the clips in order, a title card and an end card, music under it. Costs no credits.
     Body: {"name"?, "clips": [{"id", "start"?, "end"?, "fade"?: crossfade in from the clip before}], "music"?: audio item id,
-    "title"?, "end"?: {"heading", "text"},
-    "look"?, "shape"?, "project_id"?}."""
+    "title"?, "end"?: {"heading", "text"}, "end_video"?: the library id of a finished video that ends the film instead of
+    the end card (Task 59), "end_name"?: its name in an error, "look"?, "shape"?, "project_id"?}."""
     state = request.app.state
     clips = body.get("clips") if isinstance(body.get("clips"), list) else []
     if not 1 <= len(clips) <= MAX_CLIPS:
@@ -92,6 +92,18 @@ async def assemble(body: dict, request: Request, user: dict = Depends(current_us
                           "name": str(clip.get("name") or row["name"] or "")[:80]})
         except (TypeError, ValueError):
             raise HTTPException(400, "The start and end of {} must be numbers.".format(row["name"]))
+    # Task 59: a finished video that closes the film (an ad's designed ending), crossfaded in as the end card is
+    end_video = None
+    if body.get("end_video") is not None:
+        given = body["end_video"]
+        row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'",
+                                                           (given if isinstance(given, int) and not isinstance(given, bool) else -1, user["id"])), project_id)
+        if row is None or not (folder / row["filename"]).is_file():
+            missing.append(str(body.get("end_name") or "The ending"))
+        else:
+            row_settings = row["settings"] if isinstance(row["settings"], dict) else json.loads(row["settings"] or "{}")
+            end_video = {"id": row["id"], "name": str(body.get("end_name") or row["name"] or "")[:80],
+                         "route": agent.ending_route(row["workflow"], row_settings)}
     if missing:
         from ..plans import cut_not_ready
         raise HTTPException(404, cut_not_ready(missing))
@@ -107,12 +119,20 @@ async def assemble(body: dict, request: Request, user: dict = Depends(current_us
         scenes = sequence.clean_scenes([{"kind": kind, "heading": given.get("heading"), "text": given.get("text"), "seconds": given.get("seconds") or None}]) if given else []
         return scenes[0] if scenes else None
 
-    settings = {"workflow_title": "Final cut", "clips": parts, "music": music, "title": card("title"), "end": card("end"),
+    settings = {"workflow_title": "Final cut", "clips": parts, "music": music, "title": card("title"),
+                "end": None if end_video else card("end"), "end_video": end_video,
                 "look": body.get("look") if body.get("look") in sequence.LOOKS else "dark",
                 "shape": body.get("shape") if body.get("shape") in agent.ORIENTATIONS else "landscape", "parent": parts[0]["id"]}
+    # Task 59: how the title and the ending were made, kept on the item (its info panel shows "details")
+    routes = {"title": "built-in card" if settings["title"] else "",
+              "ending": end_video["route"] if end_video else "built-in card" if settings["end"] else ""}
+    settings["routes"] = routes
+    settings["details"] = [[label, routes[key]] for label, key in (("Title", "title"), ("Ending", "ending")) if routes[key]]
     name = " ".join(str(body.get("name") or "").split())[:80] or "Final cut"
     facts = "{} {}{}{}{}".format(len(parts), "shot" if len(parts) == 1 else "shots", " · title card" if settings["title"] else "",
-                                 " · music" if music else "", " · end card" if settings["end"] else "")
+                                 " · music" if music else "", " · ending: {}".format(routes["ending"]) if routes["ending"] else "")
+    said = " ".join(str(body.get("not_approved") or "").split())[:300]   # Task 57B: the plan's cut names shots not approved yet
+    facts += " · " + said if said else ""
     return {"job": await offload(state.jobs.add, user["id"], name, edits.ASSEMBLE, settings, facts, None, 0, project_id), "name": name}
 
 
@@ -230,9 +250,17 @@ async def motion_render(body: dict, request: Request, user: dict = Depends(curre
     """Queue the render of a motion graphic for the library. It is charged by its length now, and the queue gives
     the credits back if the render fails or is cancelled."""
     state = request.app.state
+    from .studio import check_shown, promise_digest, repeated_answer, take_promise
+    body = dict(body)
+    shown, submission = take_promise(body)   # Task 41: what the page showed, and the id of this press (never stored)
+    digest = promise_digest(body) if submission else ""
     # paid: only in a project of an organization, as a creator or more (asked first: nothing is priced elsewhere)
     project_id = await offload(_workspace()._project_id, request, user, body.get("project_id"), making=True) or None
+    again = await repeated_answer(state, user, submission, {MOTION_WORKFLOW}, project_id, digest)
+    if again is not None:   # the same press sent again (its answer was lost): the job it made, nothing charged again
+        return {"job": again["id"], "name": "", "credits": again["credits"], "repeated": True}
     seconds, cost = await _motion_price(state, user, body)   # refuses what can't be rendered
+    check_shown(cost, shown)   # never more than the page showed: 409, nothing made or charged
     if "scenes" in body:   # a video made of scenes of words, as the agent plans them
         scenes = sequence.clean_scenes(body.get("scenes"))
         words = [scene["heading"] or scene["text"] for scene in scenes]
@@ -254,8 +282,14 @@ async def motion_render(body: dict, request: Request, user: dict = Depends(curre
         summary = template["title"] + (" over " + row["name"] if row else "")
     payer = await offload(state.credits.payer_for, user, project_id)   # the project's organization pays
     await offload(state.credits.check, payer, cost)
-    job_id = await offload(state.jobs.add, user["id"], name, MOTION_WORKFLOW, settings, summary, None, cost, project_id, seconds,
-                           payer=payer, note="Motion graphics")
+    from ..jobs import Repeated
+    try:
+        job_id = await offload(state.jobs.add, user["id"], name, MOTION_WORKFLOW, settings, summary, None, cost, project_id, seconds,
+                               payer=payer, note="Motion graphics", submission=submission,
+                               submission_hash=digest)
+    except Repeated:   # sent twice at the same moment: this one was undone, its charge with it
+        again = await repeated_answer(state, user, submission, {MOTION_WORKFLOW}, None, digest)
+        return {"job": again["id"], "name": name, "credits": again["credits"], "repeated": True}
     return {"job": job_id, "name": name, "credits": cost}
 
 
@@ -326,7 +360,8 @@ async def _named_videos(state, user, project, step):
     out of any project, the user's own), as the selection gives them: {"id", "name", "seconds"}. [] when it names none:
     the selected videos are used then. So "join the takes you picked" works without selecting them on the canvas."""
     uses = step.get("uses") if isinstance(step.get("uses"), list) else []
-    ids = [u.get("item") for u in uses if isinstance(u, dict)] + [step.get("source")]
+    # Task 59: an assemble's ending (slot "end") is no take of the cut: _ending_video reads it
+    ids = [u.get("item") for u in uses if isinstance(u, dict) and str(u.get("slot") or "").strip().lower() != "end"] + [step.get("source")]
     ids = list(dict.fromkeys(i for i in ids if isinstance(i, int) and not isinstance(i, bool) and i > 0))
     if not ids:
         return []
@@ -345,6 +380,23 @@ async def _named_videos(state, user, project, step):
         if seconds:
             found[row["id"]] = {"id": row["id"], "name": row["name"], "seconds": round(seconds, 2)}
     return [found[i] for i in ids if i in found]
+
+
+async def _ending_video(state, user, project, item):
+    """Task 59: the finished video (library id `item`) an assemble step ends on, of this project (or, out of any
+    project, the user's own): {"id", "name", "route"} (agent.ending_route), or None when it is not there. The user's own
+    only, as /edit/assemble takes them: a teammate's video would pass here and be refused once the shots are paid for.
+    (_named_videos still takes a shared project's members' takes, as it did before Task 59.)"""
+    if project:
+        row = await state.db.aone("SELECT id, user_id, name, filename, workflow, settings FROM generations WHERE kind = 'video' "
+                                  "AND project_id = ? AND user_id = ? AND id = ?", (project, user["id"], item))
+    else:
+        row = await state.db.aone("SELECT id, user_id, name, filename, workflow, settings FROM generations WHERE kind = 'video' "
+                                  "AND user_id = ? AND project_id IS NULL AND id = ?", (user["id"], item))
+    if row is None or not (await offload(state.outputs.folder, row["user_id"]) / row["filename"]).is_file():
+        return None
+    settings = row["settings"] if isinstance(row["settings"], dict) else json.loads(row["settings"] or "{}")
+    return {"id": row["id"], "name": row["name"], "route": agent.ending_route(row["workflow"], settings)}
 
 
 async def _finished(state, job_id, timeout=FILM_WAIT):

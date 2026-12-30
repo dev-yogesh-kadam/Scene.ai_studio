@@ -25,7 +25,7 @@ import re
 from . import drafts, skills, staff, steps
 
 AREA = "internals"   # the staff area that shows them (staff.AREAS)
-ROW_KEYS = ("type", "id", "tool", "state", "icon", "text", "safe", "at", "seconds", "why")
+ROW_KEYS = ("type", "id", "tool", "state", "icon", "text", "safe", "at", "seconds", "why", "details")   # details: Task 58A
 STOPPED = "The agent stopped before it finished."
 
 
@@ -108,7 +108,7 @@ def private_names(db, owner_id):
 def _private(text, names):
     """A private skill named "a private skill": its title only where it is quoted, its /my-command anywhere."""
     for name in names:
-        if name.startswith(skills.PRIVATE):
+        if name.startswith((skills.PRIVATE, skills.ORG)):
             pattern = r"(?<![\w-])/?{}(?![\w-])".format(re.escape(name))
         else:
             pattern = r"[“\"‘']\s*{}\s*[”\"’']".format(re.escape(name))
@@ -126,7 +126,7 @@ def skill_free(text, studio):
     text = str(text or "")
     if not studio:
         return text
-    if any(skills.copied_lines(part, studio) for part in [text] + QUOTED.findall(text)):
+    if any(skills.copied_lines(part, studio) for part in [text] + QUOTED.findall(text)) or skills.studio_overlap(text)["copies"]:
         return skills.LEFT_OUT
     return text
 
@@ -190,7 +190,9 @@ class Reader:
         if event.get("icon") == "info" and not self.whole:   # what the model read and wrote, in tokens: a tally, not a step
             return None
         new = event.get("state") in steps.STATES
-        if self.whole:
+        # Task 38: the studio's own notes on how it steered the model (steps.Quiet) read in plain words in Studio for
+        # everyone, an admin too; the console's session view keeps their text
+        if self.whole and not (new and event.get("quiet")):
             found = {k: event[k] for k in ROW_KEYS if k in event}
             found["text"] = self._whole_words(found.get("text"))
             if "safe" in found:
@@ -211,7 +213,7 @@ class Reader:
 
     def reply(self, text):
         text = str(text or "")
-        if not self.whole:
+        if not self.admin:   # Task 37B: an Insider too; only the Studio admin reads a reply unfiltered
             text = _scrub(text, None, self.studio)
         return _private(text, self.private) if self.private else text
 
@@ -223,7 +225,7 @@ class Reader:
         text = drafts.tidy(text)
         if self.private:
             text = text.rpartition("\n")[0]
-        elif not self.whole:
+        elif not self.admin:
             head, _, last = text.rpartition("\n")
             plain = skills._plain(last)
             if plain and (plain in self.studio or SENTENCES.split(plain)[-1] in self.studio):

@@ -4,8 +4,11 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { shownCredits } from '../../../common/format';
-import { useEffect, useState } from 'react';
-import { motionEstimate, motionRender, type MotionField, type MotionTemplate } from '@scene/shared/api/make';
+import { useRef, useState } from 'react';
+import { motionRender, type MotionField, type MotionTemplate } from '@scene/shared/api/make';
+import { api } from '../../../common/api';
+import { SETTINGS_CHANGED, useGenerationQuote } from '../jobs/useGenerationQuote';
+import { newSubmission, submitGeneration } from '../jobs/submitGeneration';
 import { Field } from '../../../common/components/AuthForm';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { cx } from '../../../common/cx';
@@ -20,42 +23,73 @@ const css = classesOf(css0, css1);
 
 const capital = (text: unknown) => String(text)[0].toUpperCase() + String(text).slice(1);
 
-/** What a render would cost, shown on its button: '' while nothing can be priced yet (the form is not filled in). */
+/** What a render would cost, shown on its button ('' while nothing can be priced yet: the form is not filled in), and
+ *  the price itself for Render (useGenerationQuote, Task 41: each answer belongs to the body it was asked for). */
 export function useMotionCost(body: unknown) {
-  const [cost, setCost] = useState('');
-  const key = JSON.stringify(body);
-  useEffect(() => {
-    let live = true;
-    const timer = setTimeout(() => {
-      motionEstimate(JSON.parse(key) as unknown).then(
-        (quote) => live && setCost(quote.credits ? `${shownCredits(quote.credits)} cr` : 'Free'),
-        () => live && setCost(''),
-      );
-    }, 300);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [key]);
-  return cost;
+  const pricing = useGenerationQuote<{ credits: number }>(
+    JSON.stringify(body),
+    (key, signal) => api<{ credits: number }>('/api/motion/estimate', { method: 'POST', body: key, signal }),
+    300,
+  );
+  const quote = pricing.state === 'failed' ? null : pricing.quote;
+  const text = !quote ? '' : quote.credits ? `${shownCredits(quote.credits)} cr` : 'Free';
+  return {
+    text,
+    faded: pricing.state !== 'ready',
+    settled: pricing.settled,
+    /** why pricing failed ('' when it did not), and Try again */
+    error: pricing.error,
+    retry: pricing.retry,
+  };
 }
 
-/** Sending a render: its button says so, then the note says it will appear on the canvas, or why it didn't go. */
+/** Pricing failed: the reason and Try again, as Quick actions shows it (no number). */
+export function PriceFailed({ cost }: { cost: MotionCost }) {
+  if (!cost.error) return null;
+  return (
+    <p className={cx('error notice', s.notice)} data-testid="motion-price-failed">
+      {cost.error}{' '}
+      <button className="btn small quiet" onClick={cost.retry}>
+        Try again
+      </button>
+    </p>
+  );
+}
+export type MotionCost = ReturnType<typeof useMotionCost>;
+
+/** Sending a render: its button says so, then the note says it will appear on the canvas, or why it didn't go. Never
+ *  charged more than the price shown, and one press is one render (submitGeneration, Task 41). */
 export function useRender() {
   const client = useQueryClient();
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState({ text: '', ok: false });
   const [stop, setStop] = useState<LimitStop | null>(null); // a limit stopped it: Ask for more beside the words
-  const send = async (body: unknown) => {
+  const press = useRef(newSubmission()).current;
+  const send = async (body: Record<string, unknown>, cost?: MotionCost) => {
+    if (press.busy) return; // a double click: the first press is on its way (and owns "sending")
     setNote({ text: '', ok: false });
     setStop(null);
     setSending(true);
     try {
-      await motionRender(body);
-      void client.invalidateQueries({ queryKey: JOBS });
-      setNote({ text: 'Rendering. It will appear on the canvas.', ok: true });
+      const made = await submitGeneration({
+        slot: press,
+        key: JSON.stringify(body),
+        price: cost
+          ? async () => {
+              const q = await cost.settled();
+              return q ? q.credits : null;
+            }
+          : undefined,
+        send: (fields) => motionRender({ ...body, ...fields }),
+      });
+      if (made) {
+        void client.invalidateQueries({ queryKey: JOBS });
+        setNote({ text: 'Rendering. It will appear on the canvas.', ok: true });
+      }
     } catch (e) {
-      setNote({ text: (e as Error).message, ok: false });
+      const said = (e as Error).message;
+      // this form's button is Render: the note names it
+      setNote({ text: said === SETTINGS_CHANGED ? 'Settings changed while pricing: press Render again.' : said, ok: false });
       setStop(limitStopOf(e));
     }
     setSending(false);
@@ -127,7 +161,7 @@ export function MotionForm({
   const blocked = render.sending || (template.needs === 'video' && !over);
   const go = () => {
     if (blocked) return;
-    void render.send({ template: template.id, values, source: over ? over.id : null, project_id: project });
+    void render.send({ template: template.id, values, source: over ? over.id : null, project_id: project }, cost);
   };
   return (
     <div className={s.quick}>
@@ -164,11 +198,14 @@ export function MotionForm({
           {render.note.text}
         </p>
         <AskForMore stop={render.stop} />
+        {!render.note.text && <PriceFailed cost={cost} />}
       </div>
       <div className={s['quick-foot']}>
         <button className={cx('btn generate', s.generate)} disabled={blocked} onClick={go}>
           <span>{render.sending ? <Sending /> : 'Render'}</span>
-          <span className="cost">{cost}</span>
+          <span className="cost" style={cost.faded ? { opacity: 0.45 } : undefined}>
+            {cost.text}
+          </span>
         </button>
       </div>
     </div>

@@ -256,6 +256,7 @@ function PromptField({ form, control, onValue }: { form: JobForm; control: Contr
         />
       </div>
       <textarea
+        data-keep-typed=""
         placeholder={control.label}
         value={String(form.values[control.id] ?? '')}
         onChange={(e) => onValue(e.target.value)}

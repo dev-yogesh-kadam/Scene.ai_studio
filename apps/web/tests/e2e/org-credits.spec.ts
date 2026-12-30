@@ -135,9 +135,9 @@ test('a member reaches the daily limit and reads the right message; a second mem
   const price = (await (
     await first.page.request.post('/api/motion/estimate', { data: { ...TITLE, project_id: project.id } })
   ).json()) as { credits: number };
-  // the Owner sets the Members' daily limit to one render's price, in organization settings
-  await owner.page.goto('/settings/organization');
-  await owner.page.getByLabel('Members, each day').fill(creditsInput(price.credits)); // typed in credits
+  // the Owner sets the Members' daily limit to one render's price, in Manage team's Set limits (Task 35)
+  await owner.page.goto('/settings/team');
+  await owner.page.getByLabel('Creators, each day').fill(creditsInput(price.credits)); // typed in credits
   await owner.page.getByRole('button', { name: 'Save limits' }).click();
   await expect(owner.page.getByText('Limits saved.')).toBeVisible();
   await shots(owner.page, 'organization-credits-and-limits', async () => {
@@ -148,12 +148,18 @@ test('a member reaches the daily limit and reads the right message; a second mem
   await second.page.goto('/home');
   const before = ((await (await second.page.request.get(`/api/orgs/${org.ref}/credits`)).json()) as { balance: number })
     .balance;
-  await expect(badge(second.page)).toContainText(shownCredits(before));
+  // Changed on purpose in Task 35 (fix 1): the top bar shows what she may spend now (her daily limit, under the
+  // balance); the organization's balance is in its pop-up, which follows it live
+  await expect(badge(second.page)).toContainText(`${shownCredits(price.credits)}`);
+  await expect(badge(second.page)).toContainText('left today');
+  await badge(second.page).click();
+  const balanceLine = second.page.getByTestId('panel-balance');
+  await expect(balanceLine).toContainText(shownCredits(before));
 
   const one = await first.page.request.post('/api/motion/render', { data: { ...TITLE, project_id: project.id } });
   expect(one.ok(), await one.text()).toBe(true);
   // the second member's browser shows the new balance without a reload; never the first member's own use
-  await expect(badge(second.page)).toContainText(shownCredits(before - price.credits));
+  await expect(balanceLine).toContainText(shownCredits(before - price.credits));
   const theirs = (await (await second.page.request.get(`/api/orgs/${org.ref}/credits`)).json()) as {
     used_today: number;
   };
@@ -170,7 +176,9 @@ test('a member reaches the daily limit and reads the right message; a second mem
   await expect(
     first.page.getByText(`${shownCredits(price.credits)} of ${shownCredits(price.credits)} used`),
   ).toBeVisible();
-  await expect(first.page.getByText(/You've reached your daily limit\. The organization still has credits\./)).toBeVisible();
+  await expect(
+    first.page.getByText(/You've reached your daily limit\. The organization still has credits\./),
+  ).toBeVisible();
   await expect(first.page.getByTestId('my-limit-day')).toContainText('Starts again at midnight');
   await shots(first.page, 'credit-panel-limit-reached', async () => {
     if (!(await first.page.getByText('Your limits').isVisible())) await badge(first.page).click();
@@ -189,8 +197,11 @@ test('the console lists organizations by balance and adds credits with a note', 
     await expect(page.getByRole('main').getByText('Monsoon Pictures')).toBeVisible();
   });
   await page.getByRole('main').getByText('Monsoon Pictures').click();
-  const drawer = page.getByRole('dialog', { name: 'Monsoon Pictures' });
-  await expect(drawer.getByText('Who used what')).toBeVisible();
+  // Task 31: its own page (not a drawer)
+  await expect(page).toHaveURL(/\/organizations\/ORG[A-Za-z0-9]{13}$/);
+  const drawer = page.getByRole('main');
+  // Task 35A: People and Who used what are one People list
+  await expect(drawer.getByRole('heading', { name: 'People', level: 2 })).toBeVisible();
   await drawer.getByRole('button', { name: 'Add or take credits' }).click();
   await expect(page.locator('dialog[open]').getByRole('heading', { name: 'Add credits' })).toBeVisible();
   await shots(page, 'console-add-credits-dialog', async () => {

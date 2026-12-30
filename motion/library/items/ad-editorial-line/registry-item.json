@@ -1,0 +1,31 @@
+{
+  "name": "ad-editorial-line",
+  "type": "hyperframes:component",
+  "title": "Editorial Line",
+  "description": "Type: one line of serif words arrives with its letter-spacing closing from wide to set while each word rises in its own mask, an optional kicker above and a thin rule drawn to the line's width, then holds. Slot: plate (a shot or a picture, with a quiet scrim).",
+  "tags": ["ad", "type", "editorial", "serif", "tracking", "headline", "line", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["type"],
+  "fits": ["any"],
+  "needs": ["words"],
+  "seconds": [2.5, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "line", "type": "string", "label": "The line", "default": "Made slowly, worn for years"},
+    {"id": "kicker", "type": "string", "label": "Small words above (empty hides them)", "default": "Since 1962"},
+    {"id": "font", "type": "enum", "label": "Font", "default": "Cormorant Garamond", "options": ["Cormorant Garamond", "Playfair Display", "Fraunces", "DM Serif Display", "Inter"]},
+    {"id": "ink", "type": "color", "label": "Colour of the words", "default": "#f7f1e6"},
+    {"id": "accent", "type": "color", "label": "Colour of the rule", "default": "#c9a46a"},
+    {"id": "ground", "type": "color", "label": "Ground when there is no plate", "default": "#2c2621"},
+    {"id": "place", "type": "enum", "label": "Where the words sit", "default": "middle", "options": ["top", "middle", "bottom"]},
+    {"id": "align", "type": "enum", "label": "Alignment", "default": "center", "options": ["left", "center"]},
+    {"id": "rule", "type": "boolean", "label": "Thin rule under the line", "default": true},
+    {"id": "scrim", "type": "number", "label": "Scrim strength (0 to 0.8)", "default": 0.45, "min": 0, "max": 0.8},
+    {"id": "at", "type": "number", "label": "When the words start (s)", "default": 0.3, "min": 0, "max": 4},
+    {"id": "seconds", "type": "number", "label": "How long the move takes (s)", "default": 1.8, "min": 1, "max": 4}
+  ],
+  "files": [
+    {"path": "ad-editorial-line.html", "target": "compositions/ad/ad-editorial-line.html", "type": "hyperframes:composition"}
+  ]
+}

@@ -1,5 +1,5 @@
 id: generation
-title: The providers' other video and picture models (Kling, Gemini, Grok, Happy Horse, FLUX 3, Nano Banana, GPT Image, Seedream, Ideogram)
+title: The other video and picture models (those without a guide of their own)
 workflows: ^(video|image)/@(?!minimax_h3|seedance_|wan_3_0)
 length: 50 to 180 words
 limit: 400

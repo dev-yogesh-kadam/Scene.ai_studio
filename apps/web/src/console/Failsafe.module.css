@@ -1,0 +1,28 @@
+/* What the console shows in place of a part that stopped with an error (Failsafe.tsx). Colours from tokens only. */
+.screen {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  max-width: 560px;
+  margin: 48px auto;
+  padding: 20px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.section {
+  margin: 24px 0;
+}
+
+.screen h2 {
+  margin: 0;
+  font: var(--t-title3);
+}
+
+.why {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

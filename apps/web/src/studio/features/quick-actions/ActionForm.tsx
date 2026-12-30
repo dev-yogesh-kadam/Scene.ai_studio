@@ -7,7 +7,8 @@ import { useEffect, useRef } from 'react';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { Segmented } from '../../../common/components/Segmented';
 import { cx } from '../../../common/cx';
-import { byRole, offered, pickerEntries } from '../jobs/jobForm';
+import { byRole, needCredits, offered, pickerEntries } from '../jobs/jobForm';
+import { LockedButton, LockedOptions } from '../jobs/LockedModel';
 import { KeepField } from '../kit/KeepField';
 import { Pills } from './Pills';
 import { RefHint, Source, type Pick } from './RefSlots';
@@ -79,12 +80,21 @@ export function ActionForm({ action, label, project, pick, focus, onBack }: Prop
                   Choose a model…
                 </option>
               )}
-              {pickerEntries(form.catalog, (w) => w.title.replace(/^Text to Image:\s*/i, '')).map((e) => (
+              {pickerEntries(
+                form.catalog.filter((w) => !w.locked),
+                (w) => w.title.replace(/^Text to Image:\s*/i, ''),
+              ).map((e) => (
                 <option key={e.value} value={e.value}>
                   {e.label}
                 </option>
               ))}
+              <LockedOptions
+                rows={form.catalog}
+                label={(w) => w.title.replace(/^Text to Image:\s*/i, '')}
+                need={form.catalog.some((w) => !w.locked) ? '' : needCredits(form.listed, form.kind)}
+              />
             </select>
+            <LockedButton rows={form.catalog} list={form.listed} project={project || null} />
             {wf?.ref_naming?.license && <div className={s['ref-license']}>{wf.ref_naming.license}</div>}
           </div>
         )}
@@ -110,6 +120,7 @@ export function ActionForm({ action, label, project, pick, focus, onBack }: Prop
               ref={prompt}
               rows={5}
               aria-label="Prompt"
+              data-keep-typed=""
               placeholder={PLACEHOLDER[form.kind] || 'Describe the shot'}
               value={action.text}
               onChange={(e) => action.setText(e.target.value)}
@@ -128,6 +139,7 @@ export function ActionForm({ action, label, project, pick, focus, onBack }: Prop
               <textarea
                 rows={5}
                 aria-label={short(c.label)}
+                data-keep-typed=""
                 placeholder={c.label}
                 value={String(form.values[c.id] ?? '')}
                 onChange={(e) => setForm((was) => ({ ...was, values: { ...was.values, [c.id]: e.target.value } }))}
@@ -144,6 +156,11 @@ export function ActionForm({ action, label, project, pick, focus, onBack }: Prop
         )}
         <p className={cx('error notice', s.notice)}>
           {action.note}{' '}
+          {action.pricing === 'failed' && (
+            <button className="btn small quiet" onClick={action.retryPrice}>
+              Try again
+            </button>
+          )}
           <AskForMore
             stop={
               action.quote && action.note && action.note === priceProblem(action.quote) ? quoteStop(action.quote) : null
@@ -160,7 +177,11 @@ export function ActionForm({ action, label, project, pick, focus, onBack }: Prop
           onClick={() => void action.generate()}
         >
           <span>{action.sending ? 'Sending…' : label}</span>
-          <span className="cost" title={quote?.payer ? priceWords(quote) : undefined}>
+          <span
+            className="cost"
+            title={quote?.payer ? priceWords(quote) : undefined}
+            style={action.pricing === 'ready' ? undefined : { opacity: 0.45 }} // an older price while pricing
+          >
             {quote ? `${shownCredits(quote.credits)} cr` : ''}
           </span>
         </button>

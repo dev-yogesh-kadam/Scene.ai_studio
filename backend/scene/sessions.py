@@ -70,6 +70,94 @@ def fullness(tokens, window):
     return min(1.0, max(0.0, tokens / window)) if window and tokens else 0.0
 
 
+# Task 39B: besides COMPACT, a session is compacted between turns when it passes a ceiling in tokens, and when a header
+# skill's run moves to a new stage while the session is above a floor (the next stage needs only the summary, the
+# header skill, the status path and that stage's craft skills: skills.resume_note, stage_crafts). Console: Agent,
+# Settings ("Context"). Never while the user answers a card or an approval card is open.
+CEILING = 120_000      # tokens: compacted between turns past this, whatever its window
+STAGE_FLOOR = 60_000   # tokens: compacted when its run's stage moved, once it is above this
+CONTEXT_SETTINGS = {"agent_ceiling_tokens": (CEILING, 20_000, 1_000_000),
+                    "agent_stage_floor_tokens": (STAGE_FLOOR, 0, 1_000_000)}
+# What the summary of a compaction keeps (Claude Code's "/compact <instructions>"): the run state holds the rest.
+COMPACT_KEEP = ("Keep in the summary, word for word where it matters: every decision the user made; each question card "
+                "they answered, with the question and the option they chose or the words they wrote; every name (people, "
+                "the brand, the product, places, voices); everything they refused or asked not to do; and which models "
+                "and resolutions were settled. Leave out skill texts, tool results, prompts and plans: the run's state "
+                "holds them.")
+
+
+def context_settings(db):
+    """{"ceiling", "stage_floor"} in tokens, as an admin set them (each within its range), or the defaults."""
+    found = {}
+    for key, (default, low, high) in CONTEXT_SETTINGS.items():
+        try:
+            value = int(float(db.setting(key, default)))
+        except (TypeError, ValueError):
+            value = default
+        found[key] = min(high, max(low, value))
+    return {"ceiling": found["agent_ceiling_tokens"], "stage_floor": found["agent_stage_floor_tokens"]}
+
+
+def save_context_settings(db, body):
+    """Save {"ceiling"?, "stage_floor"?} (tokens); ValueError for a number out of its range. Returns context_settings."""
+    names = {"ceiling": "agent_ceiling_tokens", "stage_floor": "agent_stage_floor_tokens"}
+    wanted = dict(context_settings(db))
+    for field, key in names.items():
+        if field not in (body or {}):
+            continue
+        default, low, high = CONTEXT_SETTINGS[key]
+        value = body[field]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+            raise ValueError("Give {} as a whole number of tokens.".format(field.replace("_", " ")))
+        if not low <= int(value) <= high:
+            raise ValueError("{} must be between {:,} and {:,} tokens.".format(field.replace("_", " ").capitalize(), low, high))
+        wanted[field] = int(value)
+    if wanted["stage_floor"] > wanted["ceiling"]:
+        raise ValueError("The stage-end floor must not be above the ceiling.")
+    for field, key in names.items():
+        db.set_setting(key, str(wanted[field]))
+    return context_settings(db)
+
+
+def count_repeats(db, n, now=None):
+    """Task 58A: add `n` repeats (a read asked again in one message, answered without doing it again) to today's count."""
+    key = "agent_repeats:" + time.strftime("%Y-%m-%d", time.localtime(now or time.time()))
+    try:
+        before = int(db.setting(key, "0") or 0)
+    except (TypeError, ValueError):
+        before = 0
+    db.set_setting(key, str(before + int(n)))
+
+
+def repeats_by_day(db, days=7, now=None):
+    """[{"day", "repeats"}] for the last `days` days, the oldest first (count_repeats)."""
+    now = now or time.time()
+    found = []
+    for back in range(days - 1, -1, -1):
+        day = time.strftime("%Y-%m-%d", time.localtime(now - back * 86400))
+        try:
+            found.append({"day": day, "repeats": int(db.setting("agent_repeats:" + day, "0") or 0)})
+        except (TypeError, ValueError):
+            found.append({"day": day, "repeats": 0})
+    return found
+
+
+def compact_reason(tokens, window, settings, stage_moved=False, card_open=False):
+    """Why a session is compacted before this turn, or None: "full" (COMPACT of its window, always), "ceiling" (past
+    the ceiling) or "stage" (its run moved to a new stage and it is above the floor). The last two wait while the user
+    answers a card or an approval card is open."""
+    tokens = int(tokens or 0)
+    if fullness(tokens, window) >= COMPACT:
+        return "full"
+    if card_open or not tokens:
+        return None
+    if tokens >= settings["ceiling"]:
+        return "ceiling"
+    if stage_moved and tokens >= settings["stage_floor"]:
+        return "stage"
+    return None
+
+
 def context(tokens, window):
     """What the agent panel is told of a session's context after a message: {"tokens", "window", "percent",
     "offer"} (offer: it is past OFFER, so the user may compact it now; at COMPACT it is compacted on its own)."""

@@ -18,6 +18,7 @@ import { EXAMPLE_DEFAULTS, EXAMPLE_KINDS } from './homeMedia';
 import { PROMPT_MAX, READY_PROMPT, firstName, kindOf, type Kind } from './kinds';
 import { useStartFilm } from './startFilm';
 import s from './HomePage.module.css';
+import { useModelsRev } from '../../features/jobs/LockedModel';
 
 const STEPS = [
   { title: 'Describe it', line: 'One line or a whole script' },
@@ -32,9 +33,10 @@ function useHasModels() {
     queryFn: () => api<{ online: boolean; models?: string[] }>('/api/agent/status'),
     staleTime: 120000,
   });
-  const catalog = useQuery({ queryKey: ['home-catalog'], queryFn: loadCatalog, staleTime: 120000 });
+  const modelsRev = useModelsRev(); // an organization's model choice changed: asked again (Task 34)
+  const catalog = useQuery({ queryKey: ['home-catalog', modelsRev], queryFn: () => loadCatalog(), staleTime: 120000 });
   if (agent.isPending || catalog.isPending) return true; // not said until known
-  const renders = (catalog.data?.workflows ?? []).some((w) => !w.error);
+  const renders = (catalog.data?.workflows ?? []).some((w) => !w.error && !w.locked); // a locked one renders nothing (Task 34)
   return !!agent.data?.online && renders;
 }
 
@@ -76,6 +78,8 @@ export function FirstSteps({ org, rows, waiting }: { org: Org; rows: ProjectRow[
       >
         <textarea
           aria-label="Prompt"
+          data-keep-typed=""
+          data-keep-typed-example={READY_PROMPT}
           rows={2}
           maxLength={PROMPT_MAX}
           value={prompt}
@@ -130,7 +134,7 @@ export function FirstSteps({ org, rows, waiting }: { org: Org; rows: ProjectRow[
           <Icon name="play" />
           Watch a 60-second tour
         </Link>
-        {org.role !== 'member' && (
+        {(org.role === 'owner' || org.role === 'manager' || org.role === 'admin') && (
           <Link to="/settings/organization#people">
             <Icon name="addperson" />
             Invite your team

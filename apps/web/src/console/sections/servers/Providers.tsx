@@ -5,13 +5,17 @@
 // ElevenLabs (voiceovers and sound effects) each have a card of their own at the top, there before any key
 // (OneOnlyCard). See backend/scene/api/providers.py,
 // providers/registry.py and providers/router.py.
+// Task 35A fix 13 (APIs & servers): the list shows one short card a provider (ProviderTile: name, dot, one line,
+// Switch off) and What makes what on top as a table with a search and filters; each provider has a page
+// (ProviderPage, /endpoints/<id>) with its keys, its models by category (each folding) and every option its card had.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { api } from '../../../common/api';
 import { Field } from '../../../common/components/AuthForm';
 import { Segmented } from '../../../common/components/Segmented';
 import { classesOf } from '../../../common/cx';
-import { Notice, ago, failed, sure } from '../shared/ui';
+import { Notice, SearchBox, ago, failed, sure } from '../shared/ui';
 import { creditsText } from '../../../common/format';
 import { creditsInput } from '../../../common/creditTyping';
 import css0 from '../../../common/components/Shared.module.css';
@@ -20,7 +24,6 @@ import css2 from '../../../common/components/Shared3.module.css';
 import css3 from './Servers.module.css';
 import css4 from '../../../studio/pages/create/CreatePage.module.css';
 import { type ClaudeStatus } from './claude';
-import { ClaudeAccounts } from './ClaudeAccounts';
 import {
   catalogWords,
   pictureModels,
@@ -32,7 +35,6 @@ import {
   unlockWords,
   capOrNull,
   wholeOrNull,
-  type Capability,
   type CatalogModel,
   type Check,
   type CoverageData,
@@ -56,7 +58,7 @@ const ONE_ONLY_CARDS: Record<string, { title: string; about: string }> = {
   elevenlabs: { title: 'ElevenLabs', about: 'Voiceovers and sound effects. Uses your ElevenLabs plan.' },
 };
 const NEW = 'new:'; // a choice of the Add key form's provider list: a new provider of this kind
-const CLAUDE_KINDS = ['claude_local', 'anthropic']; // what the agent's model can come from
+export const CLAUDE_KINDS = ['claude_local', 'anthropic']; // what the agent's model can come from (the Claude page)
 
 type Props = {
   data: ProvidersData;
@@ -470,7 +472,7 @@ function OneOnlyCard({ p, data, done }: { p: Provider; data: ProvidersData; done
         <span className="muted small">{!keyed ? 'No key yet' : p.active ? '' : 'Off'}</span>
       </div>
       <p className="muted small">{p.catalog ? catalogWords(p.catalog) : words.about}</p>
-      {p.catalog ? <ModelList models={p.catalog} /> : null}
+      <ProviderModels p={p} />
       {p.keys.map((k) => (
         <KeyLine key={k.id} k={k} done={done} />
       ))}
@@ -490,6 +492,34 @@ function OneOnlyCard({ p, data, done }: { p: Provider; data: ProvidersData; done
           {p.catalog ? <AudienceButtons models={p.catalog} done={done} /> : null}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A provider's models by category (Video, Image, Talking head, Video to video…), each folding: OpenRouter's from its
+ *  catalog (video and pictures, offered or not and why), the others' from what their keys unlock. */
+function ProviderModels({ p }: { p: Provider }) {
+  if (p.catalog) return <ModelList models={p.catalog} />;
+  const groups = new Map<string, Map<string, string>>();
+  for (const k of p.keys)
+    for (const u of k.unlocks ?? []) {
+      const group = groups.get(u.words) ?? new Map<string, string>();
+      for (const m of u.models) group.set(m.id, m.name);
+      groups.set(u.words, group);
+    }
+  if (!groups.size) return null;
+  return (
+    <div data-testid={`provider-models-${p.id}`}>
+      {[...groups.entries()].map(([words, models]) => (
+        <details key={words} className="small">
+          <summary>{`${words} (${models.size})`}</summary>
+          <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {[...models.entries()].map(([id, name]) => (
+              <li key={id}>{name}</li>
+            ))}
+          </ul>
+        </details>
+      ))}
     </div>
   );
 }
@@ -609,6 +639,7 @@ function ProviderCard({ p, done }: { p: Provider; done: (d: ProvidersData) => vo
         {p.models ? `${p.models} model${p.models === 1 ? '' : 's'}` : 'No models known yet'} · {p.keys.length} key
         {p.keys.length === 1 ? '' : 's'}
       </p>
+      <ProviderModels p={p} />
       {p.keys.map((k) => (
         <KeyLine key={k.id} k={k} done={done} />
       ))}
@@ -654,38 +685,27 @@ function ProviderCard({ p, done }: { p: Provider; done: (d: ProvidersData) => vo
   );
 }
 
-/** One capability's line of What makes what: the models that make it, each with its keys. */
-function CapabilityLine({ c }: { c: Capability }) {
-  return (
-    <tr data-testid={`capability-${c.capability}`}>
-      <td>
-        <strong>{c.words}</strong>
-      </td>
-      <td className="small">
-        {c.state === 'none' || !c.models.length ? (
-          <span className="muted">Nothing makes this yet: add a provider key</span>
-        ) : (
-          c.models.map((m) => (
-            <div key={m.id}>
-              {m.name}
-              {m.keys.length ? (
-                <span className="muted">
-                  {' · ' + m.keys.map((k) => k.label + (k.mode === 'test' ? ' (test key)' : '')).join(', ')}
-                </span>
-              ) : null}
-            </div>
-          ))
-        )}
-      </td>
-    </tr>
-  );
-}
+/** One line of What makes what: a kind of work and one model that makes it, who makes it, and its keys. */
+type WorkLine = {
+  capability: string;
+  words: string;
+  model: string;
+  modelId: string;
+  providers: string[];
+  keys: { label: string; mode: string; status: string }[];
+};
 
-/** What makes what: each kind of work and the providers' models (and their keys) that make it. Read only: a key added
- * or switched off above changes it. */
-function WhatMakesWhat({ version }: { version: unknown }) {
+/** What makes what (Task 35A): every kind of work and each model that makes it, which provider makes it (ComfyUI,
+ *  OpenRouter…) and its keys, with a search ("minimax" finds every MiniMax model and who makes it), filters by kind
+ *  of work, by provider and has a key / no key yet; the kinds nothing makes yet under one fold. Read only: a key
+ *  added or switched off on a provider's page changes it. */
+export function WhatMakesWhat({ version }: { version: unknown }) {
   const [data, setData] = useState<CoverageData | null>(null);
   const [problem, setProblem] = useState('');
+  const [q, setQ] = useState('');
+  const [work, setWork] = useState('');
+  const [maker, setMaker] = useState('');
+  const [keyed, setKeyed] = useState('');
   useEffect(() => {
     let live = true;
     api<CoverageData>(PATH + '/capabilities').then(
@@ -696,41 +716,195 @@ function WhatMakesWhat({ version }: { version: unknown }) {
       live = false;
     };
   }, [version]);
+  const lines = useMemo<WorkLine[]>(
+    () =>
+      (data?.capabilities ?? []).flatMap((c) =>
+        c.models.map((m) => ({
+          capability: c.capability,
+          words: c.words,
+          model: m.name,
+          modelId: m.id,
+          providers: m.providers ?? [],
+          keys: m.keys,
+        })),
+      ),
+    [data],
+  );
   if (problem) return <p className="small error">What makes what could not be read: {problem}</p>;
   if (!data) return null;
-  const none = data.capabilities.filter((c) => c.state === 'none').length;
+  const nothing = data.capabilities.filter((c) => c.state === 'none' || !c.models.length);
+  const makers = [...new Set(lines.flatMap((l) => l.providers))].sort();
+  const low = q.trim().toLowerCase();
+  const shown = lines.filter(
+    (l) =>
+      (!work || l.capability === work) &&
+      (!maker || l.providers.includes(maker)) &&
+      (!keyed || (keyed === 'yes') === l.keys.length > 0) &&
+      (!low || [l.model, l.modelId, l.words, ...l.providers].some((text) => (text || '').toLowerCase().includes(low))),
+  );
   return (
     <div className={css('card')} data-testid="what-makes-what" style={{ marginTop: 18 }}>
       <div className={css('card-head')}>
         <h2>What makes what</h2>
         <span className="muted small">
-          {none ? `Nothing makes ${none} kind${none === 1 ? '' : 's'} of work yet` : 'Every kind of work has a model'}
+          {nothing.length
+            ? `Nothing makes ${nothing.length} kind${nothing.length === 1 ? '' : 's'} of work yet`
+            : 'Every kind of work has a model'}
         </span>
       </div>
-      <p className="muted small">
-        Each kind of work and the providers&apos; models that make it, from the keys above. A model with only test keys
-        makes test results.
-      </p>
+      <div className={css('toolbar')} style={{ flexWrap: 'wrap' }}>
+        <SearchBox placeholder="Search model, work or provider" value={q} onChange={setQ} />
+        <select
+          className={css('filter')}
+          aria-label="Kind of work"
+          value={work}
+          onChange={(e) => setWork(e.target.value)}
+        >
+          <option value="">Every kind of work</option>
+          {data.capabilities
+            .filter((c) => c.models.length)
+            .map((c) => (
+              <option key={c.capability} value={c.capability}>
+                {c.words}
+              </option>
+            ))}
+        </select>
+        <select className={css('filter')} aria-label="Made by" value={maker} onChange={(e) => setMaker(e.target.value)}>
+          <option value="">Every provider</option>
+          {makers.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+        <select
+          className={css('filter')}
+          aria-label="Has a key"
+          value={keyed}
+          onChange={(e) => setKeyed(e.target.value)}
+        >
+          <option value="">With or without a key</option>
+          <option value="yes">Has a key</option>
+          <option value="no">No key yet</option>
+        </select>
+      </div>
       <div className={css('table-wrap')}>
         <table style={{ width: '100%' }}>
           <thead>
             <tr>
               <th>Work</th>
-              <th>Models and their keys</th>
+              <th>Model</th>
+              <th>Made by</th>
+              <th>Keys</th>
             </tr>
           </thead>
           <tbody>
-            {data.capabilities.map((c) => (
-              <CapabilityLine key={c.capability} c={c} />
+            {shown.map((l) => (
+              <tr key={l.capability + '|' + l.modelId} data-testid={`capability-${l.capability}`}>
+                <td>
+                  <strong>{l.words}</strong>
+                </td>
+                <td className="small">{l.model}</td>
+                <td className="small">{l.providers.join(', ') || <span className="muted">—</span>}</td>
+                <td className="small">
+                  {l.keys.length ? (
+                    l.keys.map((k) => k.label + (k.mode === 'test' ? ' (test key)' : '')).join(', ')
+                  ) : (
+                    <span className="muted">No key yet</span>
+                  )}
+                </td>
+              </tr>
             ))}
+            {shown.length ? null : (
+              <tr>
+                <td colSpan={4} className="muted">
+                  Nothing matches.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
+      </div>
+      {nothing.length ? (
+        <details className="small" data-testid="nothing-makes" style={{ marginTop: 10 }}>
+          <summary>{`Nothing makes this yet (${nothing.length})`}</summary>
+          <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {nothing.map((c) => (
+              <li key={c.capability} data-testid={`capability-${c.capability}`}>
+                {c.words}: add a provider key
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      <p className="muted small" style={{ marginTop: 10 }}>
+        A model with only test keys makes test results.
+      </p>
+    </div>
+  );
+}
+
+/** One provider's line on the list: "93 models · 1 key", "No key yet", "Off". */
+export function providerLine(p: Provider) {
+  const models = p.catalog ? p.catalog.filter((m) => m.offered).length : p.models;
+  const keys = p.keys.length;
+  if (!keys && p.kind in ONE_ONLY_CARDS) return 'No key yet';
+  return [
+    p.active ? '' : 'Off',
+    models ? `${models} model${models === 1 ? '' : 's'}` : 'No models known yet',
+    `${keys} key${keys === 1 ? '' : 's'}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** A short card on the list (Task 35A): name, status dot, one line, Switch off; the card opens the page. */
+export function ProviderTile({
+  to,
+  title,
+  dot,
+  line,
+  testid,
+  action,
+}: {
+  to: string;
+  title: string;
+  dot: string;
+  line: string;
+  testid: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className={css('card provider-tile')} data-testid={testid}>
+      <div className={css('card-head')} style={{ justifyContent: 'flex-start', gap: 10 }}>
+        <span className={css('dot ' + dot)} />
+        <h2>
+          <Link to={to}>{title}</Link>
+        </h2>
+      </div>
+      <p className="muted small" data-testid={`${testid}-line`}>
+        {line}
+      </p>
+      <div className="row">
+        <Link className="btn small" to={to}>
+          Open
+        </Link>
+        {action}
       </div>
     </div>
   );
 }
 
-export function ProvidersPart({ data, refresh }: Props) {
+/** The dot of a provider: green with a healthy key, red with none healthy, grey when off or with no key. */
+export const providerDot = (p: Provider) => {
+  const healthy = p.keys.some((k) => k.active && k.status === 'ok');
+  return !p.keys.length || !p.active ? '' : healthy ? 'online' : 'offline';
+};
+
+/** The providers on the list: OpenRouter and ElevenLabs first, then the rest (not the Claude ones: their page is
+ *  Claude's), each a short card; "Add key" for a key of any provider, or a new one. `extra`: the other cards
+ *  (Claude, the ComfyUI address, the render machine, Langfuse), drawn after them. */
+export function ProvidersPart({ data, refresh, extra }: Props & { extra?: ReactNode }) {
   const [shown, setShown] = useState(data); // what the last change answered, until the section is asked again
   const [from, setFrom] = useState(data);
   if (from !== data) {
@@ -742,33 +916,88 @@ export function ProvidersPart({ data, refresh }: Props) {
     setShown(got);
     void refresh();
   };
+  const listed = [
+    ...Object.keys(ONE_ONLY_CARDS).flatMap((kind) => shown.providers.filter((p) => p.kind === kind)),
+    ...shown.providers.filter((p) => !CLAUDE_KINDS.includes(p.kind) && !(p.kind in ONE_ONLY_CARDS)),
+  ];
   return (
     <>
+      <WhatMakesWhat version={shown} />
       <div className={css('card-head')} style={{ marginTop: 18 }}>
-        <h2>Providers</h2>
+        <h2>Providers and servers</h2>
         <button className="btn small primary" onClick={() => setAdding(true)}>
           Add key
         </button>
       </div>
       <p className="muted small">
         Every model service is a provider with one or more keys. Add a key and its models appear by themselves; jobs are
-        spread over healthy keys, moving on from a key that is refused.
+        spread over healthy keys, moving on from a key that is refused. Open one for its keys, models and options.
       </p>
       {adding && <AddKey data={shown} close={() => setAdding(false)} done={done} />}
-      {Object.keys(ONE_ONLY_CARDS).flatMap((kind) =>
-        shown.providers
-          .filter((p) => p.kind === kind)
-          .map((p) => <OneOnlyCard key={p.id} p={p} data={shown} done={done} />),
-      )}
-      <ClaudeAccounts />
-      {/* Claude on this PC and Anthropic are the Claude accounts above: each subscription and key listed there */}
-      {shown.providers.map((p) =>
-        CLAUDE_KINDS.includes(p.kind) || p.kind in ONE_ONLY_CARDS ? null : (
-          <ProviderCard key={p.id} p={p} done={done} />
-        ),
-      )}
-      {shown.providers.length ? null : <p className="muted small">None yet.</p>}
-      <WhatMakesWhat version={shown} />
+      <div className={css('provider-tiles')}>
+        {listed.map((p) => (
+          <ProviderTile
+            key={p.id}
+            to={`/endpoints/${p.id}`}
+            title={ONE_ONLY_CARDS[p.kind]?.title ?? p.name}
+            dot={providerDot(p)}
+            line={providerLine(p)}
+            testid={`tile-${p.id}`}
+            action={
+              p.keys.length || !(p.kind in ONE_ONLY_CARDS) ? (
+                <button
+                  className="btn small"
+                  onClick={() =>
+                    void api<ProvidersData>(`${PATH}/${p.id}`, { method: 'PUT', json: { active: !p.active } }).then(
+                      done,
+                      failed,
+                    )
+                  }
+                >
+                  {p.active ? 'Switch off' : 'Switch on'}
+                </button>
+              ) : null
+            }
+          />
+        ))}
+        {extra}
+      </div>
+    </>
+  );
+}
+
+/** One provider's page (Task 35A): everything its card had, its keys and its models by category. */
+export function ProviderPage({ data, provider, refresh }: Props & { provider: Provider }) {
+  const [shown, setShown] = useState(data);
+  const [from, setFrom] = useState(data);
+  if (from !== data) {
+    setFrom(data);
+    setShown(data);
+  }
+  const done = (got: ProvidersData) => {
+    setShown(got);
+    void refresh();
+  };
+  const [adding, setAdding] = useState(false);
+  const p = shown.providers.find((x) => x.id === provider.id);
+  if (!p) return <p className="muted">This provider was removed.</p>;
+  if (p.kind in ONE_ONLY_CARDS) return <OneOnlyCard p={p} data={shown} done={done} />;
+  const addable = !(shown.keyless ?? []).includes(p.kind) && !(shown.built_in ?? []).includes(p.kind);
+  return (
+    <>
+      <ProviderCard p={p} done={done} />
+      {addable &&
+        (adding ? (
+          <div className={css('card')}>
+            <AddKey data={shown} only={p} close={() => setAdding(false)} done={done} />
+          </div>
+        ) : (
+          <div className="row" style={{ marginTop: 8 }}>
+            <button className="btn small primary" onClick={() => setAdding(true)}>
+              Add a key to {p.name}
+            </button>
+          </div>
+        ))}
     </>
   );
 }

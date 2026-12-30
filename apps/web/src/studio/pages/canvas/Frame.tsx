@@ -5,13 +5,15 @@
 // pointer rests on its frame, and its play button pins it (MediaPlay, hover.ts).
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { api } from '../../../common/api';
 import { Icon } from '../../../common/components/Icon/Icon';
-import { Still } from '../../../common/components/Still';
+import { Still, posterVersion } from '../../../common/components/Still';
 import { cx } from '../../../common/cx';
 import { reducedMotion } from '../../../common/hooks/useAppearance';
 import mt from '../../../common/components/MediaTile.module.css';
 import { Spring } from '../../../common/motion/spring';
 import type { Item } from '../../../common/media/item';
+import { LABEL, stateOf } from '../../../common/media/approval';
 import { STACK_SHOWN, shotNumber, take, type Key, type KitEntry, type Spot, type Stack } from './geometry';
 import {
   REST,
@@ -57,6 +59,7 @@ type Props = {
   onAttach: (item: Item) => void;
   onShare: (item: Item) => void;
   onPickTake: (stack: Stack, key: Key) => void;
+  dim?: boolean; // the canvas's filter leaves it out (Task 57): drawn faint, never moved
 };
 
 /** After a drop, a frame that changed place slides from where it was to its new spot, so the eye can follow it. */
@@ -97,8 +100,10 @@ export const Frame = memo(function Frame({
   onAttach,
   onShare,
   onPickTake,
+  dim = false,
 }: Props) {
   const node = useGlide(at, glide, dropped);
+  const state = stateOf(item);
   const c = item.context ?? {};
   const n = shotNumber(item.settings);
   const depth = spot.depth ?? 0;
@@ -115,7 +120,9 @@ export const Frame = memo(function Frame({
         depth > 0 && s['stack-behind'],
         depth > STACK_SHOWN && s['stack-buried'],
         spot.board && s['on-board'],
+        dim && s.dimmed,
       )}
+      data-state={state === 'draft' ? undefined : state}
       style={{
         left: at.x,
         top: at.y,
@@ -138,13 +145,15 @@ export const Frame = memo(function Frame({
           name={item.name}
           width={item.context?.width}
           height={item.context?.height}
+          version={posterVersion(item)}
         />
         {(item.kind === 'audio' || item.kind === 'video') && !depth ? (
           <MediaPlay
-            url={`/api/library/${item.id}/file`}
+            url={`/api/library/${item.id}/${item.kind === 'video' && item.has_preview ? 'preview' : 'file'}`}
             name={item.name}
             video={item.kind === 'video'}
             hasSound={typeof c.audio === 'boolean' ? c.audio : undefined}
+            onFirstPlay={item.kind === 'video' && !item.has_preview ? () => askPreview(item.id) : undefined}
           />
         ) : null}
       </div>
@@ -166,6 +175,24 @@ export const Frame = memo(function Frame({
       {n ? (
         <span className={s['shot-badge']} title={`Shot ${n} of the story`}>
           {`Shot ${n}`}
+        </span>
+      ) : null}
+      {state !== 'draft' ? (
+        <span
+          className={cx(s['state-mark'], s['state-' + state], !!n && s['state-below'])}
+          title={
+            LABEL[state] +
+            (state === 'changes' && item.approval_note ? `: ${item.approval_note}` : '') +
+            (state === 'approved' ? '. Locked: it can’t be deleted or moved until a Manager unlocks it.' : '') +
+            (spot.approvedTakes
+              ? ` Another take of this shot is approved too (its stack changed since): the latest approved counts. A Manager sets the other one back.`
+              : '')
+          }
+        >
+          {state === 'approved' && <Icon name="lock" />}
+          {LABEL[state]}
+          {spot.newer ? <i>{` · ${spot.newer} newer`}</i> : null}
+          {spot.approvedTakes ? <i>{` · ${spot.approvedTakes} approved`}</i> : null}
         </span>
       ) : null}
       {!depth && !spot.spread && spot.stack && spot.stack.members.length > 1 ? (
@@ -202,6 +229,16 @@ export const Frame = memo(function Frame({
   );
 });
 
+/** Task 48: an older video played here for the first time has its small preview made (in the background, at most
+ *  once a visit for each); until then, and while it is made, the original plays. Only hover and pin use the preview:
+ *  the viewer, downloads, exports and the rest always have the original. */
+const askedPreview = new Set<number>();
+function askPreview(id: number) {
+  if (askedPreview.has(id)) return;
+  askedPreview.add(id);
+  void api(`/api/library/${id}/preview`, { method: 'POST' }).catch(() => {}); // the original plays either way
+}
+
 /** Less motion: the calm Motion setting (Less, or Auto on such a computer), or the computer asking for it, read with
  *  any setting (as before the setting came back). */
 const systemCalm = () =>
@@ -217,11 +254,13 @@ function MediaPlay({
   name,
   video,
   hasSound,
+  onFirstPlay,
 }: {
-  url: string;
+  url: string; // what plays: a clip's small preview when it has one (Task 48), else the file itself
   name: string;
   video: boolean;
   hasSound?: boolean; // the item's context says whether its clip has sound; unknown: found when it plays
+  onFirstPlay?: () => void; // a clip with no preview yet: asks for one when it first plays
 }) {
   const box = useRef<HTMLSpanElement>(null);
   const media = useRef<HTMLMediaElement | null>(null);
@@ -366,7 +405,10 @@ function MediaPlay({
       return;
     }
     cancelAnimationFrame(fade.current);
-    if (!a.getAttribute('src')) a.setAttribute('src', url); // loaded only now
+    if (!a.getAttribute('src')) {
+      a.setAttribute('src', url); // loaded only now
+      onFirstPlay?.();
+    } else if (a.paused && a.getAttribute('src') !== url) a.setAttribute('src', url); // its preview came meanwhile
     if (how === 'hover') {
       if (!video && pinnedHeard()) return; // something pinned is heard: no second sound
       hover(player);

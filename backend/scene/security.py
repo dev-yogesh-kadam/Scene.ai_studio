@@ -173,6 +173,7 @@ LIMITS = {
     "plan": (30, 600),         # an agent plan made, approved, resumed or answered: its steps queue renders
     "import": (30, 600),       # a file fetched from a link (fetch.py): up to 200 MB each
     "skill_upload": (20, 3600),   # a skill uploaded, or its file replaced (user_skills.UPLOADS_PER_HOUR)
+    "skill_share_refused": (5, 3600),   # a skill share refused for Studio text (org_skills.py, Task 37D): then 429
 }
 
 

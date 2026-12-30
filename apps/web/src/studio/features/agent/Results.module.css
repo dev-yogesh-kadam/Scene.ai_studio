@@ -374,3 +374,41 @@ animation here starts at --since (set from the clock), so drawing the log again 
 .keyframes {
   flex-wrap: wrap;
 }
+/* A clear problem under a shot (Task 50): one line, the reference and the frame side by side, and what to do. */
+.check-note {
+  min-width: 0;
+}
+.check-line {
+  margin: 0;
+}
+.check-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.check-pair figure {
+  display: grid;
+  gap: 4px;
+  width: 140px;
+  max-width: calc(50% - 4px);
+  margin: 0;
+}
+.check-pair img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--media-ground);
+}
+.check-pair figcaption {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.check-acts {
+  flex-wrap: wrap;
+  gap: 6px;
+}

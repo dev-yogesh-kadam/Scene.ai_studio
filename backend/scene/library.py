@@ -135,13 +135,19 @@ def _read_item(manifest, own):
         next((f for f in files if f["type"] == "hyperframes:composition"), None) or (files[0] if files else None)
     dims = data.get("dimensions") or {}
     variables = data.get("variables") or (_page_variables(primary["source"]) if primary else [])
-    return {"name": data["name"], "kind": KINDS.get(data.get("type"), "block"), "title": data.get("title", data["name"]),
+    item = {"name": data["name"], "kind": KINDS.get(data.get("type"), "block"), "title": data.get("title", data["name"]),
             "description": " ".join(str(data.get("description") or "").split()), "tags": list(data.get("tags") or []),
             "width": dims.get("width"), "height": dims.get("height"), "duration": data.get("duration"),
             "variables": [v for v in variables if isinstance(v, dict) and v.get("id")],
             "files": files, "primary": primary, "folder": folder, "own": own, "brand": brand_of(data),
             "hidden": bool((data.get("studio") or {}).get("hidden")), "licence": data.get("license") or data.get("licence") or "",
             "jobs": data.get("jobs") or [], "family": data.get("family") or "", "profile": data.get("profile") or ""}
+    # What an item is for (Task 61): an own item says it in its manifest; a registry item gets what its tags say by rule.
+    ruled = by_rule(item) if not own else {}
+    for key in FIELDS:
+        said = data.get(key) if own else None
+        item[key] = [v if key == "seconds" else str(v) for v in said] if isinstance(said, list) else ruled.get(key, [])
+    return item
 
 
 def _page_variables(source):
@@ -267,6 +273,112 @@ KIND_WORDS = {"chart": ("chart", "data", "statistics", "graph"), "map": ("map", 
               "glass": ("glass", "refraction"), "lottie": ("lottie",)}
 
 
+# ---------------------------------------------------------------------------------------------- families and subjects
+# Task 61: what an item is for, besides its kind. families: product reveal, logo, lockup, type, transition. fits: the
+# subjects it suits (drinks, food...; "any" for every subject). needs: what it takes from the user. seconds: [shortest,
+# longest]. shapes: the frames it works in. The studio's own items say these in registry-item.json; a registry item
+# gets them by rule from its tags, name and variables (by_rule), and stays empty where the rule can't tell.
+FIELDS = ("families", "fits", "needs", "seconds", "shapes")
+SHAPE_NAMES = {"16:9": "landscape", "9:16": "portrait", "1:1": "square", "4:5": "portrait"}
+FAMILIES = ("product reveal", "logo", "lockup", "type", "transition")
+ENDING = ("lockup", "product reveal", "logo", "transition")
+FAMILY_WORDS = {   # words for a family, or a motion plan's purpose (Task 60), -> the families it means
+    "product reveal": ("product reveal",), "reveal": ("product reveal",), "product": ("product reveal",),
+    "packshot": ("product reveal", "lockup"), "logo": ("logo",), "mark": ("logo",), "wordmark": ("logo",),
+    "lockup": ("lockup",), "end card": ("lockup",), "endcard": ("lockup",), "cta": ("lockup",), "call to action": ("lockup",),
+    "call to act": ("lockup",), "offer": ("lockup",), "price": ("lockup",), "type": ("type",), "title": ("type",),
+    "headline": ("type",), "text": ("type",), "words": ("type",), "statement": ("type",), "transition": ("transition",),
+    "wipe": ("transition",), "ending": ENDING, "end": ENDING, "outro": ENDING,
+}
+ENDING_WORDS = ("ending", "end card", "endcard", "outro", "lockup", "packshot")   # in a query: an ad's ending is asked for
+AD_WORDS = ("ad", "ads", "advert", "advertisement", "commercial", "tvc", "brand", "promo")   # ...with one of these or a subject
+SUBJECTS = {   # a subject as the user says it -> the word in fits
+    "drinks": ("drink", "beverage", "beverages", "juice", "soda", "cola", "coffee", "tea", "chai", "beer", "wine", "whisky",
+               "whiskey", "spirits", "water", "energy drink", "lassi", "milk", "smoothie"),
+    "food": ("snack", "snacks", "restaurant", "chocolate", "biscuit", "biscuits", "pizza", "burger", "bakery", "sweets",
+             "mithai", "spice", "spices", "cafe", "meal", "kitchen"),
+    "beauty": ("cosmetic", "cosmetics", "skincare", "skin care", "perfume", "fragrance", "makeup", "lipstick", "serum",
+               "haircare", "salon", "soap"),
+    "tech": ("technology", "phone", "smartphone", "app", "gadget", "laptop", "software", "saas", "headphones", "earbuds",
+             "electronics"),
+    "fashion": ("apparel", "clothing", "clothes", "shoes", "sneakers", "saree", "kurta", "streetwear", "bag", "bags", "eyewear"),
+    "jewellery": ("jewelry", "gold", "diamond", "ring", "watch", "watches"),
+    "finance": ("bank", "banking", "insurance", "loan", "fintech", "investment", "investing", "credit card", "payments",
+                "mutual fund"),
+    "events": ("event", "concert", "festival", "launch", "wedding", "conference", "sale", "diwali", "holi", "new year", "premiere"),
+    "automotive": ("car", "cars", "bike", "motorcycle", "scooter", "ev"),
+    "retail": ("store", "shop", "shopping", "supermarket", "ecommerce", "delivery"),
+    "travel": ("hotel", "resort", "airline", "tourism", "holiday", "trip"),
+    "home": ("furniture", "decor", "real estate", "property", "appliance", "appliances"),
+    "health": ("fitness", "gym", "pharma", "medicine", "wellness", "hospital", "clinic"),
+}
+RULE_SUBJECTS = {"drinks": ("drinks", "drink", "beverage", "beverages", "coffee", "beer", "wine", "juice"),
+                 "food": ("food", "restaurant", "recipe", "cooking"), "beauty": ("beauty", "cosmetics", "skincare", "fashion-beauty"),
+                 "tech": ("tech", "technology", "saas", "software", "gadget"), "fashion": ("fashion", "apparel"),
+                 "finance": ("finance", "fintech", "banking", "money"), "events": ("events", "event", "concert", "festival"),
+                 "travel": ("travel", "flight", "tourism"), "retail": ("retail", "ecommerce", "e-commerce", "shopping")}
+RULE_FAMILIES = (("transition", ("transition", "transition-primitive", "wipe")), ("logo", ("logo",)),
+                 ("lockup", ("lockup", "cta", "end-card", "endcard", "outro", "store-badge")),
+                 ("product reveal", ("product", "turntable", "packshot")),
+                 ("type", ("title-card", "titlecard", "typography", "kinetic", "text-effects", "headline", "tracking")))
+
+
+def by_rule(item):
+    """The Task 61 fields of a registry item, from its tags, name and variables only ({field: [...]}; [] where the
+    rule can't tell): families from tag words, fits from subject words in its tags, needs from its variables and
+    slots, seconds from its own length, shapes from its size."""
+    tags = {str(t).strip().lower() for t in item.get("tags") or []}   # whole tags: "product-demo" is not "product"
+    name = str(item.get("name", "")).lower().split("-")
+    families = [f for f, marks in RULE_FAMILIES if any(m in tags or m in name for m in marks)]
+    fits = [s for s, words in RULE_SUBJECTS.items() if tags & set(words)]
+    variables = item.get("variables") or []
+    needs = []
+    if any(v.get("type") == "image" and "logo" in str(v.get("id", "")).lower() for v in variables):
+        needs.append("a logo")
+    if any(v.get("type") == "image" and "logo" not in str(v.get("id", "")).lower() for v in variables):
+        needs.append("a picture")
+    if "slots" in tags:
+        needs.append("a video plate")
+    if any(v.get("type", "string") == "string" for v in variables):
+        needs.append("words")
+    seconds = [item["duration"], item["duration"]] if isinstance(item.get("duration"), (int, float)) and item["duration"] > 0 else []
+    shapes = []
+    if item.get("width") and item.get("height"):
+        ratio = item["width"] / item["height"]
+        shapes = [s for s, r in (("16:9", 16 / 9), ("9:16", 9 / 16), ("1:1", 1.0)) if abs(ratio - r) < 0.02]
+    return {"families": families, "fits": fits, "needs": needs, "seconds": seconds, "shapes": shapes}
+
+
+def fields_of(item):
+    """An item's Task 61 fields as the index keeps them, with its cost (render seconds a second of film, its test's)."""
+    out = {k: list(item.get(k) or []) for k in FIELDS}
+    out["cost"] = (item.get("test") or {}).get("render_per_second")
+    return out
+
+
+def families_asked(text):
+    """The families a family field (or a motion plan's purpose) asks for: "lockup, product reveal" -> {...}."""
+    said = " " + _norm(text) + " "
+    return {f for word, families in FAMILY_WORDS.items() if " {} ".format(_norm(word).strip()) in said for f in families}
+
+
+def subjects_asked(text):
+    """The fits a subject names ("a cola" -> {"drinks"})."""
+    said = " " + _norm(text) + " "
+    return {s for s, words in SUBJECTS.items() if any(" {} ".format(_norm(w).strip()) in said for w in (s,) + words)}
+
+
+def shape_asked(text):
+    """landscape, portrait or square from "9:16", "16:9", "1:1", "vertical"... in some words, or ""."""
+    said = " " + " ".join(str(text or "").lower().split()) + " "
+    for mark, shape in (("9:16", "portrait"), ("16:9", "landscape"), ("1:1", "square"), ("4:5", "portrait"),
+                        (" vertical ", "portrait"), (" portrait ", "portrait"), (" landscape ", "landscape"),
+                        (" horizontal ", "landscape"), (" square ", "square")):
+        if mark in said:
+            return shape
+    return ""
+
+
 def kind_of(item):
     """The kind of an item as motion_find names kinds (KIND_WORDS: chart, map, transition...), from its tags, name and
     title, or "" when none fits; the first in KIND_WORDS' order when several do."""
@@ -277,11 +389,18 @@ def kind_of(item):
 
 def _words(item):
     return {"name": _norm(item["name"]), "title": _norm(item["title"]), "tags": _norm(" ".join(item["tags"] + item["jobs"] +
-                                                                                                [item["family"], item["profile"]])),
+                                                                                                [item["family"], item["profile"]] +
+                                                                                                # Task 61's fields are words of the studio's
+                                                                                                # own items only (a registry item's come from
+                                                                                                # its tags): plain searches rank as before
+                                                                                                ((item.get("families", []) + item.get("fits", []))
+                                                                                                 if item["own"] else []))),
             "about": _norm(item["description"])}
 
 
 def _shape_fits(item, shape):
+    if shape and item.get("shapes") and item["own"]:   # an own item says the frames it was made and tested for
+        return any(SHAPE_NAMES.get(s) == shape for s in item["shapes"])
     if not shape or not item["width"] or not item["height"]:
         return True
     ratio = item["width"] / item["height"]
@@ -297,9 +416,12 @@ def summary(item):
                                   ": " + "|".join(str(o.get("value") if isinstance(o, dict) else o) for o in v.get("options") or [])
                                   if v.get("type") == "enum" else "")
         return said
-    size = "{}x{}".format(item["width"], item["height"]) if item["width"] else "fits its mount"
+    size = "{}x{}".format(item["width"], item["height"]) if item["width"] else \
+        "fits its mount ({})".format(", ".join(item["shapes"])) if item.get("shapes") else "fits its mount"
     out = {"name": item["name"], "line": "{}: {}".format(item["title"], item["description"][:160]), "size": size,
            "seconds": item["duration"] or _component_seconds(item), "variables": [var(v) for v in item["variables"]][:16]}
+    if item.get("families"):
+        out["family"] = ", ".join(item["families"])
     slots = _slots(item)
     if slots:
         out["slots"] = slots
@@ -327,9 +449,24 @@ GENERAL = {"what", "can", "you", "do", "make", "options", "option", "show", "any
            "items", "item", "effects", "effect", "showcase", "best", "popular", "few", "some", "things", "thing"}
 
 
-def find(words, kind="", shape="", user_words=None, limit=FIND_MOST):
+def find(words, kind="", shape="", user_words=None, limit=FIND_MOST, family="", fits=""):
     """At most `limit` offered items that fit the words (and a kind: chart, map, transition, lower-third, caption,
-    carousel, device, background, title, logo, 3d, overlay, counter; and a shape: landscape, portrait, square), best first. user_words: what the user said (another company's look only when they name it; the words by default)."""
+    carousel, device, background, title, logo, 3d, overlay, counter; and a shape: landscape, portrait, square), best
+    first. user_words: what the user said (another company's look only when they name it; the words by default).
+    family: product reveal, logo, lockup, type, transition (several, comma separated), or a motion plan's purpose
+    (ending, title...); fits: the subject (drinks, a cola, skincare...). With either, or when the words ask for an ad's
+    ending ("drink ad ending 9:16"), only items of those families come, the studio's own first, those that fit the
+    subject before those for any subject; an item made for other subjects only is left out."""
+    families = families_asked(family) if family else set()
+    said = " {} ".format(_norm(words))
+    if not families and any(" {} ".format(w) in said for w in ENDING_WORDS) and \
+            (any(" {} ".format(w) in said for w in AD_WORDS) or subjects_asked(words)):
+        families = set(ENDING)   # an ad's ending in the words ("drink ad ending 9:16"); not "ending credits roll"
+    subjects = subjects_asked(fits) or ({_norm(fits).strip()} if _norm(fits).strip() else set())
+    if not subjects and families:
+        subjects = subjects_asked(words)
+    if families:   # only for an ad's pieces: in a plain search "vertical bar chart" is a kind of chart, not a frame
+        shape = shape or shape_asked(words)
     asked = _norm(words).split()
     wanted = set(asked)
     for w in asked:
@@ -338,7 +475,10 @@ def find(words, kind="", shape="", user_words=None, limit=FIND_MOST):
             "me", "some", "five", "lit", "please", "video", "clip", "clips"}
     wanted -= stop
     kind_marks = KIND_WORDS.get(str(kind or "").strip().lower(), ())
-    if not kind_marks and wanted <= GENERAL:   # options, no subject: the showcase
+    if families:
+        return _find_for(wanted - {"9", "16", "1"} - set(AD_WORDS), kind_marks, shape, families, subjects,
+                         words if user_words is None else user_words, limit)
+    if not kind_marks and wanted <= GENERAL and not subjects:   # options, no subject: the showcase
         everything = catalogue()
         shown = [everything[n] for n in SHOWCASE if n in everything and previewable(everything[n]) and _shape_fits(everything[n], shape)]
         if shown:
@@ -350,6 +490,9 @@ def find(words, kind="", shape="", user_words=None, limit=FIND_MOST):
         text = _words(item)
         if kind_marks and not any(_norm(m) in " {} {} {} ".format(text["tags"], text["name"], text["title"]) for m in kind_marks):
             continue
+        fit = set(item.get("fits") or [])
+        if subjects and fit and "any" not in fit and not subjects & fit:
+            continue   # fits without a family: an item made for other subjects only is left out, the rest ranked as ever
         score = 0.0
         for w in wanted:
             pattern = re.compile(r"\b" + re.escape(w))
@@ -360,9 +503,45 @@ def find(words, kind="", shape="", user_words=None, limit=FIND_MOST):
         if item["own"]:
             score += 0.5
         if score > 0 or not wanted:
+            score += 2 * bool(subjects & fit)   # made for the subject asked: a little ahead
             found.append((-score, item["test"].get("render_per_second") or 99, item["name"], item))
     found.sort(key=lambda f: f[:3])
     return [summary(f[3]) for f in found[:max(1, min(limit, FIND_MOST))]]
+
+
+def _find_for(wanted, kind_marks, shape, families, subjects, user_words, limit):
+    """find for an ad's pieces: items of the families asked (every one of them when none is), that suit the subject;
+    the studio's own first, then the best fit to the subject, then the words, then the cheapest to render."""
+    found = []
+    for item in catalogue().values():
+        if not offered(item, user_words) or not _shape_fits(item, shape):
+            continue
+        if families and not families & set(item.get("families") or []):
+            continue
+        text = _words(item)
+        if kind_marks and not any(_norm(m) in " {} {} {} ".format(text["tags"], text["name"], text["title"]) for m in kind_marks):
+            continue
+        fits = set(item.get("fits") or [])
+        if subjects and fits and "any" not in fits and not subjects & fits:
+            continue   # made for other subjects only
+        suited = 2 if subjects & fits else 1 if (not fits or "any" in fits) else 0
+        score = 0.0
+        for w in wanted:
+            pattern = re.compile(r"\b" + re.escape(w))
+            score += 4 * bool(pattern.search(text["name"])) + 3 * bool(pattern.search(text["title"])) + \
+                2 * bool(pattern.search(text["tags"])) + 1 * bool(pattern.search(text["about"]))
+        # one of each family before a second of any (a lockup, a reveal, a transition...), within the same rank
+        found.append((not item["own"], -suited, -score, item["test"].get("render_per_second") or 99, item["name"], item))
+    found.sort(key=lambda f: f[:5])
+    most = max(1, min(limit, FIND_MOST))
+    if len(families) > 1:   # several families: the best of each first, so an ending gets a lockup, a reveal and a way in
+        firsts, rest, seen = [], [], set()
+        for f in found:
+            fam = next((x for x in f[5].get("families") or [] if x in families), "")
+            (rest if fam in seen else firsts).append(f)
+            seen.add(fam)
+        found = sorted(firsts, key=lambda f: f[:5]) + rest
+    return [summary(f[5]) for f in found[:most]]
 
 
 # ---------------------------------------------------------------------------------------------- putting one in a project

@@ -1,6 +1,8 @@
 id: edit-video
 title: Editing videos the user already has — cut, join, sound
 version: 2
+owner: Scene.ai Studio
+mark: SAI-EV-3T8W
 desc: Use to cut, trim, split, join or put music and sound on videos you already have.
 words: \b(cut|trim|shorten|split|halve|join|merge|combine|stitch|concat\w*|clip out|crop time|add (music|sound|audio)|background (music|sound)|voice.?over|voiceover|narrat\w*|dub|dubbing|soundtrack|put .*(music|sound)|mix in|translate\w*)\b
 ---

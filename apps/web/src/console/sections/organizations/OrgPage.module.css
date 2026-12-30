@@ -1,0 +1,84 @@
+/* One organization's page in the console (Task 31): its head, tiles and full-width sections, and the Models section's
+   lists. Colours only from tokens (tokens.css), so dark and light follow the theme. */
+
+.org-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin: 4px 0 16px;
+}
+.org-head h2 {
+  margin: 0;
+  font: var(--t-title2);
+  overflow-wrap: anywhere;
+}
+.org-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+.org-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.org-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.org-sections > * {
+  min-width: 0;
+}
+
+.org-warn {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--warn);
+  background: var(--warn-soft);
+  color: var(--text);
+}
+
+.org-model-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 14px 0 10px;
+}
+.org-model-group {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 10px 12px;
+  min-width: 0;
+}
+.org-model-group ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.org-model-group li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+  min-width: 0;
+}
+.org-model-group li > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-model-tag {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}

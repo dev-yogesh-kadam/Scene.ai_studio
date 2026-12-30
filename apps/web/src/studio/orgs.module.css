@@ -262,3 +262,17 @@
   font: 600 11px/18px var(--sans);
   text-align: center;
 }
+
+/* Task 32: a Studio admin's "All organizations", searched by name, under their own */
+.allOrgs {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.allSearch {
+  margin: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+.allOrgs .rows {
+  max-height: min(240px, 40vh);
+}

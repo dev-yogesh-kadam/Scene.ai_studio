@@ -191,3 +191,18 @@
   gap: 4px 6px;
   margin: 4px 0;
 }
+
+/* Someone not in the project's organization (Task 33): the words, then one button (Add to organization, Make invite
+   link or Ask to invite). */
+.share-outside {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.share-outsider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}

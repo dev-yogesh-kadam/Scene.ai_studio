@@ -2,6 +2,7 @@
 // until the pointer is on it (always shown on a touch screen): the next step as one clear button, Download, and the
 // rest in a "…" menu. `manage` adds the library's own actions: move to a project, add to NeuralCore, delete.
 
+import { useRef } from 'react';
 import { useNavigate } from 'react-router';
 import type { ProjectRow } from '@scene/shared/types/api';
 import { api } from '../../../common/api';
@@ -17,6 +18,8 @@ import { exportable, openExport } from '../../../common/media/ExportFilm';
 import { openViewer } from '../../../common/media/Viewer';
 import { toCreate } from '../../handoff';
 import { KIT, addToKitDialog } from '../kit/kit';
+import { movedToBin } from '../trash/undoNote';
+import type { Cell } from './VirtualGrid';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared.module.css';
 import css1 from '../../../common/components/Shared2.module.css';
@@ -46,13 +49,16 @@ export function MediaCard({
   manage = false,
   projects = [],
   onChanged = () => {},
+  cell,
 }: {
   item: Item;
   manage?: boolean;
   projects?: Project[];
   onChanged?: () => void;
+  cell?: Cell; // its place in a Library grid (VirtualGrid): the card is then one tab stop, Enter opens it
 }) {
   const navigate = useNavigate();
+  const root = useRef<HTMLDivElement>(null);
   const fileUrl = `/api/library/${item.id}/file`;
   const sound = item.kind === 'audio'; // a sound can't be the first frame of a video
   const edited = /^(edit|upload)\//.test(item.workflow); // an edit or an upload: there is no form to re-run
@@ -84,12 +90,13 @@ export function MediaCard({
       title: `Delete "${item.name}"?`,
       danger: true,
       confirm: 'Delete',
-      message: "It is deleted from your library for good. This can't be undone.",
+      message: 'It leaves your library. You can restore it for 30 days from Recently deleted in the Library.',
     });
     if (!sure) return;
     try {
       await api('/api/library/' + item.id, { method: 'DELETE' });
       onChanged();
+      movedToBin({ items: [item.id], done: onChanged });
     } catch (e) {
       await tell((e as Error).message);
     }
@@ -103,8 +110,19 @@ export function MediaCard({
     }
   };
 
-  const view = () =>
+  const view = () => {
+    // closed, the focus goes back to the card without scrolling the Library: the card is where it was on the screen,
+    // also when new items came on top meanwhile (Task 48)
+    const card = root.current;
+    const was = card?.getBoundingClientRect().top ?? 0;
+    const at = window.scrollY;
+    const page = window.location.pathname; // an action of the viewer may have gone to another page
     openViewer(item, {
+      onClosed: () => {
+        if (window.location.pathname !== page) return;
+        if (card?.isConnected) window.scrollBy({ top: card.getBoundingClientRect().top - was, behavior: 'instant' });
+        else window.scrollTo({ top: at, behavior: 'instant' });
+      },
       onChanged,
       actions: [
         !edited && { label: 'Re-run', run: (close: () => void) => (close(), rerun()) },
@@ -116,6 +134,7 @@ export function MediaCard({
         !sound && { label: next, run: (close: () => void) => void firstFrame().then((ok) => ok && close()) },
       ].filter((a) => !!a),
     });
+  };
 
   const moveMenu = (anchor: HTMLElement) =>
     popover(anchor, (close) => [
@@ -207,7 +226,23 @@ export function MediaCard({
     [manage && project ? project.name : '', item.summary, ago(item.created)].filter(Boolean).join(' · ');
 
   return (
-    <div className={css('media')} role="article" aria-label={item.name}>
+    <div
+      ref={root}
+      className={css('media')}
+      role="article"
+      aria-label={item.name}
+      {...cell}
+      tabIndex={cell ? 0 : undefined}
+      onKeyDown={
+        cell &&
+        ((e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            view();
+          }
+        })
+      }
+    >
       <div className={css('thumb') + ' ' + mt.tile} data-picture onClick={view}>
         <Still
           url={fileUrl}

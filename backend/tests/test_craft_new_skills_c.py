@@ -22,16 +22,18 @@ NEW = ("copyright-guard", "location-plates")
 
 
 @pytest.mark.parametrize("skill_id", NEW)
-def test_both_skills_load_as_craft_skills(skill_id):
+def test_both_skills_load(skill_id):
+    # Task 37A: Studio's own files. The guard is a craft skill (hidden); Scene Craft is a skill users pick
     skill = skills.find(skill_id)
-    assert skill and skill["craft"] and skill["version"] == "1" and skill["text"].strip()
-    assert skill["title"] == {"copyright-guard": "Craft Copyright Guard", "location-plates": "MVD-Scene-Craft"}[skill_id]   # Task 29
+    assert skill and skill["text"].strip() and skill["mark"]
+    assert skill["title"] == {"copyright-guard": "Craft Copyright Guard", "location-plates": "Scene Craft"}[skill_id]
+    assert skill["craft"] is (skill_id == "copyright-guard") and skills.hidden(skill) is (skill_id == "copyright-guard")
     assert skill["words"].pattern == "(?!)"
 
 
 def test_location_plates_says_what_it_makes_and_is_only_the_users_to_pick():
     plates = skills.find("location-plates")
-    assert plates["desc"] == "Realistic stills of a place, matching angles of it, and people placed in it"
+    assert plates["desc"] == "Photoreal stills of a place, matching angles of it, people placed in it, and edits to such a still"
     assert plates["only"] == "user"
 
 
@@ -55,32 +57,11 @@ def test_location_plates_is_wired_to_nothing_else():
         assert "location-plates" not in skills.find(other)["next"]
 
 
-def test_story_to_screen_runs_the_guard_after_the_story_and_follows_the_answer():
-    screen = skills.find("story-to-screen")["text"]
-    story, assets = screen.index("## 3 — Story"), screen.index("## 4 — Assets")
-    guard = screen.index("load **copyright-guard** with `script`: `/script/story`")
-    assert story < guard < assets
-    part = screen[guard:assets]
-    assert "Nothing flagged: go on to step 4 without a question." in part                       # no question
-    assert "`/copyright/script` is the story for every later step" in part                     # Yes: onwards…
-    assert "`/script/story` stays as written" in part                                           # …the original kept
-    assert "**No:** the script stays as written." in part                                       # No: nothing changes
-    assert "the studio's own content check still runs on every plan" in part
-    assert "the recording still has the original names" in part                               # audio: lines kept
-    assert "(`/copyright/script` when copyright-guard changed it)" in screen[assets:]          # look-book, shot-planner
-    assert "| `copyright_map` | `/copyright/never_say`" in screen                               # the prompters
-    assert "its sheet check (§4)" in screen and "follow its §5, one fix as that shot's retake" in screen
-
-
-def test_the_guard_keeps_the_studios_checks_and_the_users_own_things():
-    guard = skills.find("copyright-guard")["text"]
-    for section in ("## 1. Find and verify", "## 2. Ask", "## 3. Changes", "## 4. Sheets", "## 5. After a block", "## State"):
-        assert section in guard
-    assert "never switches off or gets round the studio's own checks" in guard
-    assert "the user supplied themselves" in guard and "Clear, never flagged" in guard
-    assert "never used to disguise a famous character" in guard
-    assert "never a try beside it" in guard and "Pulled from Langfuse" not in guard and "INTERNAL WORKFLOW" not in guard
-    assert "Nothing flagged: save status `clear` and stop." in guard
+def test_story_to_screen_uses_the_guard_at_the_story_stage():
+    # Task 37A: Studio's own Script to Video lists the guard in its "uses"; the guard is a stage 3 craft skill
+    assert "copyright-guard" in skills.find("story-to-screen")["uses"]
+    guard = skills.find("copyright-guard")
+    assert guard["stage"] == "3 Story" and guard["description"].startswith("Use when")
 
 
 @pytest.mark.parametrize("answer", ["Yes", "No"])
@@ -98,7 +79,7 @@ def test_the_content_check_runs_on_a_plan_whatever_the_copyright_answer(client, 
 def test_a_running_skill_cannot_load_location_plates_but_the_user_can(client, monkeypatch):
     from test_user_skills import agent_turn, everything
     register(client)
-    first = skills.find("location-plates")["text"].splitlines()[2]   # a line of its own, past the title
+    first = next(line for line in skills.find("location-plates")["text"].splitlines() if len(line) > 60)   # a line of its own
     asked = [{"tool": "read_skill", "op": "location-plates", "query": "0"}]
     _, seen = agent_turn(client, monkeypatch, "plan the film", answers=asked, skills=["story-to-screen"])
     assert first not in everything(seen[1:]) and "Do not load another skill" in everything(seen[1:])

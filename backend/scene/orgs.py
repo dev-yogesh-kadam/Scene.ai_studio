@@ -1,19 +1,31 @@
-"""Organizations (migration 0039): the teams projects are made in, and the one place their rules are kept, as sharing.py
-keeps a project's. Every route of api/orgs.py asks `require` first, on the server, whatever the page shows.
+"""Organizations (migration 0039, roles of Task 32 / 0049): the teams projects are made in, and the one place their rules
+are kept, as sharing.py keeps a project's. Every route of api/orgs.py asks `require` first, on the server, whatever the
+page shows.
 
-| Can do                                   | Owner         | Admin         | Member |
-|------------------------------------------|---------------|---------------|--------|
-| Make projects and generate               | yes           | yes           | yes    |
-| Invite and remove people                 | everyone      | Members only  | no     |
-| Open every project of the organization   | yes           | yes           | no     |
-| Allow or forbid public video links       | yes           | yes           | no     |
-| Make Admins, rename, hand over, delete   | yes           | no            | no     |
+From the top: Studio admin, Owner, Manager, Creator (stored as 'member'), Viewer.
+
+| Can do                                         | Studio admin | Owner    | Manager           | Creator       | Viewer |
+|------------------------------------------------|--------------|----------|-------------------|---------------|--------|
+| See every project                              | every org    | yes      | no                | no            | no     |
+| See the projects they made or were added to    | yes          | yes      | yes               | yes           | looking|
+| Make projects, generate, agent, spend credits  | yes          | yes      | yes               | yes           | no     |
+| Add, invite, remove people, change roles       | everyone     | everyone | Creators, Viewers | no            | no     |
+| Credit limits, requests for more, public links | yes          | yes      | no                | no            | no     |
+| Rename, hand over, delete the organization     | yes          | yes      | no                | no            | no     |
+
+The people rules are one table, RULES, used by every route and sent to the page in `may`. The project rules (who sees
+and adds people in a project) are sharing.role_in's and sharing.may_people's.
 
 - Nobody changes their own role. The Owner can't leave or be removed before handing over to another member; there is
   always exactly one Owner (a partial unique index allows no second, and a handover changes both rows in one
-  transaction with the organization's row locked, so two handovers at once are one).
-- A Studio admin (users.role 'admin') has no rights here beyond their role in the organization: Studio-wide control
-  stays in the admin console.
+  transaction with the organization's row locked, so two handovers at once are one). After a handover the old Owner
+  is a Manager (AFTER_HANDOVER).
+- The organization's own Admin role is gone. A row still stored as 'admin' is read as a Manager (`effective`); the
+  stored name stays allowed in the database so nothing breaks.
+- A Studio admin (users.role 'admin', `studio_admin`) acts as the Owner in every organization, whether in it or not,
+  but is not a member: not listed, not told. Not while viewing Studio as another person (VIEWING), and never for the
+  console's other staff roles. Their work is paid by that organization's credits with no limit of a person, project or
+  module (credits._fits); an empty balance or an organization switched off still stops it.
 - Someone who leaves or is removed loses everything in that organization at once (`_forget`): its projects (role_in no
   longer lets them in, and their places in its projects go), the items they made there, any one video given to them
   there, their waiting plans (stopped) and running ones (they stop before their next step), their running agent turns
@@ -26,21 +38,87 @@ keeps a project's. Every route of api/orgs.py asks `require` first, on the serve
   hold across restarts and processes.
 """
 
+import contextvars
 import time
 
 from fastapi import HTTPException
 
-from . import refs, sharing, units
+from . import model_rules, refs, sharing, units
 from .db import as_everyone
 
-ROLES = ("owner", "admin", "member")
-RANK = {"member": 1, "admin": 2, "owner": 3}
-LABELS = {"owner": "Owner", "admin": "Admin", "member": "Member"}
+ROLES = ("owner", "manager", "member", "viewer")   # the roles there are; 'member' is shown as Creator
+GIVEN = ("manager", "member", "viewer")             # the roles one can give (the Owner changes only by handing over)
+RANK = {"viewer": 1, "member": 2, "manager": 3, "owner": 4}
+LABELS = {"owner": "Owner", "manager": "Manager", "member": "Creator", "viewer": "Viewer"}
 ABOUT = {
-    "owner": "Everything: makes Admins, renames, hands over and deletes the organization.",
-    "admin": "Opens every project, invites and removes Members, allows or forbids public video links.",
-    "member": "Makes projects and generates; opens the projects they are in or that are opened to everyone.",
+    "owner": "Everything: sees every project, adds people, sets limits, renames, hands over and deletes the organization.",
+    "manager": "Makes projects; manages the projects they made or are added to; adds and removes Creators and Viewers.",
+    "member": "Makes projects and generates; sees only the projects they made or are added to.",
+    "viewer": "Only looks: sees the projects they are added to, plays and downloads. Makes and spends nothing.",
 }
+AFTER_HANDOVER = "manager"   # the old Owner's role after handing over (user's choice, 28 Dec: one place)
+VIEW_ONLY = "You can view projects in {}. Ask its owner if you need to create."
+
+# Who may do what to whom, by the actor's role (a Studio admin acts as "owner"): "give" the roles they may add, invite
+# or change someone to; "manage" the roles of the people they may change or remove; the rest yes or no.
+RULES = {
+    "owner": {"give": ("manager", "member", "viewer"), "manage": ("manager", "member", "viewer"), "people": True,
+              "limits": True, "public_links": True, "rename": True, "hand_over": True, "delete": True, "see_all": True},
+    "manager": {"give": ("member", "viewer"), "manage": ("member", "viewer"), "people": True,
+                "limits": False, "public_links": False, "rename": False, "hand_over": False, "delete": False, "see_all": False},
+    "member": {"give": (), "manage": (), "people": False,
+               "limits": False, "public_links": False, "rename": False, "hand_over": False, "delete": False, "see_all": False},
+    "viewer": {"give": (), "manage": (), "people": False,
+               "limits": False, "public_links": False, "rename": False, "hand_over": False, "delete": False, "see_all": False},
+}
+
+# The user id of a person whose Studio an admin is viewing (api/deps.current_user): that account's own Studio admin
+# rights are off for the request (a read-only view shows what the person sees, never more).
+VIEWING = contextvars.ContextVar("orgs_viewing", default=None)
+
+
+def effective(role):
+    """The role a stored role works as: an old organization 'admin' is a Manager (user's choice, 28 Dec: one place)."""
+    return "manager" if role == "admin" else role
+
+
+def studio_admin(db, user_id):
+    """Whether this account has the Studio admin's rights in every organization: users.role 'admin', not disabled,
+    and not while someone views Studio as them. The console's other staff roles never."""
+    if not user_id or VIEWING.get() == user_id:
+        return False
+    with as_everyone():
+        row = db.one("SELECT 1 FROM users WHERE id = ? AND role = 'admin' AND disabled = 0", (user_id,))
+    return row is not None
+
+
+def acting_role(db, org_id, user_id):
+    """The role this person acts with in an organization: "owner" for a Studio admin (in it or not), else their
+    (effective) role, or None when they are not in it (or it is deleted)."""
+    with as_everyone():   # one query: the role, and whether a Studio admin (in an organization not deleted)
+        row = db.one("SELECT (SELECT m.role FROM organization_members m WHERE m.org_id = o.id AND m.user_id = ?) AS role, "
+                     "EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.role = 'admin' AND u.disabled = 0) AS admin "
+                     "FROM organizations o WHERE o.id = ? AND o.deleted IS NULL", (user_id, user_id, org_id)) if org_id else None
+    if row is None:
+        return None
+    if row["admin"] and VIEWING.get() != user_id:
+        return "owner"
+    return effective(row["role"])
+
+
+def rules(role):
+    return RULES.get(effective(role)) or RULES["viewer"]
+
+
+def may_change(actor_role, target_role, role):
+    """Whether someone with `actor_role` may move someone with `target_role` to `role` (never the Owner)."""
+    target_role = effective(target_role)
+    return target_role != "owner" and target_role in rules(actor_role)["manage"] and role in rules(actor_role)["give"]
+
+
+def may_make(role):
+    """Whether this organization role makes and spends (every role but Viewer)."""
+    return role is not None and effective(role) != "viewer"
 NAME_MOST = 60
 MADE_PER_DAY = 10        # organizations one person may make in 24 hours (against abuse; no limit on how many they have)
 INVITES_PER_DAY = 50     # new invites one organization may make in 24 hours
@@ -77,27 +155,37 @@ def role_of(db, org_id, user_id):
     with as_everyone():
         row = db.one("SELECT m.role FROM organization_members m JOIN organizations o ON o.id = m.org_id "
                      "WHERE m.org_id = ? AND m.user_id = ? AND o.deleted IS NULL", (org_id, user_id))
-    return row["role"] if row else None
+    return effective(row["role"]) if row else None
 
 
-def require(db, user, ref, need="member"):
-    """The organization a ref names, with "role" added, when `user` is in it with `need` or more. Someone not in it (or
-    a wrong or deleted ref) is told there is no such organization; a role too low is told who may."""
+def require(db, user, ref, need="viewer"):
+    """The organization a ref names, with "role" added, when `user` is in it with `need` or more ("viewer": anyone in
+    it; "member": someone who makes things, never a Viewer; "manager"; "owner"). A Studio admin is there as its Owner
+    ("as_admin": true, "member": whether they are in it too). Someone not in it (or a wrong or deleted ref) is told
+    there is no such organization; a role too low is told who may."""
     org = _by_ref(db, str(ref or ""))
-    role = org and role_of(db, org["id"], user["id"])
+    mine_ = org and role_of(db, org["id"], user["id"])
+    role = mine_
+    as_admin = bool(org) and mine_ != "owner" and studio_admin(db, user["id"])
+    if as_admin:
+        role = "owner"
     if not role:
         raise HTTPException(404, NO_SUCH)
     if RANK[role] < RANK[need]:
+        if need == "member":
+            raise HTTPException(403, VIEW_ONLY.format(org["name"]))
         raise HTTPException(403, "As {} of this organization you can't do that. Ask its {}.".format(
-            LABELS[role].lower() if role != "admin" else "an admin", "owner" if need == "owner" else "owner or an admin"))
-    return dict(org, role=role)
+            LABELS[role].lower() if role != "manager" else "a manager", "owner" if need == "owner" else "owner or a manager"))
+    return dict(org, role=role, as_admin=as_admin, member=mine_ is not None)
 
 
 def shown(org, role=None):
     """An organization as the pages get it."""
     found = {"ref": org["ref"], "name": org["name"], "public_links": bool(org["public_links"]), "created": org["created"]}
     if role or org.get("role"):
-        found["role"] = role or org["role"]
+        found["role"] = effective(role or org["role"])
+    if org.get("as_admin"):   # a Studio admin here as its Owner, whether in it or not (the page marks it)
+        found["as_admin"] = True
     return found
 
 
@@ -110,7 +198,33 @@ def mine(db, user_id):
     from . import limit_requests
     waiting = limit_requests.counts(db, user_id) if rows else {}
     # requests: how many requests for a higher limit wait for this person to decide there (Task 6)
-    return [dict(shown(r), people=r["people"], requests=waiting.get(r["id"], 0)) for r in rows]
+    # started: whether anyone made something there yet (Task 33: Home's first steps until then), never who or where
+    return [dict(shown(r), people=r["people"], requests=waiting.get(r["id"], 0), started=r["started"] is not None)
+            for r in rows]
+
+
+def mark_started(db, project_id):
+    """A job recorded a result in this project (or one of its modules): its organization has started (Task 33), once
+    and for good. Returns (org id, ref) when this is the first one there, else None. Uploads never come here."""
+    if not project_id:
+        return None
+    with as_everyone():
+        found = db.one("UPDATE organizations SET started = now() WHERE started IS NULL AND id = ("
+                       "SELECT COALESCE(p.org_id, top.org_id) FROM projects p LEFT JOIN projects top ON top.id = p.parent_id "
+                       "WHERE p.id = ?) RETURNING id, ref", (project_id,))
+    return (found["id"], found["ref"]) if found else None
+
+
+def every_org(db, q="", most=50):
+    """For a Studio admin's "All organizations": every organization not deleted, by name, those matching `q` (name or
+    ref): ref, name, how many people. The caller checked studio_admin."""
+    q = str(q or "").strip().lower()[:80]
+    like = "%{}%".format(q.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_"))
+    with as_everyone():
+        rows = db.all("SELECT o.ref, o.name, o.public_links, o.created, (SELECT COUNT(*) FROM organization_members x WHERE x.org_id = o.id) AS people "
+                      "FROM organizations o WHERE o.deleted IS NULL AND (lower(o.name) LIKE ? ESCAPE '\\' OR lower(o.ref) LIKE ? ESCAPE '\\') "
+                      "ORDER BY lower(o.name), o.id LIMIT ?", (like, like, most))
+    return [dict(shown(r), people=r["people"]) for r in rows]
 
 
 def has_older(db, user_id):
@@ -118,8 +232,9 @@ def has_older(db, user_id):
     switcher's "Older projects" is shown only to them."""
     with as_everyone():
         return bool(db.one(
-            "SELECT (EXISTS (SELECT 1 FROM projects WHERE user_id = ? AND parent_id IS NULL AND org_id IS NULL) "
-            "OR EXISTS (SELECT 1 FROM project_members m JOIN projects p ON p.id = m.project_id WHERE m.user_id = ? AND p.org_id IS NULL) "
+            "SELECT (EXISTS (SELECT 1 FROM projects WHERE user_id = ? AND parent_id IS NULL AND org_id IS NULL AND deleted IS NULL) "
+            "OR EXISTS (SELECT 1 FROM project_members m JOIN projects p ON p.id = m.project_id WHERE m.user_id = ? AND p.org_id IS NULL "
+            "AND p.deleted IS NULL) "
             # items in no project made before organizations existed (the first one made): newer ones, uploads with no
             # project, don't make "Older projects" appear for someone who joined since
             "OR EXISTS (SELECT 1 FROM generations WHERE user_id = ? AND project_id IS NULL AND run = '' "
@@ -138,18 +253,22 @@ def create(db, user, name):
         if made >= MADE_PER_DAY:
             raise HTTPException(429, "You can make at most {} organizations a day. Try again tomorrow.".format(MADE_PER_DAY))
         ref = refs.new(refs.ORG)
-        org_id = db.run("INSERT INTO organizations (ref, name, created_by, created) VALUES (?, ?, ?, ?)", (ref, name, user["id"], now))
+        # Task 34: a new organization starts on "ComfyUI models only" (model_rules.NEW_ORG_CHOICE, also 0049's default)
+        org_id = db.run("INSERT INTO organizations (ref, name, created_by, created, model_source) VALUES (?, ?, ?, ?, ?)",
+                        (ref, name, user["id"], now, model_rules.NEW_ORG_CHOICE))
         db.run("INSERT INTO organization_members (org_id, user_id, role, added_by, joined) VALUES (?, ?, 'owner', ?, ?)",
                (org_id, user["id"], user["id"], now))
         return dict(db.one("SELECT * FROM organizations WHERE id = ?", (org_id,)), role="owner")
 
 
 def members(db, org_id):
-    """Everyone in the organization: the Owner first, then Admins, then Members, each by when they joined."""
+    """Everyone in the organization: the Owner first, then Managers, Creators and Viewers, each by when they joined.
+    "role" is the role they work as (an old 'admin' is a Manager)."""
     with as_everyone():
-        return db.all("SELECT m.user_id, m.role, m.joined, u.name, u.email FROM organization_members m JOIN users u ON u.id = m.user_id "
-                      "WHERE m.org_id = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.joined, m.user_id",
-                      (org_id,))
+        rows = db.all("SELECT m.user_id, m.role, m.joined, u.name, u.email FROM organization_members m JOIN users u ON u.id = m.user_id "
+                      "WHERE m.org_id = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'manager' THEN 1 "
+                      "WHEN 'member' THEN 2 ELSE 3 END, m.joined, m.user_id", (org_id,))
+    return [dict(r, role=effective(r["role"])) for r in rows]
 
 
 def user_ids(db, org_id):
@@ -158,16 +277,40 @@ def user_ids(db, org_id):
 
 
 def may_remove(actor_role, target_role):
-    """Whether someone with `actor_role` may take someone with `target_role` out: the Owner everyone else, an Admin
-    Members only."""
-    if target_role == "owner":
-        return False
-    return actor_role == "owner" or (actor_role == "admin" and target_role == "member")
+    """Whether someone with `actor_role` may take someone with `target_role` out (RULES "manage"; never the Owner)."""
+    target_role = effective(target_role)
+    return target_role != "owner" and target_role in rules(actor_role)["manage"]
 
 
 def may_invite(actor_role, role):
-    """Whether someone with `actor_role` may invite someone as `role`: the Owner as Admin or Member, an Admin as Member."""
-    return role in ("admin", "member") and (actor_role == "owner" or (actor_role == "admin" and role == "member"))
+    """Whether someone with `actor_role` may add or invite someone as `role` (RULES "give")."""
+    return role in rules(actor_role)["give"]
+
+
+def may(role):
+    """What the page may show to someone acting with `role` (RULES), for the settings' `may`."""
+    found = rules(role)
+    return {"rename": found["rename"], "roles": bool(found["give"]), "hand_over": found["hand_over"],
+            "delete": found["delete"], "invite": found["people"], "add_people": found["people"],
+            "invite_roles": [r for r in GIVEN if r in found["give"]], "public_links": found["public_links"],
+            "limits": found["limits"], "leave": effective(role) != "owner", "make": may_make(role)}
+
+
+# Task 35 (fix 18): the organization's pages each role sees, in the account menu, the settings side menu and on the
+# server (a Studio admin acts as "owner"). Plan and credits is everyone's; the rest are refused to the roles left out.
+PAGES = {
+    "settings": ("owner",),                 # Organization settings: name, balance, public links, models, delete
+    "team": ("owner", "manager"),           # Manage team: invite, role limits, people and their spend
+    "analytics": ("owner",),                # the whole organization's spend and spend by project
+    "plan": ("owner", "manager", "member", "viewer"),
+}
+PAGE_REFUSED = "Your role in this organization doesn't open this page. Ask its owner."
+
+
+def pages(role):
+    """The organization's pages someone acting with `role` sees: {"settings": bool, "team", "analytics", "plan"}."""
+    role = effective(role)
+    return {page: role in roles for page, roles in PAGES.items()}
 
 
 def _lock(db, org_id):
@@ -183,30 +326,51 @@ def _lock(db, org_id):
 
 
 def _actor_role(db, org_id, user_id):
+    """The role the actor acts with, read inside the caller's transaction: "owner" for a Studio admin."""
     row = db.one("SELECT role FROM organization_members WHERE org_id = ? AND user_id = ?", (org_id, user_id))
+    if row is not None and row["role"] == "owner":
+        return "owner"
+    if studio_admin(db, user_id):
+        return "owner"
     if row is None:
         raise HTTPException(404, NO_SUCH)
-    return row["role"]
+    return effective(row["role"])
+
+
+def _refused_change(actor_role, target_role, role):
+    """The words for a role change or removal the RULES refuse."""
+    if effective(target_role) == "owner":
+        return "The Owner's role changes only by handing the organization over."
+    if not rules(actor_role)["people"]:
+        return "Ask the Owner or a Manager to change roles."
+    return "As a Manager you can add, change and remove Creators and Viewers only."
 
 
 def change_role(db, org, actor, member_id, role):
-    """Make a member an Admin or a Member. Only the Owner changes roles, and nobody their own; the Owner's role changes
-    only by handing over."""
+    """Move a member between Manager, Creator and Viewer (RULES: the Owner and a Studio admin any of the three; a
+    Manager between Creator and Viewer only, and never another Manager or the Owner). Nobody their own; the Owner's role
+    changes only by handing over. Returns the role before. Made a Viewer: `stop_work` (the caller stops and tells)."""
     if member_id == actor["id"]:
         raise HTTPException(403, "Nobody can change their own role.")
-    if role not in ("admin", "member"):
-        raise HTTPException(400, "Pick a role: admin or member. To make someone the Owner, hand the organization over.")
+    if role not in GIVEN:
+        raise HTTPException(400, "Pick a role: manager, member (Creator) or viewer. To make someone the Owner, hand the "
+                                 "organization over.")
     with db.transaction(), as_everyone():
         _lock(db, org["id"])
-        if _actor_role(db, org["id"], actor["id"]) != "owner":
-            raise HTTPException(403, "Only the organization's Owner can change roles.")
+        mine_ = _actor_role(db, org["id"], actor["id"])
         target = db.one("SELECT role FROM organization_members WHERE org_id = ? AND user_id = ? FOR UPDATE", (org["id"], member_id))
         if target is None:
             raise HTTPException(404, "They are not in this organization.")
-        if target["role"] == "owner":
-            raise HTTPException(403, "The Owner's role changes only by handing the organization over.")
+        before = effective(target["role"])
+        if not may_change(mine_, target["role"], role):
+            raise HTTPException(403, _refused_change(mine_, target["role"], role))
         db.run("UPDATE organization_members SET role = ? WHERE org_id = ? AND user_id = ?", (role, org["id"], member_id))
-        return target["role"]
+        stopped = stop_work(db, org["id"], member_id) if role == "viewer" and before != "viewer" else None
+        if role == "viewer":
+            from . import limit_requests, org_skills
+            limit_requests.withdraw(db, org["id"], member_id)   # nothing to spend: their waiting requests end
+            org_skills.made_viewer(db, org["id"], member_id)   # their shared skills wait for approval again (Task 37D)
+        return before, stopped
 
 
 def project_ids(db, org_id):
@@ -231,6 +395,26 @@ def busy(db, ids):
     return " and ".join(said)
 
 
+def stop_work(db, org_id, user_id, why=None):
+    """Inside the caller's transaction: someone made a Viewer stops making there, but stays in the organization and in
+    its projects. Their waiting plans stop, their running ones stop before their next step; their running agent turns
+    are returned for the caller to end. Jobs already sent finish. Returns {"projects", "plans", "turns"}."""
+    why = why or "You're a Viewer in this organization now: you can only look."
+    _, every = project_ids(db, org_id)
+    if not every:
+        return {"projects": [], "plans": [], "turns": []}
+    db.run("UPDATE agent_plans SET state = 'stopped', error = ? WHERE user_id = ? AND project_id = ANY(?) AND state = 'waiting'",
+           (why, user_id, every))
+    plans = [r["id"] for r in db.all("UPDATE agent_plans SET state = 'stopping', error = ? WHERE user_id = ? AND project_id = ANY(?) "
+                                     "AND state = 'running' RETURNING id", (why, user_id, every))]
+    turns = [r["id"] for r in db.all("SELECT id FROM agent_turns WHERE user_id = ? AND project_id = ANY(?) AND state = 'running'",
+                                     (user_id, every))]
+    # their Scene Director productions there pause (they can't start new work; the owner may resume them later)
+    db.run("UPDATE director_runs SET status = 'paused', data = jsonb_set(data::jsonb, '{status}', '\"paused\"')::text "
+           "WHERE user_id = ? AND project_id = ANY(?) AND status IN ('running', 'pilot')", (user_id, every))
+    return {"projects": [], "plans": plans, "turns": turns}
+
+
 def _forget(db, org_id, user_id):
     """Inside the removal's transaction: what this person had in the organization goes. Their places in its projects,
     the videos given to them alone there, their waiting requests, their waiting plans (stopped). Their running plans
@@ -238,6 +422,8 @@ def _forget(db, org_id, user_id):
     turn ids) for the caller to stop and tell."""
     from . import limit_requests
     limit_requests.withdraw(db, org_id, user_id)   # their waiting requests for a higher limit (Task 6)
+    from . import org_skills
+    org_skills.left(db, org_id, user_id)   # their skills shared there (Task 37D)
     tops, every = project_ids(db, org_id)
     if not every:
         return tops, [], []
@@ -264,19 +450,21 @@ def remove(db, org, actor, member_id):
         if target is None:
             raise HTTPException(404, "They are not in this organization.")
         if member_id == actor["id"]:
-            if mine_ == "owner":
+            if target["role"] == "owner":
                 raise HTTPException(409, "Hand the organization over to another member before you leave.")
         elif not may_remove(mine_, target["role"]):
-            raise HTTPException(403, "Only the Owner removes Admins." if target["role"] == "admin" else
-                                "The Owner can't be removed." if target["role"] == "owner" else "Ask the Owner or an Admin to remove people.")
+            raise HTTPException(403, "The Owner can't be removed." if target["role"] == "owner" else
+                                "Only the Owner removes Managers." if effective(target["role"]) == "manager" and rules(mine_)["people"]
+                                else "Ask the Owner or a Manager to remove people.")
         db.run("DELETE FROM organization_members WHERE org_id = ? AND user_id = ?", (org["id"], member_id))
         tops, plans, turns = _forget(db, org["id"], member_id)
     return {"role": target["role"], "projects": tops, "plans": plans, "turns": turns}
 
 
 def hand_over(db, org, actor, to_id):
-    """The Owner makes another member the Owner and becomes an Admin, in one transaction with the organization's row
-    locked: two handovers at once are one after the other, and the second finds its sender no longer the Owner."""
+    """The Owner (or a Studio admin) makes another member the Owner; the old Owner becomes AFTER_HANDOVER (a Manager).
+    One transaction with the organization's row locked: two handovers at once are one after the other, and the second
+    finds its sender no longer the Owner. Returns the old Owner's id."""
     if to_id == actor["id"]:
         raise HTTPException(400, "Pick another member to hand the organization over to.")
     with db.transaction(), as_everyone():
@@ -286,10 +474,15 @@ def hand_over(db, org, actor, to_id):
         target = db.one("SELECT role FROM organization_members WHERE org_id = ? AND user_id = ? FOR UPDATE", (org["id"], to_id))
         if target is None:
             raise HTTPException(404, "They are not in this organization.")
-        db.run("UPDATE organization_members SET role = 'admin' WHERE org_id = ? AND user_id = ?", (org["id"], actor["id"]))
+        if target["role"] == "owner":
+            raise HTTPException(400, "They are the Owner already.")
+        old = db.one("SELECT user_id FROM organization_members WHERE org_id = ? AND role = 'owner' FOR UPDATE", (org["id"],))
+        if old is not None:
+            db.run("UPDATE organization_members SET role = ? WHERE org_id = ? AND user_id = ?", (AFTER_HANDOVER, org["id"], old["user_id"]))
         db.run("UPDATE organization_members SET role = 'owner' WHERE org_id = ? AND user_id = ?", (org["id"], to_id))
         from . import limit_requests
         limit_requests.withdraw(db, org["id"], to_id)   # the new Owner has no limit: their waiting request ends (Task 6)
+    return old["user_id"] if old else None
 
 
 def rename(db, org, name):
@@ -312,8 +505,10 @@ def set_public_links(db, org, on):
 
 def links_allowed(db, project_id):
     """Whether an item in this project (or module) may have a public link: always in an older project or in none; in
-    an organization's only while it is there and allows them."""
-    top, _ = sharing.top_of(db, project_id) if project_id else (None, None)
+    an organization's only while it is there and allows them. Never in a project or module in Recently deleted."""
+    top, here = sharing.top_of(db, project_id) if project_id else (None, None)
+    if sharing.is_deleted(here, top):   # its links stop while it is in the bin (Task 55), and work again after a restore
+        return False
     if not top or not top.get("org_id"):
         return True
     org = by_id(db, top["org_id"])
@@ -349,8 +544,9 @@ def quick_project(db, user, org):
 
 
 def pick(db, user, ref=None):
-    """The organization work started outside a project goes into: the one the person named (they must be in it), or,
-    when they name none, the only one they are in. None named while they are in several: asked to pick."""
+    """The organization work started outside a project (a new project, Quick creations) goes into: the one the person
+    named (they must make things there: never a Viewer, VIEW_ONLY), or, when they name none, the only one they are in.
+    None named while they are in several: asked to pick."""
     if ref:
         return require(db, user, ref, "member")
     found = mine(db, user["id"])
@@ -372,10 +568,11 @@ def place_of_work(db, user, project_id, ref=None):
 
 # ---------------------------------------------------------------- limits (Task 5)
 #
-# Each organization has a daily and a monthly limit for its Members and for its Admins (organizations.member_day ...:
-# empty is no limit, 0 a real limit: nothing may be spent). A person can have their own instead (organization_members
-# day_rule/month_rule: 'role' follows the role, 'none' no limit, 'own' a number). The Owner has none. The Owner sets
-# everyone's; an Admin only Members'. Nobody sets their own. Credits never belong to a person: only limits.
+# Each organization has a daily and a monthly limit for its Creators (organizations.member_day, member_month) and for
+# its Managers (admin_day, admin_month: the columns the Admins had, Task 32) (empty is no limit, 0 a real limit: nothing
+# may be spent). A person can have their own instead (organization_members day_rule/month_rule: 'role' follows the role,
+# 'none' no limit, 'own' a number). The Owner has none; a Viewer spends nothing. Only the Owner (and a Studio admin) sets
+# limits. Nobody sets their own. Credits never belong to a person: only limits.
 
 ROLE_LIMITS = ("member_day", "member_month", "admin_day", "admin_month")
 MOST_LIMIT = 10000000
@@ -397,25 +594,30 @@ def limit_value(value):
     return number
 
 
+def limit_role(role):
+    """Which role limits a member follows: "admin" (the Managers' columns) or "member" (the Creators')."""
+    return "admin" if effective(role) == "manager" else "member"
+
+
 def may_set_limit(actor_role, target_role):
-    """Whether someone with `actor_role` may set the limits of someone with `target_role`: the Owner everyone else's,
-    an Admin Members' only. The Owner has no limit to set."""
-    return target_role != "owner" and (actor_role == "owner" or (actor_role == "admin" and target_role == "member"))
+    """Whether someone with `actor_role` may set the limits of someone with `target_role` (RULES "limits": the Owner
+    everyone else's). The Owner has no limit to set."""
+    return effective(target_role) != "owner" and rules(actor_role)["limits"]
 
 
 def set_role_limits(db, org, actor, values):
-    """Change the role limits given in `values` ({"member_day": 500, "admin_month": None, ...}). The Owner sets all four,
-    an Admin the Members' two. Returns {name: (before, after)} of what changed."""
+    """Change the role limits given in `values` ({"member_day": 500, "admin_month": None, ...}: admin_* are the
+    Managers'). The Owner (RULES "limits") sets all four. Returns {name: (before, after)} of what changed."""
     asked = {k: limit_value(values[k]) for k in ROLE_LIMITS if k in values}
     if not asked:
         raise HTTPException(400, "Name a limit to change.")
     with db.transaction(), as_everyone():
         row = _lock(db, org["id"])
         role = _actor_role(db, org["id"], actor["id"])
-        allowed = ROLE_LIMITS if role == "owner" else ("member_day", "member_month") if role == "admin" else ()
+        allowed = ROLE_LIMITS if rules(role)["limits"] else ()
         refused = [k for k in asked if k not in allowed]
         if refused:
-            raise HTTPException(403, "Only the Owner sets the Admins' limits." if role == "admin" else "Ask the Owner or an Admin to set limits.")
+            raise HTTPException(403, "Ask the Owner to set limits.")
         changed = {k: (row[k], v) for k, v in asked.items() if row[k] != v}
         for k, (_, v) in changed.items():
             db.run("UPDATE organizations SET {} = ? WHERE id = ?".format(k), (v, org["id"]))
@@ -424,7 +626,7 @@ def set_role_limits(db, org, actor, values):
 
 def set_member_limits(db, org, actor, member_id, values):
     """A person's own limits: {"day": {"rule": "role"|"none"|"own", "limit": n}, "month": {...}}. Nobody their own; the
-    Owner sets Admins' and Members', an Admin Members'. Returns the member's row after."""
+    Owner sets everyone else's. Returns the member's row after."""
     if member_id == actor["id"]:
         raise HTTPException(403, "Nobody can change their own limits.")
     asked = {}
@@ -448,8 +650,7 @@ def set_member_limits(db, org, actor, member_id, values):
         if target is None:
             raise HTTPException(404, "They are not in this organization.")
         if not may_set_limit(role, target["role"]):
-            raise HTTPException(403, "The Owner has no limit." if target["role"] == "owner" else
-                                "Only the Owner sets an Admin's limits." if role == "admin" else "Ask the Owner or an Admin to set limits.")
+            raise HTTPException(403, "The Owner has no limit." if target["role"] == "owner" else "Ask the Owner to set limits.")
         for period, (rule, number) in asked.items():
             db.run("UPDATE organization_members SET {0}_rule = ?, {0}_limit = ? WHERE org_id = ? AND user_id = ?".format(period),
                    (rule, number, org["id"], member_id))
@@ -461,7 +662,7 @@ def lasts_days(org, members_rows, credits_api):
     can spend has no daily limit (the Owner, who never has one, is left out) or nobody can spend."""
     total = 0
     for member in members_rows:
-        if member["role"] == "owner":
+        if member["role"] == "owner" or not may_make(member["role"]):   # the Owner has no limit; a Viewer spends nothing
             continue
         day, _ = credits_api.limits_of(org, member, raised=False)   # the limits as set, not a raise for today
         if day is None:

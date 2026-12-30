@@ -2,7 +2,7 @@
 // with what users are told, and the limits on spending and on the agent, each in its range. GET and PUT
 // /api/admin/guardrails (backend/scene/guardrails.py, docs/guardrails.md).
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { api } from '../../../common/api';
 import { ask } from '../../../common/components/Dialog';
 import { Field } from '../../../common/components/AuthForm';
@@ -26,8 +26,9 @@ export type Guardrails = {
   options?: Record<string, string[]>;
 };
 
-/** What each choice is, and each of its words, in words; one the console does not know is shown by its name. */
-const CHOICES: Record<string, { label: string; words: Record<string, string> }> = {
+/** What each choice is, and each of its words, in words; one the console does not know is shown by its name. `hint`:
+ *  one line under it. */
+export const CHOICES: Record<string, { label: string; words: Record<string, string>; hint?: string }> = {
   content_check_mode: {
     label: 'Content check of each plan (the fast model, before Approve)',
     words: {
@@ -39,6 +40,23 @@ const CHOICES: Record<string, { label: string; words: Record<string, string> }> 
   creative_auto_review: {
     label: 'Automatic review of big plans (a stronger model; the studio pays, not the user)',
     words: { on: 'On', off: 'Off: save the Claude usage' },
+  },
+  // Task 50: the background check of a finished shot against its references (backend/scene/aftercare.py)
+  shot_reference_check: {
+    label: 'Check shots against their references',
+    words: { on: 'On', off: 'Off: no check' },
+    hint:
+      'Checks the pictures and clips the agent planned with NeuralCore characters, outfits, products or locations, ' +
+      'or that continue another shot. The studio pays for it, not the user.',
+  },
+  // Task 58A: Claude Code's tool search in the agent's live sessions (claude.TOOL_SEARCH)
+  agent_tool_search: {
+    label: "Agent tool search (Claude Code's: tool definitions loaded when searched for)",
+    words: {
+      default: 'As Claude Code ships it (on)',
+      off: 'Off: every tool definition in every round',
+      auto: 'Auto: on once the tools pass 10 % of the context',
+    },
   },
 };
 
@@ -197,18 +215,21 @@ export function GuardrailsCard({ g }: { g: Guardrails }) {
       )}
       {Object.keys(g.options ?? {}).length > 0 && <h3>Checks</h3>}
       {Object.entries(g.options ?? {}).map(([k, words]) => (
-        <Field key={k} label={CHOICES[k]?.label ?? k}>
-          <select
-            value={g.choices?.[k] ?? ''}
-            onChange={(e) => void put({ choices: { [k]: e.target.value } }, 'Saved.')}
-          >
-            {words.map((w) => (
-              <option key={w} value={w}>
-                {CHOICES[k]?.words[w] ?? w}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <Fragment key={k}>
+          <Field label={CHOICES[k]?.label ?? k}>
+            <select
+              value={g.choices?.[k] ?? ''}
+              onChange={(e) => void put({ choices: { [k]: e.target.value } }, 'Saved.')}
+            >
+              {words.map((w) => (
+                <option key={w} value={w}>
+                  {CHOICES[k]?.words[w] ?? w}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {CHOICES[k]?.hint && <p className="muted small">{CHOICES[k].hint}</p>}
+        </Fragment>
       ))}
       <Notice notice={notice} />
       <button

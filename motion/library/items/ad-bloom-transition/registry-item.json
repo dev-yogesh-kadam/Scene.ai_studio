@@ -1,0 +1,24 @@
+{
+  "name": "ad-bloom-transition",
+  "type": "hyperframes:component",
+  "title": "Bloom Transition",
+  "description": "Transition: the from shot over-exposes into a soft warm light growing from one point, the frame peaks near warm white, and the to shot comes out of the bloom and holds. Slots: from, to (each a shot or a picture).",
+  "tags": ["ad", "transition", "bloom", "light", "warm", "exposure", "slots"],
+  "duration": 2.5,
+  "license": "The studio's own (Task 61).",
+  "families": ["transition"],
+  "fits": ["any"],
+  "needs": ["a video plate"],
+  "seconds": [1, 4],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "warmth", "type": "color", "label": "Colour of the light", "default": "#ffd9a8"},
+    {"id": "x", "type": "number", "label": "Where the light starts, across (%)", "default": 62, "min": 0, "max": 100},
+    {"id": "y", "type": "number", "label": "Where the light starts, down (%)", "default": 38, "min": 0, "max": 100},
+    {"id": "at", "type": "number", "label": "When the bloom starts (s)", "default": 0.4, "min": 0, "max": 2},
+    {"id": "seconds", "type": "number", "label": "Length of the bloom (s)", "default": 1.2, "min": 0.6, "max": 2.5}
+  ],
+  "files": [
+    {"path": "ad-bloom-transition.html", "target": "compositions/ad/ad-bloom-transition.html", "type": "hyperframes:composition"}
+  ]
+}

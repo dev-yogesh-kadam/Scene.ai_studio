@@ -39,7 +39,7 @@ async def ask_for_access(body: dict, request: Request, user: dict = Depends(curr
 async def list_requests(project_id: int, request: Request, user: dict = Depends(current_user)):
     """A project's waiting requests, for its owner and managers only."""
     db = request.app.state.db
-    here = await offload(sharing.require, db, user, project_id, "manager")
+    here = await offload(sharing.require_people, db, user, project_id)
     return {"requests": await offload(access.waiting, db, here["top_id"]), "role": here["role"]}
 
 
@@ -51,7 +51,7 @@ async def decide_request(project_id: int, request_id: int, body: dict, request: 
     decision = str(body.get("decision") or "")
     if decision not in ("approve", "decline"):
         raise HTTPException(400, "Approve or decline.")
-    here = await offload(sharing.require, state.db, user, project_id, "manager")
+    here = await offload(sharing.require_people, state.db, user, project_id)
     approve = decision == "approve"
     role = str(body.get("role") or "viewer")
     to = str(body.get("to") or "item")

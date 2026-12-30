@@ -61,9 +61,9 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
           "Add module makes a new one; the project's own canvas is the main canvas.",
           'View analytics shows what the project spent and made, by day, by kind and by module.',
           'Duplicate project starts a copy with the same modules and ' + KIT + ', but none of what was made.',
-          'Deleting a module deletes everything made in it; deleting a project deletes its modules, everything made in them and its ' +
+          'Deleting a module takes everything made in it along; deleting a project takes its modules, everything made in them and its ' +
             KIT +
-            ". It can't be undone, so download what you want to keep first.",
+            '. Both go to Recently deleted on All projects, where you can restore them for 30 days, with their canvases, chats and people as they were.',
         ],
       ],
       [
@@ -88,7 +88,7 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
       ],
       [
         'p',
-        'You make things in an organization. Make one from your account menu (New organization: only a name) and invite your team from Organization settings, as Admin or Member, by a private link you copy and send. Your account menu shows the organization you are in as a card: press its switch button (or the sidebar’s first row) to list all of them, and pick one to go to its All projects. Projects, Library, Home and Create show the one picked, and a link to a project elsewhere switches to it. The Owner and Admins open every project of the organization; a Member opens the projects they are in, and those opened to everyone in Share. Someone in a project but not in its organization is a guest: a Viewer at most.',
+        'You make things in an organization. Make one from your account menu (New organization: only a name) and add your team from Organization settings: Add people takes emails and a role for each, and someone with no account yet gets a private invite link to copy and send. Your account menu shows the organization you are in as a card: press its switch button (or the sidebar’s first row) to list all of them, and pick one to go to its All projects. Projects, Library, Home and Create show the one picked, and a link to a project elsewhere switches to it. Home shows the three first steps until anyone in the organization has made something there (an upload doesn’t count); from then on it shows the film page for everyone in it, also for someone who joined today. The roles, from the top: the Owner sees every project of the organization, adds and removes anyone, sets limits, renames, hands over and deletes it. A Manager makes projects, manages the ones they made or are added to, and adds Creators and Viewers. A Creator makes projects and generates, sees only the projects they made or are added to, and adds people only to projects they made. A Viewer only looks: they see the projects they are added to, play and download, and make or spend nothing. A project opened to everyone in Share counts as adding everyone. Someone in a project but not in its organization is a guest: a Viewer at most. The Studio admin can open any organization and do everything its Owner can.',
       ],
       [
         'p',
@@ -128,6 +128,28 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
     ],
   },
   {
+    id: 'approval',
+    title: 'Reviewing and approving',
+    body: [
+      [
+        'p',
+        'Every picture, video and sound in a project has a state: Draft (shown as nothing), Ready for review, Changes requested (with a short note) or Approved. Set it from the More menu under a selected frame (for several frames at once too) or in the viewer, which also shows who changed it, when, and the notes.',
+      ],
+      [
+        'list',
+        [
+          'Creators set Draft and Ready for review. Managers and Owners set every state, approve their own work too, and unlock. Viewers and guests see the states and notes.',
+          'A shot has one approved take. Approving another take asks first, then moves the approval; the earlier one goes back to Draft. The approved take stays on top when a new take comes, and its mark says how many newer takes there are.',
+          'Approved means locked: it can’t be deleted, moved to another project or put in Recently deleted until a Manager or above sets another state. Playing, downloading, sharing and using it as a reference stay open. Deleting a whole project or module still works, and its question says how many approved items are in it.',
+          'Show (in the canvas tools) picks All, Ready for review, Changes requested or Approved: the other frames fade, nothing moves. Everyone with the canvas open sees a change at once.',
+          'Something restored from Recently deleted comes back as Draft, with its history.',
+          'Compare: select two pictures or two videos and choose Compare in More. They zoom (+ and −, or the wheel) and pan together; videos play, pause and seek together (Space, ← and →) with sound from one side (S). Below, only what differs: model, prompt, seed, resolution and credits. Approve either from there.',
+          'The thumbs up and down stay as they were: they say what you like, not what is final.',
+        ],
+      ],
+    ],
+  },
+  {
     id: 'agent',
     title: 'The agent',
     body: [
@@ -139,10 +161,10 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
         'list',
         [
           'Approve runs the plan; you can change a step or ask again first.',
-          "The mode button under the agent's box sets how it plans: Lite (Sonnet 5.5, quick and low-cost, for simple videos), Pro (Opus 5.5, for everyday films; everyone starts here) or Ultra (Opus 5.6 at high effort, for complex films). In these the agent picks the image, video and audio models. Custom lets you choose the chat model and tick image, video and audio models yourself; choosing a mode again clears the ticks. Your choice stays, in every browser, until you change it.",
+          "The mode button under the agent's box sets how it plans: Lite (Sonnet 5.5, quick and low-cost, for simple videos), Pro (Opus 5.5, for everyday films; everyone starts here) or Ultra (Opus 5.6 at high effort, for complex films). In these the agent picks the image, video and audio models. Custom lets you choose the chat model and one model in each of the Image, Video, Audio and Upscale tabs yourself: choosing another replaces it, and choosing it again (or Agent selects) lets the agent pick that kind again. One image and one video model together are fine. A tab with a model chosen shows a dot. Naming models in your message still works, also two to compare. Choosing a mode again clears the choices. Your choice stays, in every browser, until you change it.",
           'Under the pictures of each step are its settings: model, ratio, sound, resolution and length. Change any of them and the price follows; each menu can also use the setting for every video in the plan. What you choose there stays when you ask the agent for a change.',
-          "Skills are recipes the agent follows for longer work, such as a whole short film. A skill is used only when you pick it: type / in the agent's box, or use the skills button.",
-          'Upload your own skill on the Skills page. Only you can use it, as /my-name; until an admin approves it, its plans always wait for your Approve. Ask to publish it to share it with everyone.',
+          "Skills are recipes the agent follows for longer work, such as a whole short film. A skill is used only when you pick it: type / in the agent's box, or use the skills button. Studio's skills are Script to Video, Motion graphics, Ad film, Reel and social video, Image set, Editing videos and Scene Craft. Along the way the agent uses Studio's own craft skills (the chat shows their names, such as Craft Director); you don't pick those.",
+          "Make your own skill on the Skills page: New skill (a name, when to use it, the steps), or Upload skill. Or ask the agent to “make this a skill”: it is yours at once, to edit on the Skills page. Only you can use it, as /my-name; until an admin approves it, its plans always wait for your Approve. A step may say “Use Script to Video” to follow a Studio skill there; a Studio skill's text can't be copied into yours. Ask to publish it to share it with everyone.",
           'The agent remembers the conversation in each tab; Compact shortens a long one so it stays quick.',
         ],
       ],
@@ -198,6 +220,10 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
         'p',
         'The library holds everything you have made, in every project. Search by name or prompt, filter by kind or project, rate results with a thumbs up or down (the agent learns from them), and download or delete what you no longer need.',
       ],
+      [
+        'p',
+        'Recently deleted: what you delete, in the Library or on a canvas, goes to Recently deleted in the Library for 30 days. Right after a delete, Undo brings it back. Later, open Recently deleted and press Restore: it comes back with the same name and links, onto its canvas. Delete now removes it for good. After 30 days it is deleted for good by itself. Deleted projects and modules are under Recently deleted on All projects; a module comes back once its project is there. Only the person who may delete something can restore it. Work a Studio admin removes for breaking the rules is never kept here.',
+      ],
     ],
   },
   {
@@ -210,7 +236,7 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
       ],
       [
         'p',
-        'Designed motion graphics (in Quick actions, or /brand-motion in the agent): say what you want, and the agent designs it. It picks a look from your brand, a reference you give or the subject itself, renders stills, looks at them, fixes what is wrong, renders the film and checks it again before showing it. A short piece that says what it wants is made without stops; a longer brand film stops for you to choose the story and the look. Music is made only after you approve it, as it costs credits. The agent and its page writer cost what their models cost.',
+        'Designed motion graphics (in Quick actions, or /motion-graphics in the agent): say what you want, and the agent designs it. It picks a look from your brand, a reference you give or the subject itself, renders stills, looks at them, fixes what is wrong, renders the film and checks it again before showing it. A short piece that says what it wants is made without stops; a longer brand film stops for you to choose the story and the look. Music is made only after you approve it, as it costs credits. The agent and its page writer cost what their models cost.',
       ],
       [
         'p',
@@ -249,13 +275,13 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
         'list',
         [
           'The balance in the top bar is the organization’s. Click it to see what is left of your own limits today and this month, and when each starts again (midnight, and the 1st).',
-          'Inside an organization you have a daily and a monthly limit, set by its Owner or Admins. The Owner has none.',
-          'When a limit stops you, press Ask for more (beside the message, or in the balance panel): how much, for today or this month, and a note. A Member asks the Owner and Admins, an Admin the Owner. They see it in Organization settings, allow it for today (it ends at midnight) or this month (it ends on the 1st), change your limit for good, or decline. You see the answer at once. Studio sends no email: requests show only inside Studio. A higher limit adds no credits.',
-          'An organization’s Owner and Admins can give a module its own credit limit (Set credit limit, on its card or its row in Analytics; several at once in Analytics), and the project one for everything in it and for each new module (Credit limits). It counts everybody’s use over all time and never resets; it stops everybody, the Owner too. It is not a balance. When it stops you, Ask for more asks the Owner and Admins for a new limit.',
-          'Organization settings shows usage: today, this month and between two dates, by person, project and model. The Owner and Admins see everyone’s, a Member only their own. It counts as the limits do, so both show the same number.',
+          'Inside an organization you have a daily and a monthly limit, set by its Owner (one for Creators, one for Managers). The Owner has none; a Viewer spends nothing.',
+          'When a limit stops you, press Ask for more (beside the message, or in the balance panel): how much, for today or this month, and a note. You ask the Owner. They see it in Organization settings, allow it for today (it ends at midnight) or this month (it ends on the 1st), change your limit for good, or decline. You see the answer at once. Studio sends no email: requests show only inside Studio. A higher limit adds no credits.',
+          'An organization’s Owner can give a module its own credit limit (Set credit limit, on its card or its row in Analytics; several at once in Analytics), and the project one for everything in it and for each new module (Credit limits). It counts everybody’s use over all time and never resets; it stops everybody, the Owner too. It is not a balance. When it stops you, Ask for more asks the Owner for a new limit.',
+          'Organization settings shows usage: today, this month and between two dates, by person, project and model. The Owner sees everyone’s, anyone else only their own. It counts as the limits do, so both show the same number.',
           'A failed or cancelled job gives its credits back, to the organization that paid, on the day it was charged.',
           'When the balance is empty, a member asks its owner; the owner asks the Studio admin to add credits.',
-          'Plan and credits (in your account menu, the settings side menu and the balance panel) shows the organization’s balance, what was used today and this month (the Owner and Admins see everyone’s, a Member their own), what is left of your limits, and the credit plans: price before GST, one time, not a subscription. Nothing can be bought online yet; Contact sales is coming soon.',
+          'Plan and credits (in your account menu, the settings side menu and the balance panel) shows the organization’s balance, what was used today and this month (the Owner sees everyone’s, anyone else their own), what is left of your limits, and the credit plans: price before GST, one time, not a subscription. Nothing can be bought online yet; Contact sales is coming soon.',
           'An older project (from before organizations) makes nothing until it is moved into one.',
         ],
       ],
@@ -272,6 +298,10 @@ const SECTIONS: { id: string; title: string; body: Block[] }[] = [
           'A job failed: its card says why in plain words, and its credits came back. Try a shorter clip or a lower quality.',
           'A banner at the top says the studio is under maintenance: new jobs start again when it is over.',
         ],
+      ],
+      [
+        'p',
+        'When something of ours breaks in an agent chat (a render that failed on our side, the agent stopping on an error, or you telling it something is not working), a card under it asks: Something went wrong. Send a report to the Scene.ai team? Send report sends the report the studio wrote (what you were doing, what happened, the model, the job ids and the time; never your prompts, your chat or your media). See what is sent opens it in the form, where you can change it and add pictures. Not now puts it away, and the same problem is not offered again in that project for a day. Nothing is sent until you click.',
       ],
       [
         'p',

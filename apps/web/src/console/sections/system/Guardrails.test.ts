@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { limitProblem, limitValue } from './Guardrails';
+import { CHOICES, limitProblem, limitValue } from './Guardrails';
 
 describe('a guardrail limit as typed', () => {
   it('is a whole number in its range; 0 is "no limit" only where the range starts at 0', () => {
@@ -28,5 +28,17 @@ describe('a guardrail limit in credits (Task 8: typed in credits, kept in stored
   it('saved unchanged, stores the same units', () => {
     expect(limitValue('60', true, 600)).toBe(600);
     expect(limitProblem('60', [0, 10_000_000], true, 600)).toBeNull();
+  });
+});
+
+describe('the choices of the Checks part (Task 50)', () => {
+  it('names the check of shots against their references, on or off in plain words, with what it checks', () => {
+    const choice = CHOICES.shot_reference_check;
+    expect(choice.label).toBe('Check shots against their references');
+    expect(Object.keys(choice.words)).toEqual(['on', 'off']);
+    expect(choice.hint).toMatch(/characters, outfits, products or locations/);
+    expect(choice.hint).toMatch(/continue another shot/);
+    expect(choice.hint).toMatch(/studio pays/);
+    expect(choice.hint).not.toMatch(/%/);
   });
 });

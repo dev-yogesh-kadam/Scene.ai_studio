@@ -1080,12 +1080,15 @@ def test_a_running_edit_can_be_cancelled_and_gives_its_credits_back(client, monk
 
 
 def test_the_database_is_backed_up_at_every_start_and_old_copies_are_dropped(client, tmp_path):
+    """Task 43 changed this test: no copy is made before the first page any more; the schedule makes it about a minute
+    after the start (test_backup_task43.py). Here it is made as the schedule would."""
     import subprocess
     from scene import backup, db as storage
     db = client.app.state.db
     copies = "scene_*" + db.suffix   # a pg_dump of the database
     folder = client.app.state.backup_dir
-    assert folder == tmp_path / "backups" and len(list(folder.glob(copies))) == 1     # made when the app started
+    assert folder == tmp_path / "backups" and len(list(folder.glob(copies))) == 0     # none before the first page
+    assert backup.attempt(db, folder) is not None and len(list(folder.glob(copies))) == 1
     register(client)
     assert not [a for a in console(client).get("/api/admin/overview").json()["attention"] if "backed up" in a["text"]]
     assert console(client).get("/api/admin/system").json()["storage"]["last_backup"] > 0

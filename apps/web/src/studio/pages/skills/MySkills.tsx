@@ -1,6 +1,7 @@
-// The skills a user uploads (backend/scene/user_skills.py): theirs alone until an admin publishes one. A file is read
-// on the server and shown before anything is kept; Save keeps it, ready to use at once. Skill text is always shown as
-// plain text, never as HTML.
+// The skills a user uploads or writes (backend/scene/user_skills.py): theirs alone until an admin publishes one. A file
+// is read on the server and shown before anything is kept; Save keeps it, ready to use at once. New skill (Task 37C)
+// writes one here: name, "Use when" and steps; Edit changes all of them. Skill text is always shown as plain text,
+// never as HTML.
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
@@ -45,7 +46,8 @@ type Preview = {
 export const ACCEPT = '.md,.markdown,.txt,.skill,.zip';
 export const SCRIPTS_NOTE =
   "This skill came with scripts. Studio doesn't run them, so steps that need them won't work.";
-export const PUBLISH_NOTE = 'If approved, everyone in Studio can use this skill. Others see its name and description, not its text.';
+export const PUBLISH_NOTE =
+  'If approved, everyone in Studio can use this skill. Others see its name and description, not its text.';
 
 /** The words of a skill's badge. */
 export function badgeOf(skill: MySkill): { text: string; tone: 'quiet' | 'wait' | 'good' | 'bad' } {
@@ -184,16 +186,36 @@ function UploadDialog({ file, replacing, onClose }: { file: File; replacing?: My
   );
 }
 
-function EditDialog({ skill, onClose }: { skill: MySkill; onClose: () => void }) {
+export const USE_STEP_NOTE =
+  "A Studio skill's text stays in Studio. To use one, add a step such as “Use Script to Video”.";
+
+/** The window to write a new skill (no `skill`) or edit one of mine: its name, command, "Use when" and its steps. */
+export function WriteDialog({ skill, onClose }: { skill?: MySkill; onClose: () => void }) {
   const refresh = useRefresh();
-  const [title, setTitle] = useState(skill.title);
-  const [slug, setSlug] = useState(skill.id.replace(/^my-/, ''));
-  const [desc, setDesc] = useState(skill.desc);
+  const [title, setTitle] = useState(skill?.title ?? '');
+  const [slug, setSlug] = useState(skill ? skill.id.replace(/^my-/, '') : '');
+  const [slugTouched, setSlugTouched] = useState(!!skill);
+  const [desc, setDesc] = useState(skill?.desc ?? '');
+  const [text, setText] = useState(skill?.text ?? '');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const canEditSteps = !skill || skill.text != null;
+  const named = (value: string) => {
+    setTitle(value);
+    if (!slugTouched)
+      setSlug(
+        value
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .replace(/^(my-)+/, '')
+          .slice(0, 48),
+      );
+  };
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (
-      skill.status === 'submitted' &&
+      skill?.status === 'submitted' &&
       !(await ask({
         title: 'Take back the request?',
         message: 'Changing this skill takes back your request to publish it. You can ask again afterwards.',
@@ -201,22 +223,32 @@ function EditDialog({ skill, onClose }: { skill: MySkill; onClose: () => void })
       }))
     )
       return;
+    setSaving(true);
+    setError('');
     try {
-      await api(`/api/skills/mine/${skill.row}`, { method: 'PATCH', json: { title, slug, desc } });
+      if (skill) {
+        const json: Record<string, string> = { title, slug, desc };
+        if (canEditSteps) json.text = text;
+        await api(`/api/skills/mine/${skill.row}`, { method: 'PATCH', json });
+      } else {
+        await api('/api/skills/mine/new', { method: 'POST', json: { title, slug, desc, text } });
+      }
       await refresh();
       onClose();
     } catch (err) {
       setError((err as Error).message);
+      setSaving(false);
     }
   };
+  const label = skill ? 'Edit the skill' : 'New skill';
   return (
-    <Modal onClose={onClose} label="Edit the skill's details">
+    <Modal onClose={onClose} size="l" label={label}>
       <form onSubmit={save} className={s['upload-form']}>
-        <DialogHead title="Edit details" />
+        <DialogHead title={skill ? `Edit “${skill.title}”` : 'New skill'} />
         <div className={s['upload-fields']}>
           <label>
             <span>Name</span>
-            <input value={title} maxLength={120} required onChange={(e) => setTitle(e.target.value)} />
+            <input value={title} maxLength={120} required onChange={(e) => named(e.target.value)} />
           </label>
           <label>
             <span>Command</span>
@@ -228,15 +260,41 @@ function EditDialog({ skill, onClose }: { skill: MySkill; onClose: () => void })
                 required
                 pattern="[a-z0-9][a-z0-9-]*"
                 title="Lower-case letters, numbers and hyphens"
-                onChange={(e) => setSlug(e.target.value.toLowerCase())}
+                onChange={(e) => {
+                  setSlugTouched(true);
+                  setSlug(e.target.value.toLowerCase());
+                }}
               />
             </span>
           </label>
           <label>
-            <span>Description</span>
-            <textarea value={desc} maxLength={300} rows={2} onChange={(e) => setDesc(e.target.value)} />
+            <span>Use when</span>
+            <textarea
+              value={desc}
+              maxLength={300}
+              rows={2}
+              placeholder="Use when I ask for a 20-second cafe reel."
+              onChange={(e) => setDesc(e.target.value)}
+            />
           </label>
+          {canEditSteps && (
+            <label>
+              <span>Steps</span>
+              <textarea
+                value={text}
+                rows={12}
+                required
+                placeholder={
+                  '1. Ask for the cafe’s name.\n2. Plan three shots, portrait.\n3. End on the name as a title.'
+                }
+                onChange={(e) => setText(e.target.value)}
+              />
+            </label>
+          )}
         </div>
+        <p className="muted small">
+          {USE_STEP_NOTE} Only you can use this skill. Skills are text: nothing in one is run.
+        </p>
         {error && (
           <p className="notice small" role="alert">
             {error}
@@ -246,8 +304,8 @@ function EditDialog({ skill, onClose }: { skill: MySkill; onClose: () => void })
           <button type="button" className="btn small quiet" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn small primary">
-            Save
+          <button type="submit" className="btn small primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save'}
           </button>
         </div>
       </form>
@@ -290,10 +348,18 @@ export function useUpload() {
 }
 
 /** One of my skills, with what can be done to it. */
-export function MySkillCard({ skill, onReplace }: { skill: MySkill; onReplace: (skill: MySkill) => void }) {
+export function MySkillCard({
+  skill,
+  onReplace,
+  editNow = false,
+}: {
+  skill: MySkill;
+  onReplace: (skill: MySkill) => void;
+  editNow?: boolean; // opened from the chat's "Edit it" (/skills?edit=<row>)
+}) {
   const refresh = useRefresh();
   const navigate = useNavigate();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(editNow);
   const [said, setSaid] = useState('');
   const badge = badgeOf(skill);
   const use = async () => {
@@ -352,7 +418,7 @@ export function MySkillCard({ skill, onReplace }: { skill: MySkill; onReplace: (
     await refresh();
   };
   return (
-    <details className={s['skill-item']}>
+    <details className={s['skill-item']} open={editNow || undefined}>
       <summary>
         <span className={s['skill-mark']} aria-hidden="true">
           <Icon name="skill" />
@@ -402,7 +468,7 @@ export function MySkillCard({ skill, onReplace }: { skill: MySkill; onReplace: (
             )
           )}
           <button type="button" className="btn small quiet" onClick={() => setEditing(true)}>
-            <Icon name="pencil" /> Edit details
+            <Icon name="pencil" /> Edit
           </button>
           <button type="button" className="btn small quiet" onClick={() => onReplace(skill)}>
             <Icon name="upload" /> Replace file
@@ -421,7 +487,7 @@ export function MySkillCard({ skill, onReplace }: { skill: MySkill; onReplace: (
         )}
       </div>
       {skill.text != null && <pre className={s['skill-text']}>{skill.text}</pre>}
-      {editing && <EditDialog skill={skill} onClose={() => setEditing(false)} />}
+      {editing && <WriteDialog skill={skill} onClose={() => setEditing(false)} />}
     </details>
   );
 }

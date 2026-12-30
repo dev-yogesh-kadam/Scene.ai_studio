@@ -6,9 +6,9 @@ export type Kind = { id: string; label: string; skill: string };
 
 export const KINDS: Kind[] = [
   { id: 'film', label: 'Film', skill: 'story-to-screen' },
-  { id: 'ad', label: 'Ad', skill: 'product-ad' },
+  { id: 'ad', label: 'Ad', skill: 'ad-film' },
   { id: 'explainer', label: 'Explainer', skill: 'motion-graphics' },
-  { id: 'logo', label: 'Logo reveal', skill: 'brand-motion' },
+  { id: 'logo', label: 'Logo reveal', skill: 'motion-graphics' },
 ];
 
 export const kindOf = (id: string | null | undefined) => KINDS.find((k) => k.id === id) ?? null;

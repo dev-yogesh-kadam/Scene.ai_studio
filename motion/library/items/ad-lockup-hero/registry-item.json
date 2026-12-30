@@ -1,0 +1,27 @@
+{
+  "name": "ad-lockup-hero",
+  "type": "hyperframes:component",
+  "title": "Lockup Hero",
+  "description": "Lockup: the product with its name and line, stacked (product above, words under) or over (product big, words on a quiet scrim in the lower third); the product settles, a small logo wipes in, the name and line rise in masks and hold. Slots: plate (a shot or a picture), product (a cut-out picture), logo (optional picture).",
+  "tags": ["ad", "lockup", "end card", "packshot", "product", "name", "tagline", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["lockup"],
+  "fits": ["any"],
+  "needs": ["a product picture", "words", "a video plate"],
+  "seconds": [3, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "name", "type": "string", "label": "Product name", "default": "Aurel Cold Brew"},
+    {"id": "line", "type": "string", "label": "Line under the name (empty hides it)", "default": "Slow-steeped. Served cold."},
+    {"id": "layout", "type": "enum", "label": "Layout", "default": "stack", "options": ["stack", "over"]},
+    {"id": "font", "type": "enum", "label": "Font", "default": "Fraunces", "options": ["Fraunces", "Playfair Display", "DM Serif Display", "Cormorant Garamond", "Inter", "Montserrat"]},
+    {"id": "ink", "type": "color", "label": "Colour of the words", "default": "#1c1916"},
+    {"id": "accent", "type": "color", "label": "Accent (cap and label of the drawn product)", "default": "#8a4b23"},
+    {"id": "ground", "type": "color", "label": "Ground (and the scrim behind the words)", "default": "#ece4d7"},
+    {"id": "at", "type": "number", "label": "When the move starts (s)", "default": 0.2, "min": 0, "max": 4}
+  ],
+  "files": [
+    {"path": "ad-lockup-hero.html", "target": "compositions/ad/ad-lockup-hero.html", "type": "hyperframes:composition"}
+  ]
+}

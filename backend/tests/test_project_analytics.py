@@ -1,6 +1,7 @@
 """A project's analytics (what it spent and made, by day, kind and module) and duplicating a project."""
 
-from orgs_help import my_org, older_project, org_balance, org_id, put_in_org, user_id  # Task 5: credits are an organization's
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
+from orgs_help import add_guest, my_org, older_project, org_balance, org_id, put_in_org, user_id  # Task 5: credits are an organization's
 import time
 
 from scene.db import as_everyone
@@ -118,8 +119,7 @@ def test_the_makers_email_only_while_the_members_list_shows_them(client):
     put_in_org(client, team, "bob@example.com")
     _sign_in(client, "bob@example.com")
     film = client.post("/api/projects", json={"name": "Bob's film", "org": team}).json()["id"]
-    added = client.post("/api/projects/{}/members".format(film), json={"people": [{"email": "carl@example.com", "role": "viewer"}]})
-    assert added.status_code == 200 and not added.json()["problems"], added.text
+    add_guest(client, film, "carl@example.com", "viewer")   # a guest, added before Task 33 (part 4): a project's Add takes only its organization's people now
     _sign_in(client, "carl@example.com")                                   # a guest: not in the organization
     assert _shown(client, film) == ("bob@example.com", "")
     with as_everyone():                                                     # Bob leaves the organization
@@ -192,7 +192,7 @@ def test_deleting_a_module_or_project_deletes_everything_in_it(client):
     before = org_balance(client)
     waiting = post_job(client, project_id=one).json()
 
-    gone = client.delete("/api/projects/{}".format(one)).json()                           # a module
+    gone = delete_for_good(client, one).json()                          # a module
     assert gone["items_deleted"] == 1 and not (folder / "a.mp4").exists()
     assert not list((folder / ".posters").glob("a.mp4*"))                                  # its poster and keyframes too
     assert db.one("SELECT 1 FROM generations WHERE id = ?", (in_module,)) is None
@@ -200,7 +200,7 @@ def test_deleting_a_module_or_project_deletes_everything_in_it(client):
     assert org_balance(client) == before                          # its credits came back
     assert client.get("/api/kit?project={}".format(film)).json()["entries"]               # the project's NeuralCore stays
 
-    assert client.delete("/api/projects/{}".format(film)).json()["items_deleted"] == 1    # the project
+    assert delete_for_good(client, film).json()["items_deleted"] == 1    # the project
     assert not (folder / "b.mp4").exists() and db.one("SELECT 1 FROM generations WHERE id = ?", (in_project,)) is None
     assert db.all("SELECT 1 FROM assets WHERE user_id = ?", (me["id"],)) == []             # its NeuralCore went with it
     assert db.all("SELECT 1 FROM boards WHERE user_id = ?", (me["id"],)) == []

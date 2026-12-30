@@ -22,6 +22,7 @@ import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
 import css2 from './Message2.module.css';
+import { TurnTally } from './TurnDetails';
 const css = classesOf(css0, css1, css2);
 
 const SPEND_KINDS: [keyof Spent, string][] = [
@@ -207,6 +208,12 @@ function Reply({ chat, run, onPick }: { chat: AgentChat; run: Run; onPick: OnPic
           </span>
         </button>
       )}
+      {(run.skillsMade || []).map((made) => (
+        <p key={made.row} className="muted small" data-testid="skill-made">
+          <Icon name="skill" /> {`Your skill “${made.title}” is ready: `}
+          <code>{'/' + made.id}</code> <a href={`/skills?edit=${made.row}`}>Edit it</a>
+        </p>
+      ))}
       {(run.memoryUsed || []).length > 0 && (
         <div className={s['memory-used']} title="What the agent remembers of you, used for this answer">
           <Icon name="memory" />
@@ -317,7 +324,7 @@ export function Message({ chat, run }: { chat: AgentChat; run: Run }) {
               ) : (
                 <WorkRows chat={chat} entries={steps} states={chat.stateOf(run, 'workItems', () => ({}))} />
               )}
-              {tally.length > 0 && <p className={f['work-foot']}>{tally.map((e) => e.text).join(' · ')}</p>}
+              {tally.length > 0 && <TurnTally tally={tally} />}
             </>
           }
         />

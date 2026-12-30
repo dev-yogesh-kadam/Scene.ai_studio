@@ -21,9 +21,12 @@ import { JOBS } from '../../live';
 import { useUser } from '../../session';
 import {
   byRole,
-  estimate,
+  jobSettings,
+  withStartFrame,
   lengthChoices,
   loadCatalog,
+  noneLeft,
+  needCredits,
   loadWorkflow,
   newForm,
   optionsShown,
@@ -32,8 +35,12 @@ import {
   warningsOf,
   type JobForm,
   type Quote,
+  type Catalog,
   type WorkflowRow,
 } from '../jobs/jobForm';
+import { LockedButton, LockedOptions, useModelsRev } from '../jobs/LockedModel';
+import { useGenerationQuote } from '../jobs/useGenerationQuote';
+import { newSubmission, submitGeneration } from '../jobs/submitGeneration';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared3.module.css';
 import css1 from './Composer.module.css';
@@ -41,6 +48,7 @@ import { userPrefs } from '../../userPrefs';
 const css = classesOf(css0, css1);
 
 const KIND_LABEL: Record<string, string> = { video: 'Video', image: 'Image', audio: 'Audio' };
+const FADED = { opacity: 0.45 }; // an older price while the new one is worked out: never shown as the price
 
 export type ComposerHandle = {
   focus: () => void;
@@ -62,13 +70,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const client = useQueryClient();
   const credits = useUser().credits;
   const [catalog, setCatalog] = useState<WorkflowRow[]>([]);
+  const [listed, setListed] = useState<Catalog | null>(null); // the whole answer: the locked models' words (Task 34)
   const [form, setForm] = useState<JobForm | null>(null);
   const [useStart, setUseStart] = useState(true);
   const [seenStart, setSeenStart] = useState(startFrom);
   const [note, setNote] = useState('');
   const [stopped, setStopped] = useState<LimitStop | null>(null); // the limit a refused Generate named (Ask for more)
-  const [quote, setQuote] = useState<Quote | null>(null);
   const [sending, setSending] = useState(false);
+  const press = useRef(newSubmission()).current; // one press of Generate, one job (Task 41)
   const [off, setOff] = useState(false);
   const promptBox = useRef<HTMLTextAreaElement>(null);
   const modelBox = useRef<HTMLSelectElement>(null);
@@ -86,24 +95,31 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setNote('');
   }, []);
 
+  const modelsRev = useModelsRev(); // an organization's model choice changed: the list again (Task 34)
   useEffect(() => {
-    loadCatalog()
+    loadCatalog(projectId)
       .then((list) => {
         const usable = list.workflows.filter((w) => !w.error && KIND_LABEL[w.kind]); // an upscaler has no prompt to type here
         setCatalog(usable);
-        if (!usable.length) {
+        setListed(list);
+        setOff(false);
+        if (!usable.some((w) => !w.locked)) {
           setOff(true);
-          setNote('No models yet. An admin adds a provider key in the console, then reload.');
+          setNote(
+            (usable.length ? needCredits(list, userPrefs.studio().kind || 'video') : '') || // the kind used last (Task 34)
+              noneLeft(list, 'video') ||
+              'No models yet. An admin adds a provider key in the console, then reload.',
+          );
           return;
         }
         // The workflow the user picked last (or the studio's default, when one is set). With neither, none is picked
         // for them: they choose it in the Workflow cell.
         const kind = userPrefs.studio().kind || 'video';
         const last = userPrefs.studio().workflows[kind] || list.default || '';
-        if (usable.some((w) => w.id === last)) return select(last);
+        if (usable.some((w) => w.id === last && !w.locked)) return select(last); // never a locked one (Task 34)
       })
       .catch((e: Error) => setNote(e.message));
-  }, [select]);
+  }, [select, projectId, modelsRev]);
 
   useImperativeHandle(ref, () => ({
     focus: () => promptBox.current?.focus(),
@@ -120,26 +136,26 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     [projectId, text],
   );
 
-  // The price, after every change and when the balance changes.
+  // The price, after every change and when the balance changes: each answer belongs to the settings it was asked
+  // for (useGenerationQuote, Task 41).
   const limitsRev = useLimitsRev(); // a module's credit limit changed: priced again (Task 14)
-  const key = form && JSON.stringify({ ...form, wf: form.wf.id, projectId, credits, text, limitsRev });
-  useEffect(() => {
-    if (!form) return;
-    const timer = setTimeout(() => {
-      estimate(settingsOf(form)).then(
-        (q) => {
-          setQuote(q);
-          setNote(priceProblem(q));
-        },
-        (e: Error) => setNote(e.message),
-      );
-    }, 150);
-    return () => clearTimeout(timer);
-    // `key` stands for what the price depends on
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  const startItem = useStart && firstFrame ? startFrom : null; // the frame it starts on, made a reference on Generate
+  const pricedSettings = (f: JobForm) =>
+    startItem && firstFrame ? withStartFrame(jobSettings(settingsOf(f)), firstFrame.id, startItem.name) : jobSettings(settingsOf(f));
+  // the settings are the price's identity; a new balance or limit asks again for the same settings (a press waiting
+  // for the price goes on with the new answer)
+  const key = form && JSON.stringify(pricedSettings(form));
+  const pricing = useGenerationQuote<Quote>(
+    key,
+    (k, signal) => api<Quote>('/api/estimate', { method: 'POST', json: JSON.parse(k) as unknown, signal }),
+    undefined,
+    JSON.stringify([credits, limitsRev]),
+  );
+  const quote = pricing.state === 'failed' ? null : pricing.quote;
+  const ready = pricing.state === 'ready';
+  const shownNote = note || (pricing.state === 'failed' ? pricing.error : ready && quote ? priceProblem(quote) : '');
 
-  const short = quote ? !!priceProblem(quote) : false;
+  const short = ready && quote ? !!priceProblem(quote) : false;
   const generate = async () => {
     // no models (none set up, or the list failed): the note already says why
     if (off || !catalog.length) return;
@@ -152,6 +168,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       return;
     }
     if (short || sending) return;
+    if (pricing.state === 'failed') return pricing.retry(); // no price: asked again, nothing sent
     if (prompt && !text.trim()) return setNote('Write a prompt first.');
     const item = useStart && firstFrame ? startFrom : null;
     if (form.wf.refs.some((r) => !r.optional && !(item && r.id === firstFrame?.id))) {
@@ -167,18 +184,35 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       }))
     )
       return;
+    if (press.busy) return; // a double click: the first press is on its way (and owns "sending")
     setSending(true);
     try {
-      let job = settingsOf(form);
-      if (item && firstFrame) {
-        const made = await api<{ comfy_name: string; name: string }>(`/api/library/${item.id}/reference`, {
-          method: 'POST',
-        });
-        job = { ...job, refs: { [firstFrame.id]: { existing: made.comfy_name, name: made.name } } };
+      const priced = settingsOf(form);
+      const made = await submitGeneration({
+        slot: press,
+        key: JSON.stringify({ settings: pricedSettings(form), start: item ? item.id : null }),
+        // Generate while pricing waits for the price; after a failure it asks again and sends nothing
+        price: async () => {
+          const q = await pricing.settled();
+          const problem = q ? priceProblem(q) : '';
+          if (problem) throw new Error(problem);
+          return q ? q.credits : null;
+        },
+        send: async (extra) => {
+          let job = priced;
+          if (item && firstFrame) {
+            const ref = await api<{ comfy_name: string; name: string }>(`/api/library/${item.id}/reference`, {
+              method: 'POST',
+            });
+            job = { ...job, refs: { [firstFrame.id]: { existing: ref.comfy_name, name: ref.name } } };
+          }
+          return submitJob(job, extra);
+        },
+      });
+      if (made) {
+        void client.invalidateQueries({ queryKey: JOBS });
+        onQueued();
       }
-      await submitJob(job);
-      void client.invalidateQueries({ queryKey: JOBS });
-      onQueued();
     } catch (e) {
       setNote((e as Error).message);
       setStopped(limitStopOf(e));
@@ -224,13 +258,26 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               Choose a model…
             </option>
           )}
-          {pickerEntries(catalog, (w) => `${KIND_LABEL[w.kind] || w.kind} · ${w.title}`).map((e) => (
+          {pickerEntries(
+            catalog.filter((w) => !w.locked),
+            (w) => `${KIND_LABEL[w.kind] || w.kind} · ${w.title}`,
+          ).map((e) => (
             <option key={e.value} value={e.value}>
               {e.label}
             </option>
           ))}
+          <LockedOptions
+            rows={catalog}
+            label={(w) => `${KIND_LABEL[w.kind] || w.kind} · ${w.title}`}
+            need={catalog.some((w) => !w.locked) ? '' : needCredits(listed, userPrefs.studio().kind || 'video')}
+          />
         </select>
       </label>
+    ),
+    catalog.some((w) => w.locked) && (
+      <div key="Locked" className={css('cell')}>
+        <LockedButton rows={catalog} list={listed} project={projectId} />
+      </div>
     ),
   ];
   if (form) {
@@ -299,6 +346,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         rows={2}
         aria-label="Prompt"
         placeholder="Describe the shot"
+        data-keep-typed=""
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -322,13 +370,22 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           onClick={() => void generate()}
         >
           <span>{sending ? 'Sending…' : 'Generate'}</span>
-          <span className="cost">{quote ? priceWords(quote) : ''}</span>
+          <span className="cost" style={ready ? undefined : FADED}>
+            {quote ? priceWords(quote) : ''}
+          </span>
         </button>
       </div>
-      <p className="error notice">
-        {note}{' '}
+      <p className="error notice" data-testid="composer-note">
+        {shownNote}{' '}
+        {!note && pricing.state === 'failed' && (
+          <button className="btn small quiet" onClick={pricing.retry}>
+            Try again
+          </button>
+        )}
         <AskForMore
-          stop={!note ? null : (stopped ?? (quote && note === priceProblem(quote) ? quoteStop(quote) : null))}
+          stop={
+            !shownNote ? null : (stopped ?? (quote && shownNote === priceProblem(quote) ? quoteStop(quote) : null))
+          }
         />
       </p>
     </div>

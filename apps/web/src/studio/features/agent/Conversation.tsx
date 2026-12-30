@@ -1,7 +1,9 @@
 // The log of a conversation: its turns, the one being answered, or for a new conversation a welcome with a few ways to
 // start. It goes to its end when something new arrives; opening a fold or changing a setting leaves it where it is.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BugOfferCard, offersFor, useBugOffers, type BugOffer } from '../bug-report/offers';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { cx } from '../../../common/cx';
 import type { AgentChat } from './chat';
@@ -50,6 +52,24 @@ export function Conversation({ chat, onStarter }: { chat: AgentChat; onStarter: 
     node.addEventListener(MEDIA_SHAPE_EVENT, shaped);
     return () => node.removeEventListener(MEDIA_SHAPE_EVENT, shaped);
   }, []);
+  // Task 33: the person's bug report cards in this tab, each under its turn or plan (never in someone else's chat)
+  const project = chat.env.project();
+  const offers = useBugOffers(project, chat.env.session, !chat.readOnly).data ?? [];
+  const client = useQueryClient();
+  const ends = `${chat.runs.length}:${chat.pending ? 1 : 0}:${chat.runs.map((r) => r.planState || '').join(',')}`;
+  useEffect(() => {
+    // a turn or a plan ended: a card may have been offered for it
+    void client.invalidateQueries({ queryKey: ['bug-offers', project, chat.env.session || ''] });
+  }, [ends, client, project, chat.env.session]);
+  const placed = new Set<number>();
+  // one card a turn (Task 33): a turn whose plan failed too shows the one sent, else an error's, else the newest
+  const rank = (o: BugOffer) => (o.status === 'sent' ? 2 : o.source === 'said' ? 0 : 1);
+  const cardsOf = (run: { turn?: string; plan?: number }) => {
+    const mine = offersFor(offers, run).filter((o) => !placed.has(o.id));
+    mine.forEach((o) => placed.add(o.id));
+    const best = mine.sort((a, b) => rank(b) - rank(a) || b.id - a.id)[0];
+    return best ? <BugOfferCard key={'bug' + best.id} offer={best} project={project} /> : null;
+  };
   const empty = !chat.runs.length && !chat.pending;
   // A conversation that could not be read is never shown as a new one: it says so, with Try again.
   const unread = empty && (chat.loading || !!chat.loadProblem);
@@ -94,8 +114,16 @@ export function Conversation({ chat, onStarter }: { chat: AgentChat; onStarter: 
         ) : (
           <>
             {chat.runs.map((run) => (
-              <Message key={run.at} chat={chat} run={run} />
+              <Fragment key={run.at}>
+                <Message chat={chat} run={run} />
+                {cardsOf(run)}
+              </Fragment>
             ))}
+            {offers
+              .filter((o) => !placed.has(o.id))
+              .map((o) => (
+                <BugOfferCard key={'bug' + o.id} offer={o} project={project} />
+              ))}
             {chat.pending && <LiveTurn chat={chat} pending={chat.pending} />}
           </>
         )}

@@ -197,9 +197,11 @@ test('the account menu, the side menu and the balance panel lead to Plan and cre
   // Changed on purpose in Task 29 (Fix 10): no Usage row in the account menu (it stays in Organization settings)
   expect(names.some((n) => n.startsWith('Usage'))).toBe(false);
   const at = names.findIndex((n) => n.startsWith('Organization settings'));
-  expect(names.slice(at, at + 3).map((n) => n.replace(/\d+$/, ''))).toEqual([
+  // Changed on purpose in Task 35 (fix 3): the Owner's Analytics sits between Manage team and Plan and credits
+  expect(names.slice(at, at + 4).map((n) => n.replace(/\d+$/, ''))).toEqual([
     'Organization settings',
     'Manage team',
+    'Analytics',
     'Plan and credits',
   ]);
   await menu.getByRole('menuitem', { name: 'Plan and credits' }).click();
@@ -211,7 +213,7 @@ test('the account menu, the side menu and the balance panel lead to Plan and cre
   await expect(side.getByRole('group', { name: 'Account' })).toBeVisible();
   await expect(side.getByRole('link', { name: 'Plan and credits' })).toHaveAttribute('aria-current', 'page');
   await side.getByRole('link', { name: 'Manage team' }).click();
-  await expect(page).toHaveURL(/\/settings\/organization#people$/);
+  await expect(page).toHaveURL(/\/settings\/team$/); // its own page since Task 35
   await expect(page.getByRole('heading', { level: 2, name: 'People' })).toBeVisible();
 
   // the balance panel
@@ -284,6 +286,7 @@ async function openAddCredits(desk: Page) {
   await desk.goto(`${CONSOLE}/organizations`);
   await desk.getByPlaceholder('Search organization').fill(orgRef);
   await desk.getByRole('row', { name: new RegExp(orgRef) }).click();
+  await expect(desk).toHaveURL(new RegExp('/organizations/' + orgRef + '$')); // Task 31: its own page
   await desk.getByRole('button', { name: 'Add or take credits' }).click();
   return desk.locator('dialog[open]');
 }
@@ -317,9 +320,9 @@ test('the console gives a plan from Add credits: the amount and note are filled 
   await expect(dialog.getByTestId('dialog-plan-effect')).toHaveText('Team becomes its current plan.');
   await dialog.getByRole('button', { name: 'Give Team: 2,100 credits' }).click();
   await expect(desk.locator('dialog[open]')).toHaveCount(0);
-  // its drawer and its row show the plan and its date
+  // its page and its row show the plan and its date
   await expect(desk.getByText('Current plan', { exact: true })).toBeVisible();
-  await desk.getByRole('button', { name: 'Close' }).first().click();
+  await desk.getByRole('link', { name: 'Organizations' }).first().click(); // back to the list (Task 31: a page, not a drawer)
   await expect(desk.getByRole('row', { name: new RegExp(orgRef) }).getByTestId('org-row-plan')).toContainText('Team');
   await desk.setViewportSize(SIZES.wide);
   for (const theme of THEMES) {

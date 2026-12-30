@@ -2,6 +2,8 @@
 // used only when it is picked: /name in the agent box, or the skills button beside it.
 
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import type { Skill } from '@scene/shared/types/api';
 import { api } from '../../../common/api';
 import { Icon } from '../../../common/components/Icon/Icon';
@@ -12,11 +14,12 @@ import css1 from '../../../common/components/Shared3.module.css';
 import css2 from '../../../common/components/Shared4.module.css';
 import css3 from './SkillsPage2.module.css';
 import { EmptyState, ErrorBanner, Skeleton } from '../../../common/components/States';
-import { MySkillCard, useUpload, type MySkill } from './MySkills';
+import { MySkillCard, useUpload, WriteDialog, type MySkill } from './MySkills';
+import { OrgSkills } from './OrgSkills';
 const css = classesOf(css0, css1, css2, css3);
 
 // A studio skill comes as its name and description only: its text is the studio's own (GET /api/skills).
-type StudioSkill = Skill & { mine?: false };
+type StudioSkill = Skill & { mine?: false; org_skill?: boolean };
 type Listed = StudioSkill | MySkill;
 
 export default function SkillsPage() {
@@ -25,8 +28,12 @@ export default function SkillsPage() {
     queryFn: () => api<{ skills: Listed[] }>('/api/skills').then((answer) => answer.skills),
   });
   const upload = useUpload();
+  const [writing, setWriting] = useState(false);
+  const [params] = useSearchParams();
+  const editRow = Number(params.get('edit') || 0); // the chat's "Edit it" on a skill the agent made
   const mine = (skills.data ?? []).filter((x): x is MySkill => x.mine === true);
-  const studio = (skills.data ?? []).filter((x): x is StudioSkill => x.mine !== true);
+  // an organization's skills (/org-…, Task 37D) are in their own card below, not among the studio's
+  const studio = (skills.data ?? []).filter((x): x is StudioSkill => x.mine !== true && !x.org_skill);
   return (
     <>
       <div className={css('page-head')}>
@@ -46,12 +53,18 @@ export default function SkillsPage() {
       >
         <div className={s['group-head']}>
           <h2 id="my-skills">My skills</h2>
-          <button type="button" className="btn small primary" onClick={() => upload.choose()}>
-            <Icon name="upload" /> Upload skill
-          </button>
+          <span className={s['skill-actions']}>
+            <button type="button" className="btn small primary" onClick={() => setWriting(true)}>
+              <Icon name="plus" /> New skill
+            </button>
+            <button type="button" className="btn small" onClick={() => upload.choose()}>
+              <Icon name="upload" /> Upload skill
+            </button>
+          </span>
         </div>
         <p className="muted small">
-          Only upload skills you wrote or trust. A skill tells the agent what to do in your projects.
+          Write a skill, upload one you wrote or trust, or ask the agent to “make this a skill”. A skill tells the agent
+          what to do in your projects.
         </p>
         {upload.input}
         <div className={s['skills-list']}>
@@ -66,13 +79,23 @@ export default function SkillsPage() {
                 </a>
               }
             >
-              Upload a skill to teach the agent your way of working. Only you can use it until an admin publishes it.
+              Write or upload a skill to teach the agent your way of working. Only you can use it until an admin
+              publishes it.
             </EmptyState>
           ) : (
-            mine.map((skill) => <MySkillCard key={skill.row} skill={skill} onReplace={(x) => upload.choose(x)} />)
+            mine.map((skill) => (
+              <MySkillCard
+                key={skill.row}
+                skill={skill}
+                editNow={skill.row === editRow}
+                onReplace={(x) => upload.choose(x)}
+              />
+            ))
           )}
         </div>
       </section>
+
+      <OrgSkills mine={mine} />
 
       <section className={css('card')} aria-labelledby="studio-skills">
         <div className={s['group-head']}>
@@ -110,6 +133,7 @@ export default function SkillsPage() {
         </div>
       </section>
       {upload.dialog}
+      {writing && <WriteDialog onClose={() => setWriting(false)} />}
     </>
   );
 }

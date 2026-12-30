@@ -14,12 +14,19 @@ sign-up never uses an invite: emails aren't verified, so only the private link c
 Every check is made again at joining: the inviter must still be an enabled admin (else the invite is refused), and still
 the owner or a manager of each project (else that project is skipped, and the person told); only an owner gives Manager.
 
-An invite to an organization (`org_id`, `org_role`, migration 0039) is made by its Owner (as Admin or Member) or an Admin
-(as Member only), from the organization's settings, with an optional project of the organization. It never carries
-credits or a daily limit. At most one open invite per email and organization (Studio invites keep their own one per
-email), and at most orgs.INVITES_PER_DAY new ones a day per organization, counted in the database. At joining the inviter
-must still be in the organization with a role that may invite to that role; a new account is made only while sign-up is
-open (api/invites.py), is not counted in the day's sign-ups from its address, and like every new account gets no credits.
+An invite to an organization (`org_id`, `org_role`, migration 0039; roles of Task 32) is made by its Owner or a Studio
+admin (as Manager, Creator or Viewer) or a Manager (as Creator or Viewer: orgs.RULES), from the organization's settings,
+with an optional project of the organization. It never carries credits or a daily limit. At most one open invite per
+email and organization (Studio invites keep their own one per email), and at most orgs.INVITES_PER_DAY new ones a day
+per organization, counted in the database together with the people added straight by email (`add_person`). At joining
+the inviter must still be in the organization (or a Studio admin) with a role that may invite to that role; a new
+account is made only while sign-up is open (api/invites.py), is not counted in the day's sign-ups from its address, and
+like every new account gets no credits.
+
+Adding by email (`add_person`, Task 32): someone who already has an account is in the organization at once, with the
+role given, checked again with the organization's row locked; a second press finds them in it already; a disabled
+account is refused; an open invite of theirs to the organization closes. Someone with no account gets an invite link
+instead (the route makes it). Nothing gives credits or limits.
 """
 
 import secrets
@@ -54,7 +61,7 @@ def _check_projects(db, admin, projects):
             raise HTTPException(400, "Pick a project and a role.")
         if role not in sharing.ROLES:
             raise HTTPException(400, "Pick a role: viewer, creator or manager.")
-        here = sharing.require(db, admin, project_id, "manager")
+        here = sharing.require_people(db, admin, project_id)
         if role == "manager" and here["role"] != "owner":
             raise HTTPException(403, "Only the project's owner can make someone a manager.")
         found.append((here["top_id"], role, here["org_id"]))
@@ -121,13 +128,13 @@ def _org_invite(db, org, actor, invite_id):
     themselves (orgs.may_invite). Inside the caller's transaction, with the organization's row and the invite locked."""
     if db.one("SELECT 1 FROM organizations WHERE id = ? AND deleted IS NULL FOR UPDATE", (org["id"],)) is None:
         raise HTTPException(404, orgs.NO_SUCH)
-    mine = db.one("SELECT role FROM organization_members WHERE org_id = ? AND user_id = ?", (org["id"], actor["id"]))
+    mine = orgs.acting_role(db, org["id"], actor["id"])
     row = db.one("SELECT id, email, org_role FROM invites WHERE id = ? AND org_id = ? AND used_at IS NULL AND revoked_at IS NULL "
                  "FOR UPDATE", (invite_id, org["id"]))
     if row is None:
         raise HTTPException(404, "This invite was used or revoked.")
-    if mine is None or not orgs.may_invite(mine["role"], row["org_role"]):
-        raise HTTPException(403, "Only the Owner can change an invite as Admin.")
+    if mine is None or not orgs.may_invite(mine, orgs.effective(row["org_role"])):
+        raise HTTPException(403, "Only the Owner can change an invite as Manager.")
     return row
 
 
@@ -168,7 +175,7 @@ def open_invites(db, org_id=None):
                       "FROM invites i LEFT JOIN users u ON u.id = i.invited_by WHERE i.used_at IS NULL AND i.revoked_at IS NULL "
                       "AND i.org_id IS NOT DISTINCT FROM ? ORDER BY i.created DESC", (org_id,))
         places = db.all("SELECT ip.invite_id, ip.project_id, ip.role, p.name FROM invite_projects ip JOIN projects p ON p.id = ip.project_id "
-                        "WHERE ip.invite_id IN (SELECT id FROM invites WHERE used_at IS NULL AND revoked_at IS NULL "
+                        "WHERE p.deleted IS NULL AND ip.invite_id IN (SELECT id FROM invites WHERE used_at IS NULL AND revoked_at IS NULL "
                         "AND org_id IS NOT DISTINCT FROM ?)", (org_id,))
     now = time.time()
     for row in rows:
@@ -188,8 +195,8 @@ def create_for_org(db, org, inviter, email, role, project=None):
     email = str(email or "").strip().lower()
     if not sharing_email(email):
         raise HTTPException(400, "{} is not an email address.".format(email or "That"))
-    if role not in ("admin", "member"):
-        raise HTTPException(400, "Pick a role: admin or member.")
+    if role not in orgs.GIVEN:
+        raise HTTPException(400, "Pick a role: manager, member (Creator) or viewer.")
     places = []
     if project:
         places = [(project_id, role_) for project_id, role_, org_id in _check_projects(db, inviter, [project])]
@@ -201,29 +208,86 @@ def create_for_org(db, org, inviter, email, role, project=None):
     with db.transaction(), as_everyone():
         if db.one("SELECT 1 FROM organizations WHERE id = ? AND deleted IS NULL FOR UPDATE", (org["id"],)) is None:
             raise HTTPException(404, orgs.NO_SUCH)
-        mine = db.one("SELECT role FROM organization_members WHERE org_id = ? AND user_id = ?", (org["id"], inviter["id"]))
-        if mine is None or not orgs.may_invite(mine["role"], role):
-            raise HTTPException(403, "Only the Owner invites Admins." if role == "admin" else "Ask the Owner or an Admin to invite people.")
+        mine = orgs.acting_role(db, org["id"], inviter["id"])
+        if mine is None or not orgs.may_invite(mine, role):
+            raise HTTPException(403, "Only the Owner invites Managers." if role == "manager" and mine == "manager"
+                                else "Ask the Owner or a Manager to invite people.")
         open_one = db.one("SELECT id, org_role FROM invites WHERE email = ? AND org_id = ? AND used_at IS NULL AND revoked_at IS NULL "
                           "FOR UPDATE", (email, org["id"]))
-        if open_one and not orgs.may_invite(mine["role"], open_one["org_role"]):
-            # an open invite to a role this person may not give (an Admin's invite by the Owner): theirs to leave be
-            raise HTTPException(403, "{} has an open invite as Admin from the Owner. Only the Owner can change it.".format(email))
+        if open_one and not orgs.may_invite(mine, orgs.effective(open_one["org_role"])):
+            # an open invite to a role this person may not give (a Manager's invite by the Owner): theirs to leave be
+            raise HTTPException(403, "{} has an open invite as {} from the Owner. Only the Owner can change it.".format(
+                email, orgs.LABELS.get(orgs.effective(open_one["org_role"]), "Manager")))
         if open_one:
             invite_id = open_one["id"]
             db.run("UPDATE invites SET token_hash = ?, org_role = ?, invited_by = ?, created = ?, expires = ? WHERE id = ?",
                    (hashed, role, inviter["id"], now, now + LIFETIME, invite_id))
             db.run("DELETE FROM invite_projects WHERE invite_id = ?", (invite_id,))
         else:
-            made = db.one("SELECT COUNT(*) AS n FROM invites WHERE org_id = ? AND created > ?", (org["id"], now - 86400))["n"]
-            if made >= orgs.INVITES_PER_DAY:
-                raise HTTPException(429, "This organization made {} invites in the last day, the most there may be. Try again "
-                                         "tomorrow.".format(orgs.INVITES_PER_DAY))
+            if _added_today(db, org["id"]) >= orgs.INVITES_PER_DAY:
+                raise HTTPException(429, TOO_MANY)
             invite_id = db.run("INSERT INTO invites (email, token_hash, invited_by, created, expires, org_id, org_role) "
                                "VALUES (?, ?, ?, ?, ?, ?, ?)", (email, hashed, inviter["id"], now, now + LIFETIME, org["id"], role))
         for project_id, project_role in places:
             db.run("INSERT INTO invite_projects (invite_id, project_id, role) VALUES (?, ?, ?)", (invite_id, project_id, project_role))
     return token, invite_id, bool(open_one)
+
+
+TOO_MANY = ("This organization added or invited {} people in the last day, the most there may be. Try again "
+            "tomorrow.".format(orgs.INVITES_PER_DAY))
+
+
+ADDED = "Added someone to an organization"   # the audit line of each person added by email (api/orgs.py, api/library.py)
+
+
+def _added_today(db, org_id, ref=None):
+    """New invites of the organization in the last 24 hours, and people added to it straight by email: one count for
+    both (orgs.INVITES_PER_DAY). The adds are counted from the audit log, which nothing removes, so removing someone
+    and adding them again still counts each add."""
+    since = time.time() - 86400
+    if ref is None:
+        ref = (db.one("SELECT ref FROM organizations WHERE id = ?", (org_id,)) or {}).get("ref", "")
+    return db.one("SELECT (SELECT COUNT(*) FROM invites i WHERE i.org_id = ? AND i.created > ?) + "
+                  "(SELECT COUNT(*) FROM audit_log a WHERE a.action = ? AND a.detail LIKE ? AND a.created > ?) AS n",
+                  (org_id, since, ADDED, "{} %".format(ref), since))["n"]
+
+
+def add_person(db, org, actor, email, role):
+    """Add the account with this email to the organization as `role` at once (Task 32). Returns {"email", "result":
+    "added" | "already" | "no_account" | "problem", ...}: "added" with "user_id", "name", "role"; "already" with their
+    role (it does not change here); "no_account" (the caller makes an invite link); "problem" with its words. Checked
+    with the organization's row locked: the actor's role may give `role` (orgs.RULES), the day's count shared with
+    invites; a disabled account is refused; a second press finds them in it already; their open invite here closes."""
+    email = str(email or "").strip().lower()
+    if not sharing_email(email):
+        return {"email": email, "result": "problem", "problem": "{} is not an email address.".format(email or "That")}
+    if role not in orgs.GIVEN:
+        return {"email": email, "result": "problem", "problem": "Pick a role: Manager, Creator or Viewer."}
+    with db.transaction(), as_everyone():
+        orgs._lock(db, org["id"])
+        mine = orgs._actor_role(db, org["id"], actor["id"])
+        if not orgs.may_invite(mine, role):
+            return {"email": email, "result": "problem", "problem": "As {} you can't add someone as {}.".format(
+                "a Manager" if mine == "manager" else orgs.LABELS.get(mine, mine), orgs.LABELS[role])}
+        person = db.one("SELECT id, name, email, disabled FROM users WHERE LOWER(email) = ?", (email,))
+        if person is None:
+            return {"email": email, "result": "no_account"}
+        if person["disabled"]:
+            return {"email": email, "result": "problem", "problem": "This account is turned off: it can't be added."}
+        there = db.one("SELECT role FROM organization_members WHERE org_id = ? AND user_id = ?", (org["id"], person["id"]))
+        if there is not None:
+            return {"email": email, "result": "already", "user_id": person["id"], "name": person["name"],
+                    "role": orgs.effective(there["role"])}
+        if _added_today(db, org["id"], org.get("ref")) >= orgs.INVITES_PER_DAY:
+            return {"email": email, "result": "problem", "problem": TOO_MANY}
+        made = db.change("INSERT INTO organization_members (org_id, user_id, role, added_by, joined) VALUES (?, ?, ?, ?, ?) "
+                         "ON CONFLICT (org_id, user_id) DO NOTHING", (org["id"], person["id"], role, actor["id"], time.time()))
+        if not made:
+            return {"email": email, "result": "already", "user_id": person["id"], "name": person["name"], "role": role}
+        closed = db.change("UPDATE invites SET revoked_at = ? WHERE org_id = ? AND email = ? AND used_at IS NULL AND revoked_at IS NULL",
+                           (time.time(), org["id"], email))
+    return {"email": email, "result": "added", "user_id": person["id"], "name": person["name"], "role": role,
+            "invite_closed": bool(closed)}
 
 
 def _usable(db, token, lock=False):
@@ -243,7 +307,7 @@ def _inviter(db, row):
     if not found or found["disabled"]:
         return None
     if row.get("org_id"):
-        return found if orgs.may_invite(orgs.role_of(db, row["org_id"], found["id"]), row["org_role"]) else None
+        return found if orgs.may_invite(orgs.acting_role(db, row["org_id"], found["id"]), orgs.effective(row["org_role"])) else None
     return found if found["role"] == "admin" else None
 
 
@@ -267,7 +331,8 @@ def look(db, token):
         inviter = _inviter(db, row)
         if inviter is None:
             raise HTTPException(404, GONE)
-        places = db.all("SELECT p.name, ip.role FROM invite_projects ip JOIN projects p ON p.id = ip.project_id WHERE ip.invite_id = ?",
+        places = db.all("SELECT p.name, ip.role FROM invite_projects ip JOIN projects p ON p.id = ip.project_id WHERE ip.invite_id = ? "
+                        "AND p.deleted IS NULL",
                         (row["id"],))
         has_account = db.one("SELECT 1 FROM users WHERE email = ?", (row["email"],)) is not None
         org = _org_of(db, row)
@@ -286,7 +351,7 @@ def _add_to_projects(db, row, inviter, person):
     for place in db.all("SELECT ip.project_id, ip.role, p.name FROM invite_projects ip JOIN projects p ON p.id = ip.project_id "
                         "WHERE ip.invite_id = ?", (row["id"],)):
         try:
-            here = sharing.require(db, inviter, place["project_id"], "manager")
+            here = sharing.require_people(db, inviter, place["project_id"])
         except HTTPException:
             skipped.append(place["name"])
             continue
@@ -300,6 +365,8 @@ def _add_to_projects(db, row, inviter, person):
             skipped.append(place["name"])
         else:
             added.append({"project_id": here["top_id"], "name": place["name"], "role": place["role"]})
+            from . import invite_asks   # a request to invite them there (Task 33) is answered now they joined
+            invite_asks.close(db, here["top_id"], person["email"], inviter)
     return added, skipped
 
 

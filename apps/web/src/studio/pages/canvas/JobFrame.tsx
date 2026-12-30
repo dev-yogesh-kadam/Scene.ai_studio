@@ -5,7 +5,8 @@
 import { memo, useEffect, useState } from 'react';
 import { Clapper, Flight, Reel, Run } from '../../../common/components/Film/Film';
 import { cx } from '../../../common/cx';
-import type { CanvasJob } from './arrange';
+import { useJob } from '../../live';
+import type { CanvasJob, PlacingJob } from './arrange';
 import type { Spot } from './geometry';
 import s from './Frame.module.css';
 
@@ -26,16 +27,22 @@ function useClock(on: boolean) {
 }
 
 export const JobFrame = memo(function JobFrame({
-  job,
+  job: placing,
   spot,
   byAgent,
 }: {
-  job: CanvasJob;
+  job: PlacingJob; // where it is (arrange); how far it has got is read from the live jobs, by its id
   spot: Spot;
   byAgent: boolean;
 }) {
+  // A step from 42 % to 43 % draws this frame again, and nothing else on the canvas.
+  const live = useJob(placing.id);
+  const job = (live ?? placing) as CanvasJob;
   const waiting = job.status === 'queued';
-  const now = useClock(job.status === 'running');
+  const now = useClock(!!live && job.status === 'running');
+  // gone from the live jobs (a moment before the canvas lays out without it): nothing to draw, not a frame at 0 % with
+  // the wrong clock (the placing fields have no step, start or place in the queue)
+  if (!live) return null;
   // The pick comes from the job's id, so a frame keeps its own while it is drawn again.
   const clapper = [...job.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 2 === 1;
   const done = job.steps ? (Math.max(job.clip, 1) - 1 + job.step / job.steps) / Math.max(job.clips, 1) : 0;

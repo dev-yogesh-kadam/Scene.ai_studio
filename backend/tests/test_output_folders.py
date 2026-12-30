@@ -1,6 +1,8 @@
 """Each user's finished work is kept in a folder per project, with one per module inside it (outputs.py): named after
 the project, renamed with it, and deleted with it. The backup's copies are never touched."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
+
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 
@@ -43,11 +45,11 @@ def test_work_is_filed_by_project_and_module_and_follows_them(client):
 
     backup = home.parent.parent / "backup-copy.png"
     backup.write_bytes(PNG)                                                                      # stands for E:\SceneBackups
-    client.delete("/api/projects/{}".format(one))                                               # a module: its folder goes
+    delete_for_good(client, one)                                               # a module: its folder goes
     assert not (home / "Pocket ({})".format(film) / "Episode 1 ({})".format(one)).exists()
     upload(client, film)
     assert (home / "Pocket ({})".format(film)).is_dir()
-    client.delete("/api/projects/{}".format(film))                                              # the project: all of it
+    delete_for_good(client, film)                                              # the project: all of it
     assert not (home / "Pocket ({})".format(film)).exists()
     assert (home / path(main_item)).is_file() and backup.is_file()                             # others, and the backup, stay
 

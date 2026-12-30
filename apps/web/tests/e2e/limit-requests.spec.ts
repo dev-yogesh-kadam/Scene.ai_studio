@@ -74,11 +74,11 @@ const ZONE = 'Asia/Kolkata'; // the test studio's settings.time_zone (the defaul
 
 test.beforeAll(() => mkdirSync(SHOTS, { recursive: true }));
 
-test('a member is stopped, asks, an Admin allows it for today, she generates without a refresh; the next day the old limit is back', async ({
+test('a member is stopped, asks, the Owner allows it for today, she generates without a refresh; the next day the old limit is back', async ({
   browser,
 }) => {
   const owner = await person(browser, 'Asha Owner');
-  const admin = await person(browser, 'Kiran Admin');
+  const admin = owner; // Task 32: the Owner decides requests (the organization's Admin role is gone)
   const member = await person(browser, 'Meera Member');
   const org = (await (await owner.page.request.post('/api/orgs', { data: { name: 'Monsoon Films' } })).json()) as {
     ref: string;
@@ -86,10 +86,6 @@ test('a member is stopped, asks, an Admin allows it for today, she generates wit
   const project = (await (
     await owner.page.request.post('/api/projects', { data: { name: 'Teaser', org: org.ref } })
   ).json()) as { id: number };
-  runSql(
-    "INSERT INTO organization_members (org_id, user_id, role, joined) SELECT id, %s, 'admin', now() FROM organizations WHERE ref = %s",
-    [admin.id, org.ref],
-  );
   runSql(
     "INSERT INTO organization_members (org_id, user_id, role, joined) SELECT id, %s, 'member', now() FROM organizations WHERE ref = %s",
     [member.id, org.ref],
@@ -106,7 +102,7 @@ test('a member is stopped, asks, an Admin allows it for today, she generates wit
   expect(limits.ok(), await limits.text()).toBe(true);
 
   // the Admin has the organization's settings open, before anyone asks
-  await admin.page.goto('/settings/organization');
+  await admin.page.goto('/settings/team');
   await expect(admin.page.getByRole('heading', { level: 2, name: 'Requests for more' })).toBeVisible();
   await expect(admin.page.getByText('No requests waiting.')).toBeVisible();
 
@@ -161,18 +157,22 @@ test('a member is stopped, asks, an Admin allows it for today, she generates wit
   const again = await member.page.request.post('/api/motion/render', { data: { ...TITLE, project_id: project.id } });
   expect(again.ok(), await again.text()).toBe(true);
   const balance = 5000 - 2 * price;
-  await expect(badge(member.page)).toContainText(n(balance)); // the balance: only what she used, no credit moved
+  // the balance: only what she used, no credit moved (Task 35, fix 1: the balance is in the pop-up, under her limits)
+  await expect(member.page.getByTestId('panel-balance')).toContainText(n(balance));
   await member.page.keyboard.press('Escape');
 
-  // the usage page: the same use as her limit counts, by person, project and model
+  // the same use as her limit counts: by person in Manage team, by project in Analytics (Changed on purpose in Task
+  // 35, fixes 3 and 5: the old Usage part is these two; Analytics has no model breakdown)
   await admin.page.reload();
-  const usage = admin.page.getByTestId('org-usage');
-  await expect(usage.getByRole('row', { name: /Meera Member/ })).toContainText(n(2 * price));
+  await expect(admin.page.getByTestId('team-person').filter({ hasText: 'Meera Member' })).toContainText(
+    `Today ${n(2 * price)}`,
+  );
+  await admin.page.goto('/settings/analytics');
+  const usage = admin.page.getByTestId('org-analytics');
   await expect(usage.getByRole('row', { name: /Teaser/ })).toContainText(n(2 * price));
-  await expect(usage.getByRole('row', { name: /Motion graphics/ })).toContainText(n(2 * price));
   await shots(admin.page, 'organization-usage', async () => {
     await usage.scrollIntoViewIfNeeded();
-    await expect(usage.getByRole('heading', { name: 'Usage' })).toBeVisible();
+    await expect(usage.getByRole('heading', { name: 'Spend' })).toBeVisible();
   });
   const mine = (await (await member.page.request.get(`/api/orgs/${org.ref}/usage`)).json()) as {
     everyone: boolean;

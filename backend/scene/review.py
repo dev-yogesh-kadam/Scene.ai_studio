@@ -1,16 +1,19 @@
 """Review: the agent looks at what it made and says whether it is what was asked for.
 
 A finished picture or clip is checked by the agent's model against its prompt, the reference pictures it was made
-with (a character, a place) and, for a shot that continues another, the last frame of that shot. Five checks, as a
-director would make them:
+with (a character, a place, a product), each named with its kind, and, for a shot that continues another, the last
+frame of that shot. Six checks, as a director would make them:
 
     who          the right people, compared with their reference pictures
     what         the action, the place and the framing the prompt asked for
     clean        no broken hands or faces, no garbled text or watermarks, nothing cut off at the edge
     coherence    the face, the props and the light stay the same through the clip; movement is believable
     continuity   the outfit, the props and the time of day match the shot before; the cut from it is smooth
+    product      the product, prop or logo matches its reference: shape, colour, material, label, logo, no parts missing
+                 or added ("fine", "no product reference", when no product or prop is among the references)
 
-Each check is "fine", "minor" or "major"; a result passes unless one is major. A failed result comes with a fix: a
+Each check is "fine", "minor" or "major", shown to people as WORDS ("Looks right", "Small issue", "Clear problem"),
+never as a number. A verdict kept with five checks (before Task 50) still opens as it is. A result passes unless one is major. A failed result comes with a fix: a
 corrected prompt, and whether the retake should start on the last frame of the shot before. The verdict is kept with
 the item (generations.review), shown under the step, in Shared memory, and to the agent when it plans again.
 
@@ -25,10 +28,15 @@ import time
 from pathlib import Path
 
 from . import media
-from .db import offload
+from .db import as_everyone, offload
 
-CHECKS = ("who", "what", "clean", "coherence", "continuity")
+CHECKS = ("who", "what", "clean", "coherence", "continuity", "product")
 LEVELS = ("fine", "minor", "major")
+WORDS = {"fine": "Looks right", "minor": "Small issue", "major": "Clear problem"}   # what people read, never a number
+# How a reference picture is named to the model, by its NeuralCore type ("reference, a product or prop: Steel bottle").
+KIND_WORDS = {"character": "a character", "background": "a location", "outfit": "an outfit", "prop": "a product or prop",
+              "style": "a style", "item": "a shot made here"}
+NO_PRODUCT = "no product reference"
 MAX_REFERENCES = 3      # reference pictures shown beside the result
 FRAME_WIDTH = 768       # the frames of a clip the model looks at
 CLIP_FRAMES = 8         # frames spread over a clip, start to end
@@ -127,14 +135,41 @@ SHEET_CHECKS = {
 }
 
 
-def summary(verdict):
-    """One line of a verdict, for Shared memory and the agent's book."""
+def reference_label(kind, name):
+    """What a reference picture is called beside the result: "a product or prop: Steel bottle" (KIND_WORDS), or its
+    name alone for a type with no words."""
+    said = KIND_WORDS.get(kind)
+    return "{}: {}".format(said, name) if said else str(name)
+
+
+def word(verdict):
+    """The verdict in the words people read: "Clear problem" (a major check, or failed), "Small issue" (a minor one) or
+    "Looks right". "" for none."""
     if not verdict:
         return ""
+    levels = {c.get("level") for c in verdict.get("checks") or [] if isinstance(c, dict)}
+    if "major" in levels or verdict.get("passed") is False:
+        return WORDS["major"]
+    return WORDS["minor"] if "minor" in levels else WORDS["fine"]
+
+
+def summary(verdict):
+    """One line of a verdict, for Shared memory and the agent's book. A clear problem says whether the user answered
+    it (Task 50): one they kept as it is is not to be raised again; one not answered is not to be shown as right."""
+    if not verdict:
+        return ""
+    answer = (verdict.get("answer") or {}).get("word") if isinstance(verdict.get("answer"), dict) else None
+    if not verdict.get("passed") and answer == "keep":
+        return "Clear problem the user saw and kept as it is (do not raise it again): " + verdict.get("problem", "")
+    if not verdict.get("passed") and answer == "reference":
+        return "The user made this result the new reference picture: it is right as it is"
+    if not verdict.get("passed") and answer == "retake":
+        return "Clear problem; the user asked for it to be made again: " + verdict.get("problem", "")
     if verdict.get("passed"):
         minor = [c["note"] for c in verdict.get("checks", []) if c["level"] == "minor" and c["note"]]
         return "Passed the review" + (" (minor: {})".format("; ".join(minor)[:160]) if minor else "")
-    return "Failed the review: " + verdict.get("problem", "")
+    # a clear problem nobody answered yet: never presented to the user as right
+    return "Failed the review (not answered by the user yet): " + verdict.get("problem", "")
 
 
 def load(row):
@@ -146,12 +181,15 @@ def load(row):
     return found if isinstance(found, dict) else None
 
 
-async def review_item(state, user_id, item, prompt, references=(), previous=None, model=None):
+async def review_item(state, user_id, item, prompt, references=(), previous=None, model=None, extra=None):
     """Review one library item. item: its generations row. prompt: what it was asked to show (its own prompt when
-    empty). references: [(label, path)] of the reference pictures it was made with. previous: (path, kind) of the
-    shot it continues, or None. model: the one that reviews; the agent's usual one when not given. Keeps the verdict
-    with the item and returns it."""
-    path = await offload(state.outputs.folder, user_id) / item["filename"]
+    empty). references: [(label, path)] of the reference pictures it was made with, each label named with its kind
+    (reference_label). previous: (path, kind) of the shot it continues, or None. model: the one that reviews; the
+    agent's usual one when not given. extra: fields kept with the verdict (shot_check: what it was compared with).
+    Keeps the verdict with the item, in the folder and row of the person who made it (in a shared module another
+    member's), and returns it."""
+    owner = item.get("user_id") or user_id
+    path = await offload(state.outputs.folder, owner) / item["filename"]
     if item["kind"] not in ("image", "video"):
         raise ReviewError("Only pictures and videos can be reviewed.")
     if not path.is_file():
@@ -172,7 +210,7 @@ async def review_item(state, user_id, item, prompt, references=(), previous=None
     for label, ref in list(references)[:MAX_REFERENCES]:
         if Path(ref).is_file():
             try:
-                pictures.append(("reference: " + label, await _still(ref)))
+                pictures.append(("reference, " + label, await _still(ref)))
             except media.MediaError:
                 continue
     if previous and Path(previous[0]).is_file():
@@ -188,11 +226,25 @@ async def review_item(state, user_id, item, prompt, references=(), previous=None
         raise ReviewError(str(error))
     answer = await state.agent.review([p for _, p in pictures], [label for label, _ in pictures], prompt, item["kind"], **({"model": model} if model else {}))
     verdict = verdict_from(answer)
-    await state.db.arun("UPDATE generations SET review = ? WHERE id = ? AND user_id = ?", (json.dumps(verdict), item["id"], user_id))
+    if not any(label.startswith("reference, " + KIND_WORDS["prop"]) for label in [label for label, _ in pictures]):
+        verdict = no_product(verdict)   # nothing to compare a product with: never a product problem
+    verdict.update(extra or {})
+    with as_everyone():   # the row of who made it, which this person may open (the caller checked: kit.item_in_module)
+        await state.db.arun("UPDATE generations SET review = ? WHERE id = ? AND user_id = ?", (json.dumps(verdict), item["id"], owner))
     sender = getattr(getattr(state, "traces", None), "langfuse", None)
     if sender is not None:   # Langfuse: the verdict on what the turn made (a review again replaces it)
         await offload(sender.item_score, item["id"], "review", review_value(verdict), "review-{}".format(item["id"]))
     return verdict
+
+
+def no_product(verdict):
+    """A verdict whose "product" check is "fine" with the note NO_PRODUCT: there was no product or prop reference to
+    compare with. Passed again when that check was its only major one."""
+    checks = [c for c in verdict.get("checks") or [] if c.get("check") != "product"]
+    checks.append({"check": "product", "level": "fine", "note": NO_PRODUCT})
+    if verdict.get("passed") or any(c["level"] == "major" for c in checks):
+        return dict(verdict, checks=checks)
+    return dict(verdict, checks=checks, passed=True, problem="", fix={})
 
 
 def review_value(verdict):

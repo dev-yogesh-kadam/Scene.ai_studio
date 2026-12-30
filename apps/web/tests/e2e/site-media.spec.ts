@@ -79,8 +79,9 @@ test('an admin uploads a clip and a picture, edits a word, reorders and deletes 
   const hero = group(page, HERO);
   await expect(hero.getByText('0 of 4')).toBeVisible();
   await expect(hero.getByText('Empty: the landing shows its built-in hero scenes.')).toBeVisible();
-  await expect(page.getByRole('main').getByRole('region')).toHaveCount(9);
-  const preview = page.getByRole('link', { name: 'Preview the landing' });
+  // Task 35A: two tabs, Landing (its five places and the sign-in background) and Home; each place has its Preview
+  await expect(page.getByRole('main').getByRole('region')).toHaveCount(6);
+  const preview = hero.getByRole('link', { name: `Preview ${HERO}` });
   await expect(preview).toHaveAttribute('href', `${STUDIO}/`);
   await expect(preview).toHaveAttribute('target', '_blank');
   expect((await shown(page)).places).toEqual({});
@@ -125,14 +126,17 @@ test('an admin uploads a clip and a picture, edits a word, reorders and deletes 
   expect(file.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
   expect(file.headers()['content-type']).toBe('video/mp4');
 
-  // More places filled, for the pictures of the section.
-  await upload(page, 'Home · Screening Room hero', CLIP, 'clip.mp4');
+  // More places filled, for the pictures of the section (Home's on its tab, Task 35A).
   await upload(page, 'Sign-in and sign-up · background', PICTURE, 'shape-4x3.png');
   await expect(group(page, 'Sign-in and sign-up · background').getByRole('button', { name: /Upload/ })).toBeDisabled();
+  const tab = (name: string) => page.getByTestId('section-tabs').getByRole('button', { name, exact: true }).click();
+  await tab('Home');
+  await upload(page, 'Home · Screening Room hero', CLIP, 'clip.mp4');
   await shoot(page, 'filled', problems);
 
   // Deleted after asking; the public read follows.
   for (const title of ['Home · Screening Room hero', 'Sign-in and sign-up · background']) {
+    if (title.startsWith('Sign-in')) await tab('Landing');
     await group(page, title).getByRole('button', { name: 'Delete' }).click();
     await page
       .getByRole('dialog', { name: /^Delete "/ })

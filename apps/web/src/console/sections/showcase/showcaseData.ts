@@ -1,5 +1,6 @@
-// What the Home page section reads, and how an item is opened in the studio's viewer.
+// What the Home page part of Site media reads, how an item is opened in the studio's viewer, and its upload.
 
+import { reasonOf, unauthorized } from '@scene/shared/api/client';
 import type { Item } from '../../../common/media/item';
 
 export type ShowItem = {
@@ -40,4 +41,43 @@ export function moved<T>(list: T[], at: number, by: number) {
   const [item] = next.splice(at, 1);
   next.splice(Math.max(0, Math.min(next.length, at + by)), 0, item);
   return next;
+}
+
+/** Upload one file to "Made on Scene.ai" (Task 35A: upload only), into `section` ('' for none), at the end:
+ *  `onProgress` hears the share sent (0 to 1), `onSent` when it is all sent and the server converts it. Resolves with
+ *  the section's data. */
+export function uploadShowcase(
+  file: File,
+  section: string,
+  onProgress: (share: number) => void,
+  onSent: () => void,
+): Promise<Data> {
+  const form = new FormData();
+  form.append('section', section);
+  form.append('file', file, file.name);
+  return new Promise<Data>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${BASE}/upload`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total) onProgress(e.loaded / e.total);
+    };
+    xhr.upload.onload = () => onSent();
+    xhr.onload = () => {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // not JSON: a proxy's own page (one that refuses large uploads)
+      }
+      if (xhr.status === 200 && body) return resolve(body as Data);
+      if (xhr.status === 401) unauthorized(BASE);
+      if (xhr.status === 413 && !body)
+        return reject(new Error(`${file.name} is too large for the way this console is reached.`));
+      reject(
+        new Error(body ? reasonOf(xhr.status, body) : `${file.name} was not uploaded (${xhr.status}). Try again.`),
+      );
+    };
+    xhr.onerror = () => reject(new Error("Can't reach the studio. Check your connection and try again."));
+    xhr.send(form);
+  });
 }

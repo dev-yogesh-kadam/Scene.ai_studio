@@ -405,18 +405,23 @@ class ProviderWorkflows:
             return {}
         with as_everyone():
             rows = self.db.all(
-                "SELECT m.* FROM provider_models m JOIN provider_keys k ON k.id = m.key_id JOIN providers p ON p.id = m.provider_id "
+                "SELECT m.*, p.kind AS provider_kind FROM provider_models m JOIN provider_keys k ON k.id = m.key_id JOIN providers p ON p.id = m.provider_id "
                 "WHERE p.active = 1 AND k.active = 1 AND k.status <> 'invalid' AND p.kind IN ({}) "
                 "ORDER BY p.priority, p.id, k.priority, k.id".format(", ".join("?" * len(MODEL_KINDS))), tuple(MODEL_KINDS))
         found = {}
+        kinds = {}   # workflow id -> the kinds of every provider that offers it (model_rules.source_of reads them)
         for row in rows:
             for field in ("input_schema", "limits", "pricing"):
                 row[field] = registry._json(row[field]) or {}
             wid = workflow_id(row["capability"], row["model_id"])
+            if wid:
+                kinds.setdefault(wid, set()).add(row["provider_kind"])
             if wid and wid not in found:   # the first provider's description of a model offered by several
                 wf = build(row)
                 if wf is not None:
                     found[wid] = wf
+        for wid, wf in found.items():
+            wf["profile"]["provider"]["kinds"] = sorted(kinds.get(wid) or ())
         with as_everyone():
             self._hold_new(found)
         return found

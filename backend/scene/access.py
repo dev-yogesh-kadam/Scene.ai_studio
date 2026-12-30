@@ -25,8 +25,8 @@ def _place(db, ref, project_ref=""):
     if not refs.looks_like(ref, refs.PROJECT, refs.MODULE):
         return None, None
     with as_everyone():
-        row = db.one("SELECT p.id, p.ref, p.parent_id, pp.ref AS parent_ref FROM projects p "
-                     "LEFT JOIN projects pp ON pp.id = p.parent_id WHERE p.ref = ?", (ref,))
+        row = db.one("SELECT p.id, p.ref, p.parent_id, pp.ref AS parent_ref FROM projects p "   # never one in Recently deleted
+                     "LEFT JOIN projects pp ON pp.id = p.parent_id WHERE p.ref = ? AND p.deleted IS NULL AND pp.deleted IS NULL", (ref,))
     if row is None or (project_ref and project_ref != (row["parent_ref"] or row["ref"])):
         return None, None
     return (row["parent_id"] or row["id"]), (row["id"] if row["parent_id"] else None)
@@ -80,15 +80,28 @@ def count(db, project_id):
 
 def waiting(db, project_id):
     """A project's waiting requests, oldest first: who asks (name, email, when their account was made), the note, the
-    module the link named, the video a request to watch one names (item_id, item_name) and when they asked."""
+    module the link named, the video a request to watch one names (item_id, item_name) and when they asked.
+    "not_in_org": in an organization's project, the person is not in it (Task 33, part 4): approving them to the whole
+    project needs them added to the organization first (Add to organization, or a Creator's Ask to invite)."""
     with as_everyone():
         rows = db.all(
             "SELECT r.id, r.note, r.created, r.user_id, u.name, u.email, u.created AS account_created, "
-            "m.name AS module_name, r.item_id, g.name AS item_name FROM access_requests r JOIN users u ON u.id = r.user_id "
+            "m.name AS module_name, r.item_id, g.name AS item_name, "
+            "(t.org_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM organization_members om "
+            "WHERE om.org_id = t.org_id AND om.user_id = r.user_id)) AS not_in_org "
+            "FROM access_requests r JOIN users u ON u.id = r.user_id JOIN projects t ON t.id = r.project_id "
             "LEFT JOIN projects m ON m.id = r.module_id LEFT JOIN generations g ON g.id = r.item_id "
             "WHERE r.project_id = ? AND r.status = 'pending' ORDER BY r.created",
             (project_id,))
-    return rows
+    return [dict(r, not_in_org=bool(r["not_in_org"])) for r in rows]
+
+
+def approve_added(db, project_id, user_id, decider_id):
+    """Someone just put in a project another way (Add to organization with the project): their waiting request for the
+    whole project is approved. Returns how many."""
+    with as_everyone():
+        return db.change("UPDATE access_requests SET status = 'approved', decided_by = ?, decided = ? WHERE project_id = ? "
+                         "AND user_id = ? AND status = 'pending' AND item_id IS NULL", (decider_id, time.time(), project_id, user_id))
 
 
 def decide(db, project, decider, request_id, approve, role="viewer", to="item"):

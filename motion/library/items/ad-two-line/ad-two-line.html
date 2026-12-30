@@ -1,0 +1,141 @@
+<!doctype html>
+<!--
+  Two Line (the studio's own ad piece, Task 61): a two-line statement. The first line (lighter, smaller) rises in its
+  mask; the second (heavy, larger, can take the accent colour) lands a beat later with a stronger move. The pair holds.
+
+  Slot: "plate" (a picture or a clip of the film, full bleed; the default is a plain studio ground in `ground`). A quiet
+  scrim sits on the side the words are on (dark under light ink, light under dark ink).
+  Timing: IN = at + gap + 0.8 s, then a still HOLD; a mount shorter than IN shrinks the move to fit. Seek-safe: one
+  paused timeline tweens styles straight on the elements; nothing random, no timers, nothing fetched.
+  Mount contract: #root fills the host box (container-type: size), sizes in cq units; timeline "ad-two-line".
+-->
+<html
+  lang="en"
+  data-composition-id="ad-two-line"
+  data-composition-duration="4"
+  data-composition-variables='[
+    {"id":"first","type":"string","label":"First line (lighter, smaller)","default":"The first cold one of the season"},
+    {"id":"second","type":"string","label":"Second line (heavy, larger)","default":"Clear. Crisp. Now."},
+    {"id":"font_first","type":"enum","label":"Font of the first line","default":"Inter","options":["Inter","Montserrat","Space Grotesk","Fraunces","Playfair Display"]},
+    {"id":"font_second","type":"enum","label":"Font of the second line","default":"Archivo Black","options":["Archivo Black","Bebas Neue","Montserrat","Syne","DM Serif Display"]},
+    {"id":"ink","type":"color","label":"Colour of the words","default":"#f5f3ee"},
+    {"id":"accent","type":"color","label":"Accent colour","default":"#ffb547"},
+    {"id":"accent_second","type":"boolean","label":"Second line in the accent colour","default":true},
+    {"id":"ground","type":"color","label":"Ground when there is no plate","default":"#1f2a33"},
+    {"id":"align","type":"enum","label":"Alignment","default":"left","options":["left","center"]},
+    {"id":"place","type":"enum","label":"Where the words sit","default":"bottom","options":["top","middle","bottom"]},
+    {"id":"scrim","type":"number","label":"Scrim strength (0 to 0.8)","default":0.5,"min":0,"max":0.8},
+    {"id":"at","type":"number","label":"When the first line starts (s)","default":0.25,"min":0,"max":4},
+    {"id":"gap","type":"number","label":"Beat before the second line (s)","default":0.35,"min":0.1,"max":1.5}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Two Line</title>
+  </head>
+  <body>
+    <template>
+      <div id="root" data-composition-id="ad-two-line" data-duration="4" data-fps="30">
+        <style>
+          #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
+            --atl-ground: #1f2a33; --atl-ink: #f5f3ee; --atl-second: #ffb547;
+            --atl-scrim-rgb: 0, 0, 0; --atl-scrim-a: 0.5; background: var(--atl-ground); }
+          #root *, #root *::before, #root *::after { box-sizing: border-box; }
+          .atl-plate, .atl-slot, .atl-scrim { position: absolute; inset: 0; }
+          .atl-slot > img, .atl-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .atl-default { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 64%, color-mix(in srgb, var(--atl-ground) 78%, #000) 64.2% 100%),
+              radial-gradient(110% 80% at 50% 30%, color-mix(in srgb, var(--atl-ground) 72%, #fff) 0%, var(--atl-ground) 70%); }
+          .atl-scrim[data-place="top"] { background: linear-gradient(180deg, rgba(var(--atl-scrim-rgb), var(--atl-scrim-a)) 0%, rgba(var(--atl-scrim-rgb), 0) 60%); }
+          .atl-scrim[data-place="middle"] { background: radial-gradient(80% 50% at 50% 50%, rgba(var(--atl-scrim-rgb), var(--atl-scrim-a)) 0%, rgba(var(--atl-scrim-rgb), 0) 100%); }
+          .atl-scrim[data-place="bottom"] { background: linear-gradient(0deg, rgba(var(--atl-scrim-rgb), var(--atl-scrim-a)) 0%, rgba(var(--atl-scrim-rgb), 0) 60%); }
+          .atl-scrim[data-align="left"][data-place="middle"] { background: linear-gradient(90deg, rgba(var(--atl-scrim-rgb), var(--atl-scrim-a)) 0%, rgba(var(--atl-scrim-rgb), 0) 75%); }
+          .atl-block { position: absolute; left: 10cqw; right: 10cqw; text-align: left; color: var(--atl-ink); }
+          .atl-block[data-align="center"] { text-align: center; }
+          .atl-block[data-place="top"] { top: 12cqh; }
+          .atl-block[data-place="middle"] { top: 50%; transform: translateY(-50%); }
+          .atl-block[data-place="bottom"] { bottom: 12cqh; }
+          .atl-mask { display: block; overflow: hidden; max-width: 80cqw; padding: 0.05em 0 0.14em; }
+          .atl-block[data-align="center"] .atl-mask { margin-left: auto; margin-right: auto; }
+          .atl-first, .atl-second { display: block; }
+          .atl-first { font-size: 4.4cqmin; line-height: 1.2; font-weight: 400; letter-spacing: 0.005em; }
+          .atl-second { font-size: 9.6cqmin; line-height: 1.02; letter-spacing: -0.01em; color: var(--atl-second); margin-top: 0.6cqmin; }
+          .atl-f1 { font-family: "Inter", sans-serif; } .atl-f2 { font-family: "Montserrat", sans-serif; }
+          .atl-f3 { font-family: "Space Grotesk", sans-serif; } .atl-f4 { font-family: "Fraunces", serif; }
+          .atl-f5 { font-family: "Playfair Display", serif; } .atl-f6 { font-family: "Archivo Black", sans-serif; }
+          .atl-f7 { font-family: "Bebas Neue", sans-serif; } .atl-f8 { font-family: "Syne", sans-serif; }
+          .atl-f9 { font-family: "DM Serif Display", serif; }
+        </style>
+        <div class="atl-plate">
+          <div class="atl-slot" data-slot="plate">
+            <div class="atl-default"></div>
+          </div>
+        </div>
+        <div class="atl-scrim" data-place="bottom" data-align="left"></div>
+        <div class="atl-block" data-place="bottom" data-align="left">
+          <div class="atl-mask"><span class="atl-first"></span></div>
+          <div class="atl-mask"><span class="atl-second"></span></div>
+        </div>
+        <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+        <script>
+          (function () {
+            "use strict";
+            var ID = "ad-two-line";
+            var root = document.getElementById("root");
+            var V = window.__hyperframes && window.__hyperframes.getVariables ? window.__hyperframes.getVariables() : {};
+            function num(v, d, lo, hi) { var n = Number(v); n = isFinite(n) && v !== "" && v !== null && v !== undefined ? n : d; return Math.max(lo, Math.min(hi, n)); }
+            function colour(v, d) { v = String(v == null ? "" : v).trim(); return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : d; }
+            function pick(v, list, d) { return list.indexOf(v) >= 0 ? v : d; }
+            function words(v, d) { v = v === undefined || v === null ? d : String(v).replace(/\s+/g, " ").trim(); return v || d; }
+            function lum(hex) {
+              var h = hex.slice(1); if (h.length < 6) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+              return (0.2126 * parseInt(h.slice(0, 2), 16) + 0.7152 * parseInt(h.slice(2, 4), 16) + 0.0722 * parseInt(h.slice(4, 6), 16)) / 255;
+            }
+            var SERIF = { "Fraunces": 1, "Playfair Display": 1, "DM Serif Display": 1 };
+            var ONE_WEIGHT = { "Archivo Black": 1, "Bebas Neue": 1, "DM Serif Display": 1 };   // drawn heavy already: no faux bold
+            var f1 = pick(V.font_first, ["Inter", "Montserrat", "Space Grotesk", "Fraunces", "Playfair Display"], "Inter");
+            var f2 = pick(V.font_second, ["Archivo Black", "Bebas Neue", "Montserrat", "Syne", "DM Serif Display"], "Archivo Black");
+            var ink = colour(V.ink, "#f5f3ee");
+            var accentSecond = !(V.accent_second === false || V.accent_second === "false");
+            var place = pick(V.place, ["top", "middle", "bottom"], "bottom");
+            var align = pick(V.align, ["left", "center"], "left");
+            var at = num(V.at, 0.25, 0, 4);
+            var gap = num(V.gap, 0.35, 0.1, 1.5);
+            root.style.setProperty("--atl-ground", colour(V.ground, "#1f2a33"));
+            root.style.setProperty("--atl-ink", ink);
+            root.style.setProperty("--atl-second", accentSecond ? colour(V.accent, "#ffb547") : ink);
+            root.style.setProperty("--atl-scrim-a", String(num(V.scrim, 0.5, 0, 0.8)));
+            root.style.setProperty("--atl-scrim-rgb", lum(ink) > 0.5 ? "0, 0, 0" : "255, 255, 255");
+
+            var block = root.querySelector(".atl-block");
+            var scrim = root.querySelector(".atl-scrim");
+            block.setAttribute("data-place", place); block.setAttribute("data-align", align);
+            scrim.setAttribute("data-place", place); scrim.setAttribute("data-align", align);
+            var one = root.querySelector(".atl-first");
+            var two = root.querySelector(".atl-second");
+            one.textContent = words(V.first, "The first cold one of the season");
+            two.textContent = words(V.second, "Clear. Crisp. Now.");
+            one.style.fontFamily = '"' + f1 + '", ' + (SERIF[f1] ? "serif" : "sans-serif");
+            two.style.fontFamily = '"' + f2 + '", ' + (SERIF[f2] ? "serif" : "sans-serif");
+            two.style.fontWeight = ONE_WEIGHT[f2] ? "400" : "800";
+            if (f2 === "Bebas Neue") { two.style.fontSize = "11.5cqmin"; two.style.letterSpacing = "0.01em"; }
+
+            var D = Math.max(0.5, parseFloat(root.getAttribute("data-duration")) || 4);
+            var L1 = 0.7, L2 = 0.8;
+            var IN = at + gap + L2;
+            var k = D < IN ? D / IN : 1;   // a short mount: the whole move shrinks to fit, never cut
+            var AT = at * k, GAP = gap * k, END = IN * k;
+
+            var tl = gsap.timeline({ paused: true });
+            tl.fromTo(one, { yPercent: 105 }, { yPercent: 0, duration: Math.min(L1 * k, END - AT), ease: "power3.out", immediateRender: true }, AT);
+            tl.fromTo(two, { yPercent: 125 }, { yPercent: 0, duration: L2 * k, ease: "expo.out", immediateRender: true }, AT + GAP);
+            if (D > END) tl.to({}, { duration: D - END }, END);   // HOLD: still to the end
+            window.__timelines = window.__timelines || {};
+            window.__timelines[ID] = tl;
+          })();
+        </script>
+      </div>
+    </template>
+  </body>
+</html>

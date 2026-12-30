@@ -1,6 +1,7 @@
 """Projects shared with other people (sharing.py): an owner adds people by email with a role, and each sees and does in
 the project what their role allows. Run on PostgreSQL too, where the database itself keeps each user's rows apart."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
 from orgs_help import my_org, put_in_org
 from test_api import ADMIN, register
 
@@ -18,12 +19,16 @@ def upload(client, project_id):
     return client.post("/api/library/upload", files={"file": ("shot.png", PNG, "image/png")}, data={"project_id": str(project_id)})
 
 
-def setup(client, members=True):
+def setup(client, members=True, studio_admin=False):
     """Ada owns "Film" with one item; Bob and Cat have accounts and (`members`) are Members of Ada's organization (since
     0039 a project is an organization's, and someone outside it is a guest: a viewer at most). Ada is signed in."""
-    register(client, **BOB)
+    register(client, **BOB)   # the first account: the Studio admin
     register(client, **CAT)
     ada = register(client)
+    if not studio_admin:   # Task 32: a Studio admin is the Owner in every organization; these tests are of a project's roles
+        from scene.db import as_everyone
+        with as_everyone():
+            client.app.state.db.run("UPDATE users SET role = 'user' WHERE email = ?", (BOB["email"],))
     if members:
         put_in_org(client, my_org(client)["ref"], BOB, CAT)
     film = client.post("/api/projects", json={"name": "Film"}).json()["id"]
@@ -80,7 +85,10 @@ def test_what_each_role_may_do(client):
     assert client.post("/api/projects/{}/members".format(film), json={"people": [{"email": CAT["email"]}]}).status_code == 403
     as_(client, ADMIN)
     client.put("/api/projects/{}/members/{}".format(film, bob_id(client, film)), json={"role": "manager"})
-    as_(client, BOB)
+    as_(client, BOB)   # a Creator of the organization given Manager here: manages, but adds nobody (Task 32)
+    refused = client.post("/api/projects/{}/members".format(film), json={"people": [{"email": CAT["email"], "role": "creator"}]})
+    assert refused.status_code == 403
+    put_in_org(client, my_org_ref(client, film), BOB, role="manager")   # a Manager of the organization: adds people here
     found = client.post("/api/projects/{}/members".format(film), json={"people": [
         {"email": CAT["email"], "role": "creator"}, {"email": "ada@example.com", "role": "viewer"}]}).json()
     assert [a["email"] for a in found["added"]] == [CAT["email"]] and "owner" in found["problems"][0]["problem"]
@@ -90,6 +98,13 @@ def test_what_each_role_may_do(client):
     assert client.delete("/api/projects/{}/members/{}".format(film, bob_id(client, film))).status_code == 200   # leaves
     assert client.get("/api/projects/{}".format(film)).status_code == 404
     assert film not in [p["id"] for p in client.get("/api/projects").json()["projects"]]
+
+
+def my_org_ref(client, project_id):
+    from scene.db import as_everyone
+    with as_everyone():
+        return client.app.state.db.one("SELECT o.ref FROM organizations o JOIN projects p ON p.org_id = o.id WHERE p.id = ?",
+                                       (project_id,))["ref"]
 
 
 def test_someone_not_in_a_project_sees_nothing_of_it(client):
@@ -113,7 +128,7 @@ def test_deleting_a_shared_project_deletes_everyones_work_in_it(client):
     bobs_file = state.outputs.folder(made["user_id"]) / made["filename"]
     assert bobs_file.is_file()
     as_(client, ADMIN)
-    assert client.delete("/api/projects/{}".format(film)).json()["items_deleted"] == 2
+    assert delete_for_good(client, film).json()["items_deleted"] == 2
     assert not bobs_file.exists()
     as_(client, BOB)
     assert client.get("/api/projects").json()["projects"] == []

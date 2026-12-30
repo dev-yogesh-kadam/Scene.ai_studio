@@ -41,7 +41,7 @@ def video_wf(model_id=FIRST, schema=VIDEO):
 def manager(outcomes, offered=(OTHER,)):
     """A JobManager whose single tries come out as `outcomes` says, one a try: "flag", "other" or "ok". Each try's
     (rung, sound_off, model) is kept in .tries."""
-    m = SimpleNamespace(tries=[], notify=lambda user_id: None)
+    m = SimpleNamespace(tries=[], notify=lambda user_id, **why: None)   # why: Task 47's reasons
     left = list(outcomes)
 
     async def once(job, live, wf, settings, clip=None, plain=False, rung=0, sound_off=False, model=None, speakers_off=False):

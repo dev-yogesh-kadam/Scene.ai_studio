@@ -747,6 +747,22 @@ place above the key hints at the end). The rows keep clear of it when scrolled t
 .pick-auto {
   margin-bottom: 2px;
 }
+/* Task 34: a paid model the organization can't use now: gray, with a small lock; choosing it opens a pop-up */
+.pick-row.pick-locked {
+  color: var(--muted);
+}
+.pick-row.pick-locked > .pick-tile,
+.pick-row.pick-locked > :global(.icon) {
+  color: var(--muted);
+  opacity: 0.7;
+}
+.pick-row.pick-locked > .pick-name b {
+  font-weight: 500;
+}
+.pick-row > :global(.icon).pick-lock {
+  width: 14px;
+  height: 14px;
+}
 /* (.pick-row > …: a menu row's own spans grow and stack, Popover .pop-item > span; the tile and the name must not) */
 .pick-row > .pick-tile {
   display: grid;
@@ -940,4 +956,17 @@ fill and border in the agent colour, with the tick. Hovering it deepens the fill
 .effort-seg button {
   flex: 1;
   padding: 0 2px;
+}
+
+/* Task 33: one model at a time in each tab. A small dot (in place of a count) on a tab with a model chosen, and on the
+   picker's button when any kind has one: it never covers the tab's icon or name, at the panel's narrowest too. */
+.pin-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--agent);
+}
+.pick-tab {
+  overflow: hidden;
 }

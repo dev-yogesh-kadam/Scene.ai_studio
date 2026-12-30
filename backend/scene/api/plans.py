@@ -5,8 +5,8 @@ import json
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
-from .. import preferences, user_skills
-from .deps import costly, current_user
+from .. import agent_stop, preferences, user_skills
+from .deps import costly, current_user, limited
 from ..db import offload
 
 router = APIRouter(prefix="/api")
@@ -81,3 +81,19 @@ async def choose_take(plan_id: int, body: dict, request: Request, user: dict = D
     if item is not None and not isinstance(item, int):
         raise HTTPException(400, "A take is a library item's id.")
     return await offload(_runner(request).choose, user, plan_id, step, item)
+
+
+@router.post("/agent/stop", dependencies=[limited("agent-stop", 60, 60)])
+async def stop_all(body: dict, request: Request, user: dict = Depends(current_user)):
+    """The agent's Stop (Task 42): {"plans": [ids], "jobs": [ids]}, the person's own only (404 for any other). The plans
+    stop queueing, then their waiting and running jobs and the jobs named (retakes) are cancelled; a paid clip already
+    sent is made, charged and filed, never let go here. Answers one entry per shot: name, job, outcome, credits
+    (agent_stop.py). Twice, or from two tabs: the same answer, credits returned once."""
+    return await offload(agent_stop.stop, request.app.state, user, body.get("plans", []), body.get("jobs", []), body.get("since"))
+
+
+@router.post("/agent/stop/report", dependencies=[limited("agent-stop-report", 120, 60)])
+async def stop_report(body: dict, request: Request, user: dict = Depends(current_user)):
+    """The same answer as the Stop, read again (nothing is stopped): {"plans", "jobs", "at": the Stop's time}. The
+    chat's summary is corrected with it when the last jobs end."""
+    return await offload(agent_stop.report, request.app.state, user, body.get("plans", []), body.get("jobs", []), body.get("at"))

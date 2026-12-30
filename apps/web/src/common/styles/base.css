@@ -88,6 +88,10 @@ textarea {
   font: inherit;
   color: inherit;
 }
+/* a paid model shown locked in a native list (Task 34, features/jobs/LockedModel.tsx): gray */
+option.locked-option {
+  color: var(--muted);
+}
 svg.icon {
   width: 16px;
   height: 16px;
@@ -598,4 +602,10 @@ select:not([multiple]):not([size]) {
 select.small:not([multiple]) {
   padding-right: 26px;
   background-position: right 8px center;
+}
+/* "Locked models (need purchased credits)" under a native model list (Task 34, LockedModel.tsx) */
+.locked-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }

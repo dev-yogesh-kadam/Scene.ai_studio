@@ -14,10 +14,9 @@ import {
   rateItem,
   reroll as rerollStep,
   startPlan,
-  stopPlan,
   storyboard as boardShots,
 } from '@scene/shared/api/agent';
-import { api } from '../../../common/api';
+import { followStops, stopEverything } from './stop';
 import { ApiError } from '@scene/shared/api/client';
 import { changeStep, keptOf, keptWords, settled } from './cardChanges';
 import type { AgentChat } from './chat';
@@ -59,6 +58,7 @@ export function applyPlans(chat: AgentChat) {
   if (changed) {
     void chat.save();
     chat.changed();
+    followStops(chat); // a stopped plan ended: its summary says what it gave back
   }
 }
 
@@ -135,16 +135,10 @@ export async function approve(chat: AgentChat, run: Run, auto = false) {
   chat.changed();
 }
 
+/** Stop generation: one request to the studio (Task 42, stop.ts), which stops the plans and cancels their shots and
+ *  the retakes, and says what happened to each. Never a quiet failure: a Stop that does not arrive says so. */
 export async function stopGeneration(chat: AgentChat) {
-  chat.halted = true;
-  chat.changed();
-  // The studio stops queueing the plans' steps; what is already queued is cancelled here.
-  await Promise.all(
-    chat.runs.filter((r) => r.plan && chat.working).map((r) => stopPlan(r.plan as number).catch(() => {})),
-  );
-  await Promise.all(chat.activeJobs().map((id) => api('/api/jobs/' + id, { method: 'DELETE' }).catch(() => {})));
-  chat.env.queued();
-  chat.changed();
+  await stopEverything(chat);
 }
 
 export function toggleSkip(chat: AgentChat, run: Run, step: Step) {
@@ -207,6 +201,20 @@ export function answer(chat: AgentChat, run: Run, picked: string[]) {
   void chat.save();
   if (run.queuedAnswer) chat.changed();
   else void chat.send(typed);
+}
+
+/** What the agent is told when a question card is closed with Skip or Esc (agent.CARD_SKIPPED on the server). */
+export const CARD_SKIPPED = '(I closed the questions with Skip.)';
+
+/** The card closed with Skip or Esc (Task 38): the asking ends. The agent is told, and answers in one line without
+ *  making anything; the chat shows the user's side as "Skipped". While the agent works or shots are made, the card is
+ *  only closed: a queued stop would halt a run that carries on by itself. */
+export function skipQuestions(chat: AgentChat, run: Run) {
+  if (run.question) chat.patch(run.question, { skipped: true }, true);
+  else chat.patch(run, { questionsSkipped: true }, true);
+  void chat.save();
+  if (chat.busy || chat.generating()) return;
+  void chat.send({ text: CARD_SKIPPED, shown: 'Skipped', ids: [], parts: [{ text: 'Skipped' }] });
 }
 
 /** Thumbs on a result: saved with the item, and the agent reuses what was liked and never what was turned down. */

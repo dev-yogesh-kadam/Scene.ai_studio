@@ -19,9 +19,10 @@ export function putBoard(name: string, project: number | null, data: unknown, ke
   });
 }
 
-/** Every item of a project, settings and all (`all=1`), the newest first; project 0: everything. */
+/** Every item of a project (`all=1`), light (`view=canvas`: only what places and draws a frame, no prompt; Task 46B),
+ *  the newest first; project 0: everything. The whole item comes from GET /api/library/{id} (wholeItem.ts). */
 export function canvasItems<T>(project: number) {
-  return api<{ items: T[] }>('/api/library?all=1' + (project ? '&project=' + project : ''));
+  return api<{ items: T[] }>('/api/library?all=1&view=canvas' + (project ? '&project=' + project : ''));
 }
 
 /** Results placed on named boards ("Characters", "Outputs") by the jobs that made them. */

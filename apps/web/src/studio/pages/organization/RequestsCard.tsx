@@ -1,5 +1,5 @@
 // Organization settings: requests for a higher limit (Task 6), at the top of the members list. The Owner sees everyone's,
-// an Admin the Members'; each is allowed for today (or this month), changed for good, or declined, and the amount can be
+// (Task 32: only the Owner decides); each is allowed for today (or this month), changed for good, or declined, and the amount can be
 // changed first. Before approving, the card says what would still stop the person (the monthly limit, the balance). A
 // Member sees their own latest request here. Studio sends no email: requests show only inside Studio. The live
 // connection ("org_changed") keeps it current.
@@ -64,7 +64,7 @@ export function RequestsCard({ orgRef, orgName, role }: { orgRef: string; orgNam
   if (found.isPending || found.isError) return null; // the rest of the page still works; it loads again when told
   const { waiting, mine } = found.data;
   const places = found.data.mine_places ?? []; // my requests about a module's limit, apart from my own limit's
-  const deciding = role === 'owner' || role === 'admin';
+  const deciding = role === 'owner';
   if (!waiting.length && !mine && !places.length && !deciding) return null;
   return (
     <Group
@@ -74,10 +74,8 @@ export function RequestsCard({ orgRef, orgName, role }: { orgRef: string; orgNam
       note={
         deciding && (
           <>
-            {role === 'owner'
-              ? 'Members and Admins ask here when a limit stops them.'
-              : 'Members ask here when a limit stops them; Admins ask the Owner.'}{' '}
-            Approving raises only a limit: no credits move. Studio sends no email: requests show only inside Studio.
+            {'Creators and Managers ask here when a limit stops them.'} Approving raises only a limit: no credits move.
+            Studio sends no email: requests show only inside Studio.
           </>
         )
       }
@@ -108,11 +106,11 @@ export function RequestsCard({ orgRef, orgName, role }: { orgRef: string; orgNam
 
 function Mine({ mine, orgRef, role }: { mine: MyRequest; orgRef: string; role: OrgRole }) {
   if (isPlace(mine.period)) {
-    // a module's or the project's credit limit (Task 14): the Owner and Admins choose a new limit, or decline
+    // a module's or the project's credit limit (Task 14): the Owner chooses a new limit, or declines
     const place = mine.period === 'project' ? 'the project' : (mine.scope?.name ?? 'a module');
     const placeWords =
       mine.state === 'waiting'
-        ? `You asked for ${shownCredits(mine.amount)} more credits for ${place}. The Owner and Admins see it in Studio.`
+        ? `You asked for ${shownCredits(mine.amount)} more credits for ${place}. The Owner sees it in Studio.`
         : mine.state === 'allowed'
           ? `${mine.decided_by_name || 'Someone'} set the credit limit of ${place} to ${shownCredits(mine.granted)}.`
           : mine.state === 'declined'
@@ -128,7 +126,7 @@ function Mine({ mine, orgRef, role }: { mine: MyRequest; orgRef: string; role: O
   const asked = `${shownCredits(mine.amount)} more ${when(period)}`;
   const words =
     mine.state === 'waiting'
-      ? `You asked for ${asked}. ${role === 'admin' ? 'The Owner' : 'The Owner and Admins'} see it in Studio.`
+      ? `You asked for ${asked}. The Owner sees it in Studio.`
       : mine.state === 'allowed'
         ? mine.decision === 'for_good'
           ? `${mine.decided_by_name || 'Someone'} raised your ${mine.period === 'day' ? 'daily' : 'monthly'} limit by ${shownCredits(mine.granted)} for good.`
@@ -261,7 +259,7 @@ function Request({ orgRef, orgName, request }: { orgRef: string; orgName: string
   );
 }
 
-/** A request about a module's (or the project's) credit limit (Task 14): the Owner or an Admin chooses a new limit for
+/** A request about a module's (or the project's) credit limit (Task 14): the Owner chooses a new limit for
  *  it, or declines. "For today" isn't offered: this limit has no day. Before approving, what would still stop the
  *  person (their own limits, the balance). */
 function PlaceRequest({ orgRef, request }: { orgRef: string; request: Waiting & { still_stops?: string[] } }) {

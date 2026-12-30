@@ -1,0 +1,27 @@
+{
+  "name": "ad-silhouette-reveal",
+  "type": "hyperframes:component",
+  "title": "Silhouette Reveal",
+  "description": "Product reveal: the product starts as a dark silhouette against a backlit plate, a thin rim of light traces its edge, then the front light brings up its own colours and it settles and holds. Slots: plate (a shot or a picture), product (a cut-out picture).",
+  "tags": ["ad", "product", "reveal", "silhouette", "backlight", "rim light", "hero", "packshot", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["product reveal"],
+  "fits": ["drinks", "beauty", "fashion", "tech", "jewellery", "automotive", "food"],
+  "needs": ["a product picture", "a video plate"],
+  "seconds": [2.5, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "light", "type": "color", "label": "Colour of the light", "default": "#ffe8c4"},
+    {"id": "ground", "type": "color", "label": "Ground when there is no plate", "default": "#7a6a5c"},
+    {"id": "place", "type": "enum", "label": "Where the product stands", "default": "center", "options": ["center", "left", "right"]},
+    {"id": "size", "type": "number", "label": "Product height (% of the frame)", "default": 64, "min": 30, "max": 88},
+    {"id": "dark_seconds", "type": "number", "label": "How long it stays a silhouette (s)", "default": 0.6, "min": 0, "max": 3},
+    {"id": "reveal_at", "type": "number", "label": "When the front light starts (s)", "default": 1.3, "min": 0.2, "max": 6},
+    {"id": "reveal_seconds", "type": "number", "label": "How long the front light takes (s)", "default": 1.3, "min": 0.6, "max": 3},
+    {"id": "rim", "type": "boolean", "label": "Rim of light around the edge", "default": true}
+  ],
+  "files": [
+    {"path": "ad-silhouette-reveal.html", "target": "compositions/ad/ad-silhouette-reveal.html", "type": "hyperframes:composition"}
+  ]
+}

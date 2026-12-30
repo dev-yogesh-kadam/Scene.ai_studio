@@ -69,6 +69,11 @@ COMPACT = 0.9        # a session is compacted when its context is this full (ses
 # output_config.effort). Set for one message of a conversation (workspace._planning); the agent's small jobs of their
 # own (captions, checks) keep each model's default. Empty: the model's default.
 EFFORT = contextvars.ContextVar("claude_effort", default="")
+# Task 58A: Claude Code's tool search for the studio's tools in a live session (ENABLE_TOOL_SEARCH): "default" (as
+# Claude Code ships it: on, definitions deferred and searched for), "off" (every definition loads every round) or
+# "auto" (on once they pass 10 % of the context). The console's Agent settings choose it (guardrails "agent_tool_search").
+TOOL_SEARCH = contextvars.ContextVar("claude_tool_search", default="default")
+TOOL_SEARCH_ENV = {"off": "false", "auto": "auto"}
 LEVELS = ("low", "medium", "high", "xhigh", "max")
 NO_MEMORY = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}   # the owner's own notes of the folder never reach a studio session
 # What Claude Code says when it did not answer, read by failure(): only where it gives no structured reason (an HTTP
@@ -485,6 +490,8 @@ def judged(result, limits, printed="", kind=None, account=None):
     cached, written = number(usage.get("cache_read_input_tokens")), number(usage.get("cache_creation_input_tokens"))
     tokens = {"prompt": number(usage.get("input_tokens")) + written + cached,
               "cached": cached, "written": written, "answer": number(usage.get("output_tokens"))}
+    if number(result.get("num_turns")):   # Task 39B: the calls to the model this turn made (each reads the whole context)
+        tokens["rounds"] = number(result.get("num_turns"))
     size = call_size(result, usage, number)
     return {"answer": json.dumps(answer, ensure_ascii=False) if isinstance(answer, dict) else str(result.get("result") or ""),
             "tokens": tokens, "limits": limits, "session": result.get("session_id"), "size": size}
@@ -745,6 +752,7 @@ class _Live:
         self.seen = []           # the session ids Claude Code named in it (its start, its result), oldest first
         self.error_kind = None   # the error an assistant message of the turn gave (the SDK's AssistantMessageError)
         self.account = None      # the account its program runs on (converse sets it for each message)
+        self.rounds, self.last_rounds = None, []   # Task 58A: the rounds of the message running, and of the last one
 
 
 live = {}   # a conversation's key (thread["key"]) -> its _Live
@@ -836,7 +844,15 @@ def _options(s, settings):
         strict_mcp_config=True, setting_sources=[], cwd=s["home"], resume=settings["resume"] or None,
         fork_session=bool(settings.get("fork") and settings["resume"]), max_turns=settings["max_turns"], output_format={"type": "json_schema", "schema": settings["schema"]},
         include_partial_messages=True,   # the answer as it is written, for the chat (drafts.py)
-        settings=session_settings(s), env=dict(NO_MEMORY), effort=settings.get("effort") or None)
+        settings=session_settings(s), env=session_env(settings.get("tool_search")), effort=settings.get("effort") or None)
+
+
+def session_env(tool_search=None):
+    """The environment of a live session's Claude Code: the owner's memory off, and tool search as chosen (TOOL_SEARCH)."""
+    env = dict(NO_MEMORY)
+    if TOOL_SEARCH_ENV.get(tool_search or ""):
+        env["ENABLE_TOOL_SEARCH"] = TOOL_SEARCH_ENV[tool_search]
+    return env
 
 
 def sdk_arguments(options):
@@ -1048,10 +1064,54 @@ async def _next(entry, stream, quiet):
             task.cancel()
 
 
-async def _turn(entry, text, quiet=0):
+class Rounds:
+    """Task 58A: every call to the model one message of a live session made (a round), in order: what it was for (the
+    message, or the results of the tools the round before called, a tool search among them), what it read (input,
+    cache read, cache write), what it wrote, and its seconds. Never a tool's result or a skill's text."""
+
+    def __init__(self, why="message"):
+        self.list, self.current, self.next_for, self.asked_at = [], None, why, time.monotonic()
+
+    @staticmethod
+    def _name(name):
+        name = str(name or "").split("__")[-1]
+        return "tool search" if name.lower() in ("toolsearch", "tool_search", "tool_search_tool_regex", "tool_search_tool_bm25") else name
+
+    def assistant(self, message):
+        now = time.monotonic()
+        if self.current is None or self.current.get("closed"):
+            self.current = {"n": len(self.list) + 1, "for": self.next_for, "tools": [], "_at": self.asked_at}
+            self.list.append(self.current)
+        self.current["_end"] = now
+        usage = getattr(message, "usage", None)
+        if isinstance(usage, dict):
+            number = lambda v: int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0   # noqa: E731
+            self.current.update(input=number(usage.get("input_tokens")), cache_read=number(usage.get("cache_read_input_tokens")),
+                                cache_write=number(usage.get("cache_creation_input_tokens")), output=number(usage.get("output_tokens")))
+        for block in getattr(message, "content", None) or []:
+            if type(block).__name__ == "ToolUseBlock":
+                self.current["tools"].append(self._name(getattr(block, "name", "")))
+
+    def results(self):
+        if self.current is not None and not self.current.get("closed"):
+            self.current["closed"] = True
+            called = list(dict.fromkeys(self.current["tools"]))
+            self.next_for = "results of " + (", ".join(called) or "its tools")
+        self.asked_at = time.monotonic()   # the next round is asked once the results go back
+
+    def done(self):
+        for one in self.list:
+            if "_at" in one:
+                one["seconds"] = round(one.pop("_end", one["_at"]) - one.pop("_at"), 2)
+            one.pop("closed", None)
+        return self.list
+
+
+async def _turn(entry, text, quiet=0, why="message"):
     """One message to the live session; returns (its result as a result event, the last rate limit event). quiet: see
-    _next."""
+    _next. why: what the message is (the user's message, or what the studio sent back), for its rounds (Rounds)."""
     result, limits, last_call, listener = None, None, None, drafts.Listener()
+    entry.rounds = Rounds(why)
     async with answering(entry.account):
         entry.heard, entry.error_kind = time.monotonic(), None
         await entry.client.query(text)
@@ -1072,15 +1132,19 @@ async def _turn(entry, text, quiet=0):
                 note_limits(limits, entry.account)
             elif isinstance(message, sdk.AssistantMessage) and not message.parent_tool_use_id and isinstance(message.usage, dict):
                 last_call = message.usage   # the context the session's latest call to the model read (call_size)
+                entry.rounds.assistant(message)
+            elif isinstance(message, sdk.UserMessage) and not getattr(message, "parent_tool_use_id", None):
+                entry.rounds.results()   # tool results go back: the next call to the model is another round
             elif isinstance(message, sdk.ResultMessage):
                 result = {"type": "result", "subtype": message.subtype, "is_error": message.is_error, "session_id": message.session_id,
                           "result": message.result or " ".join(message.errors or []), "structured_output": message.structured_output,
                           "usage": message.usage or {}, "api_error_status": message.api_error_status, "last_call": last_call}
+    entry.last_rounds = entry.rounds.done()
     return result, limits
 
 
 async def converse(s, model, system, text, schema, thread, tools, about, finish_now, max_turns, result_chars=8000, web=False,
-                   account=None):
+                   account=None, why="message"):
     """One message of a conversation in its live session. Returns (the answer as JSON text, {"prompt", "cached",
     "answer"} tokens, the usage limits or None, the names of the tools it called in order). Raises Busy, Lost or Failed.
     thread: the conversation's {"key", "id", ...}; its id (the session) and size are kept up to date here. A one-off
@@ -1100,7 +1164,9 @@ async def converse(s, model, system, text, schema, thread, tools, about, finish_
     effort = EFFORT.get()
     # A session opened with another effort is opened again (going on with the same conversation): it is set as it starts.
     # So is one opened on another account, or with another key or folder: its program runs that way.
-    signature = json.dumps([model, system, schema, sorted(about), max_turns, bool(web), effort, connection_mark(account)], sort_keys=True)
+    tool_search = TOOL_SEARCH.get()
+    signature = json.dumps([model, system, schema, sorted(about), max_turns, bool(web), effort, connection_mark(account), tool_search],
+                           sort_keys=True)
     if text.lstrip().startswith("/"):   # a message is never taken for a command of Claude Code's (/compact): command() runs those
         text = "Message:\n" + text
     quiet = int(s.get("timeout") or 0)
@@ -1130,13 +1196,16 @@ async def converse(s, model, system, text, schema, thread, tools, about, finish_
                         entry.session = thread.get("id")
                         entry.client = await _open(s, {"model": model, "system": system, "schema": schema, "tools": about,
                                                        "handlers": _handlers(entry, about), "resume": thread.get("id"), "fork": thread.get("fork"),
-                                                       "max_turns": max_turns, "web": web, "effort": effort, "account": account})
+                                                       "max_turns": max_turns, "web": web, "effort": effort, "account": account,
+                                                       "tool_search": tool_search})
                     async with spending(account, model, "turn") as used:
-                        result, limits = await _turn(entry, text, quiet)
+                        result, limits = await _turn(entry, text, quiet, why)
+                        rounds = list(entry.last_rounds)
                         tokens = None
                         if (result or {}).get("subtype") == "error_max_turns":   # still working when its turns ran out: it answers now
                             tokens = judged(dict(result, subtype="success", is_error=False), limits, account=account)["tokens"]
-                            result, limits = await _turn(entry, finish_now, quiet)
+                            result, limits = await _turn(entry, finish_now, quiet, "out of turns: answer now")
+                            rounds += [dict(r, n=len(rounds) + r["n"]) for r in entry.last_rounds]
                         got = judged(result, limits, kind=entry.error_kind, account=account)
                         used["tokens"] = {k: got["tokens"][k] + (tokens or {}).get(k, 0) for k in got["tokens"]}
                 except asyncio.CancelledError:   # the user stopped it: the program goes, the session stays for the next message
@@ -1161,6 +1230,7 @@ async def converse(s, model, system, text, schema, thread, tools, about, finish_
         finally:
             entry.users -= 1
     thread.update(id=entry.session, size=got["size"], compacted=len(entry.compacted) + (thread.get("compacted") or 0))
+    thread["rounds"] = rounds   # Task 58A: this message's rounds (Rounds), for the call's record
     if got["session"]:
         thread.pop("fork", None)   # a forked tab's own session now: resumed as itself from here on
     total = {k: got["tokens"][k] + (tokens or {}).get(k, 0) for k in got["tokens"]}
@@ -1269,11 +1339,18 @@ async def command(s, thread, text, account=None):
     return {"compacted": done, "session": session}
 
 
-async def compact(s, thread, account=None):
+async def compact(s, thread, account=None, keep=""):
     """Compact a conversation's session now: Claude Code sums up the turns so far and goes on from that, in the same
-    session. Returns the tokens its context holds after (None when Claude Code did not say)."""
+    session. Returns the tokens its context holds after (None when Claude Code did not say).
+
+    Task 39B: the command is "/compact" alone. Claude Code 2.1.329 in a live session took "/compact <instructions>" for
+    an ordinary message (the 39B Ad film run, 29 Dec: no compact_boundary, the context kept growing to 225k), so `keep`
+    is not sent. And a compaction Claude Code did not report (no compact_boundary) is not counted: the next message is
+    then not told the conversation was compacted. Raises Failed when it did not compact."""
     done = (await command(s, thread, "/compact", account))["compacted"]
-    after = (done or {}).get("post_tokens")
+    if done is None:
+        raise Failed("Claude Code did not compact this session (it reported no compaction).")
+    after = done.get("post_tokens")
     if isinstance(after, int):
         thread["size"] = after
     thread["compacted"] = (thread.get("compacted") or 0) + 1

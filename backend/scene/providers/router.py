@@ -245,14 +245,15 @@ class Router:
         registry.mark(self.db, choice["key"]["id"], status=status, cooldown_until=until, error=str(problem))
         self.forget()
 
-    async def run(self, model_id, attempt, job_id=None, first=None):
+    async def run(self, model_id, attempt, job_id=None, first=None, skip_providers=()):
         """Run `attempt(choice)` (an async call to the provider with the Choice, its secret in it) on the key the router
         picks, failing over as the problem says: a KeyProblem tries the next key once, a ProviderProblem the next
         provider once, a RequestProblem never. Returns (result, the Choice that ran it, still taken for `job_id`: the
-        caller releases it when the job ends). Raises NoProvider when nothing could ever run it, ProviderProblem when the
+        caller releases it when the job ends). `skip_providers`: provider ids never tried, not even on a failover (an
+        organization's model choice, model_rules.py). Raises NoProvider when nothing could ever run it, ProviderProblem when the
         keys that could are all busy after a failover, and the last problem when the failover did not help; a key taken
         for a call that failed is released here. `first`: a Choice already picked (and taken) by the queue."""
-        skip_keys, skip_providers, key_tried, provider_tried = set(), set(), False, False
+        skip_keys, skip_providers, key_tried, provider_tried = set(), set(skip_providers or ()), False, False
         choice, last = first, None
         while True:
             if choice is None:

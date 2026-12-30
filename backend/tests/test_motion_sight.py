@@ -350,7 +350,7 @@ def test_motion_work_gets_room_to_work_and_a_long_run_keeps_its_own(client, monk
     assert rounds_of(client, monkeypatch, {"instruction": "what is a good name for a tea brand?"}) == agent.TOOL_ROUNDS == 6
     assert rounds_of(client, monkeypatch, {"instruction": "Make a 15 second kinetic typography promo"}) == agent.MOTION_ROUNDS == 24
     assert rounds_of(client, monkeypatch, {"instruction": "Make a logo reveal for Kesar Chai"}) == 24
-    (tmp_path / "pm.md").write_text("---\nname: pm\ndescription: 'Use when the user says \"pocket motion\".'\n---\n\n# Pocket\n\n"
+    (tmp_path / "pm.md").write_text("---\nname: pm\nowner: Scene.ai Studio\ndescription: 'Use when the user says \"pocket motion\".'\n---\n\n# Pocket\n\n"
                                     + "A rule of the run. " * 400, encoding="utf-8")
     shipped = skills.load
     monkeypatch.setattr(skills, "load", lambda folder=None: shipped(tmp_path))
@@ -408,5 +408,5 @@ def test_the_motion_directors_review_follows_the_automatic_review_switch(client,
     monkeypatch.setattr(client.app.state.agent, "second_opinion", second_opinion)
     seen = hosted(monkeypatch, client, {"tool": "render_html", "project": "launch"}, {"tool": "finish", "reply": "Done.", "steps": []})
     plan = client.post("/api/agent/plan", json={"instruction": "render the motion graphics", "project_id": project}).json()
-    assert asked == [] and any("switched off" in e.get("text", "") for e in plan["activity"])
+    assert asked == [] and any(e.get("text") == "Skipped the automatic review" for e in plan["activity"])   # Task 38: plain words
     assert results(seen, "render_html")[0]["pictures"]   # the agent still sees its sheets

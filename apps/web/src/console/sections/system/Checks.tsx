@@ -18,7 +18,7 @@ export type Checks = {
   model?: ClaudeStatus;
   programs?: { ffmpeg?: Ready; motion?: Ready };
   disk?: { folder?: string; free?: number; total?: number };
-  backup?: { folder?: string; last?: number | null; check?: Outcome; restore_test?: Outcome };
+  backup?: { folder?: string; last?: number | null; check?: Outcome; restore_test?: Outcome; restore_on?: boolean };
   langfuse?: {
     in_use?: boolean;
     url?: string;
@@ -98,7 +98,11 @@ export function rowsOf(c: Checks): Row[] {
         : { name: 'Last backup', state: 'problem', words: 'No copy yet' },
   );
   rows.push(outcome('Backup check', b?.check, 'Not run yet'));
-  rows.push(outcome('Restore test', b?.restore_test, 'Not run yet'));
+  rows.push(
+    b?.restore_on === false // Task 43: off is a warning, not a grey "not run"
+      ? { name: 'Restore test', state: 'problem', words: 'Off: no copy has been proven to restore' }
+      : outcome('Restore test', b?.restore_test, 'Not run yet'),
+  );
   const l = c.langfuse;
   rows.push(
     !l

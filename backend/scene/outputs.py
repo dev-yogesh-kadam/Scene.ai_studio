@@ -149,12 +149,15 @@ def _free(path):
 
 
 def _move_posters(old, new):
-    """A file's poster, keyframes and the poster's WebP copy (.posters/<name>.jpg, <name>.<tenth>.jpg, <name>.webp)
-    follow it."""
+    """A file's poster, keyframes, the poster's WebP copy and a video's preview (.posters/<name>.jpg,
+    <name>.<tenth>.jpg, <name>.webp, <name>.preview.mp4) follow it; a preview half made is left behind for its maker
+    to drop (previews.py moves the one it finishes to where its video is then)."""
     posters = old.parent / ".posters"
     if not posters.is_dir():
         return
-    for made in [*posters.glob(glob.escape(old.name) + "*.jpg"), *posters.glob(glob.escape(old.name) + "*.webp")]:
+    preview = posters / (old.name + ".preview.mp4")
+    for made in [*posters.glob(glob.escape(old.name) + "*.jpg"), *posters.glob(glob.escape(old.name) + "*.webp"),
+                 *([preview] if preview.is_file() else [])]:
         dest = new.parent / ".posters" / (new.name + made.name[len(old.name):])
         dest.parent.mkdir(exist_ok=True)
         _moved(made.replace, dest)

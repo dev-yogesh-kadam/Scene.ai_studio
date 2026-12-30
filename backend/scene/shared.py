@@ -21,6 +21,8 @@ import uuid
 PREFIX = "scene:"
 LIVE = PREFIX + "live"          # channel: {"user": id or None for the console, "text": message} and {"drop": id}
 CHANGED = PREFIX + "changed"    # channel: the name of what changed ("pricing", "settings", "workflows", ...)
+SEQ = PREFIX + "seq:"           # Task 47: per user, the number of their last live message
+SEQ_KEPT = 7 * 24 * 3600
 
 
 class Shared:
@@ -47,6 +49,12 @@ class Shared:
 
     def publish(self, message):
         raise RuntimeError("Nothing to publish to: redis_url is not set")
+
+    def publish_numbered(self, user_id, body, extra):
+        raise RuntimeError("Nothing to publish to: redis_url is not set")
+
+    def seq(self, user_id):
+        raise RuntimeError("Nothing to count in: redis_url is not set")
 
     async def listen(self, deliver):
         return None
@@ -92,6 +100,30 @@ class RedisShared(Shared):
 
     def publish(self, message):
         self.redis.publish(LIVE, json.dumps(message))
+
+    def publish_numbered(self, user_id, body, extra):
+        """Task 47: a user's live message (a dict) given the next number of theirs (`seq`, one count per person across
+        every process) and published, in one transaction: the numbers go out in the order they were given, so a page
+        that sees a gap knows a message was lost (pub/sub drops what a process misses while it reconnects). Returns the
+        number. The count is kept a week after the last message."""
+        import redis
+        key = SEQ + str(user_id)
+        with self.redis.pipeline() as pipe:
+            while True:
+                try:
+                    pipe.watch(key)
+                    seq = int(pipe.get(key) or 0) + 1
+                    pipe.multi()
+                    pipe.set(key, seq, ex=SEQ_KEPT)
+                    pipe.publish(LIVE, json.dumps(dict(extra, user=user_id, text=json.dumps({"seq": seq, **body}))))
+                    pipe.execute()
+                    return seq
+                except redis.WatchError:   # another process numbered one of theirs meanwhile: the next number
+                    continue
+
+    def seq(self, user_id):
+        """The number of the user's last live message (0 before any)."""
+        return int(self.redis.get(SEQ + str(user_id)) or 0)
 
     async def listen(self, deliver):
         """Run for as long as the app does: each live message to `deliver(message)`, each change to the listeners."""

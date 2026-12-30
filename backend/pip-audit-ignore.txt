@@ -1,0 +1,17 @@
+# pip-audit's short list (Task 44): known vulnerabilities CI lets pass (ci.yml reads the id at the start of each line).
+# Anything not here stops a push. Found on 29 Dec 2026 with pip-audit 2.x against this tree's .venv (pip freeze):
+# pip-audit says "6 known vulnerabilities in 4 packages", but it lists certifi's PYSEC-2026-4320 twice (the same id
+# from two sources): 5 distinct ids, all below. Nothing was installed or upgraded in any .venv.
+# Each: id, package and version, why it may pass for now, and the date by which it is fixed or looked at again.
+# Safe fixes for the user to decide: certifi 2026.10.18 and opentelemetry-api 1.45.2 (patch releases, both pulled in
+# by other packages); pypdf 7.2.0 is a major version (test PDF uploads after it).
+
+PYSEC-2026-4320  certifi 2026.7.22 (GHSA-6q48-6c7w-9gw2), fixed in 2026.10.18. Pulled in by httpx/requests, not pinned
+                 here: a fresh install (CI) gets the fixed one; the studio PC's .venv should be updated. By 31 Jan 2027.
+CVE-2026-114603  opentelemetry-api 1.45.0 (GHSA-xcq7-p3pf-p88h), fixed in 1.45.1. ReDoS in a tracestate header; the
+                 studio does not read trace headers from requests. Pulled in by fastapi/mcp. By 31 Jan 2027.
+CVE-2026-126360  opentelemetry-api 1.45.0 (GHSA-mf5v-w3w3-f6cg), fixed in 1.45.2. Same as above. By 31 Jan 2027.
+CVE-2026-137940  pillow 13.0.0 (GHSA-rr9w-vmjp-9cg9), no fixed version yet. In ImageMath, which the studio never calls.
+                 Look again by 31 Jan 2027.
+CVE-2026-150312  pypdf 6.21.4 (GHSA-vxwm-8m4v-3m2w), fixed in 7.2.0 (a major version). A crafted PDF can use much
+                 memory; references.py reads PDFs people upload (size-limited). Upgrade and test by 31 Jan 2027.

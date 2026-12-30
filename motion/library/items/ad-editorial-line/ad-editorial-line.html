@@ -1,0 +1,203 @@
+<!doctype html>
+<!--
+  Editorial Line (the studio's own ad piece, Task 61): one line of words in a serif arrives with its tracking closing
+  from wide (0.45em) to set (0.02em) while each word rises in its own mask; an optional kicker rises above it and a thin
+  rule draws to the line's width under it. Then everything holds still.
+
+  Slot: "plate" (a picture or a clip of the film, full bleed; the default is a plain studio ground in `ground`). A quiet
+  scrim sits on the side the words are on (dark under light ink, light under dark ink).
+  Rows: laid out once at the set tracking (balanced), then each row is kept on one line while the tracking closes, so
+  no word ever moves to another row; the opening tracking is narrowed when a row would not fit the frame at 0.45em.
+  Timing: IN = at + seconds, then a still HOLD; a mount shorter than IN shrinks the move to fit. Seek-safe: one paused
+  timeline tweens styles straight on the elements; nothing random, no timers, nothing fetched.
+  Mount contract: #root fills the host box (container-type: size), sizes in cq units; timeline "ad-editorial-line".
+-->
+<html
+  lang="en"
+  data-composition-id="ad-editorial-line"
+  data-composition-duration="4"
+  data-composition-variables='[
+    {"id":"line","type":"string","label":"The line","default":"Made slowly, worn for years"},
+    {"id":"kicker","type":"string","label":"Small words above (empty hides them)","default":"Since 1962"},
+    {"id":"font","type":"enum","label":"Font","default":"Cormorant Garamond","options":["Cormorant Garamond","Playfair Display","Fraunces","DM Serif Display","Inter"]},
+    {"id":"ink","type":"color","label":"Colour of the words","default":"#f7f1e6"},
+    {"id":"accent","type":"color","label":"Colour of the rule","default":"#c9a46a"},
+    {"id":"ground","type":"color","label":"Ground when there is no plate","default":"#2c2621"},
+    {"id":"place","type":"enum","label":"Where the words sit","default":"middle","options":["top","middle","bottom"]},
+    {"id":"align","type":"enum","label":"Alignment","default":"center","options":["left","center"]},
+    {"id":"rule","type":"boolean","label":"Thin rule under the line","default":true},
+    {"id":"scrim","type":"number","label":"Scrim strength (0 to 0.8)","default":0.45,"min":0,"max":0.8},
+    {"id":"at","type":"number","label":"When the words start (s)","default":0.3,"min":0,"max":4},
+    {"id":"seconds","type":"number","label":"How long the move takes (s)","default":1.8,"min":1,"max":4}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Editorial Line</title>
+  </head>
+  <body>
+    <template>
+      <div id="root" data-composition-id="ad-editorial-line" data-duration="4" data-fps="30">
+        <style>
+          #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
+            --ael-ground: #2c2621; --ael-ink: #f7f1e6; --ael-accent: #c9a46a; --ael-open: 1;
+            --ael-scrim-rgb: 0, 0, 0; --ael-scrim-a: 0.45; background: var(--ael-ground); }
+          #root *, #root *::before, #root *::after { box-sizing: border-box; }
+          .ael-plate, .ael-slot, .ael-scrim { position: absolute; inset: 0; }
+          .ael-slot > img, .ael-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .ael-default { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 68%, color-mix(in srgb, var(--ael-ground) 80%, #000) 68.2% 100%),
+              linear-gradient(180deg, color-mix(in srgb, var(--ael-ground) 70%, #fff) 0%, var(--ael-ground) 68%); }
+          .ael-scrim[data-place="top"] { background: linear-gradient(180deg, rgba(var(--ael-scrim-rgb), var(--ael-scrim-a)) 0%, rgba(var(--ael-scrim-rgb), 0) 58%); }
+          .ael-scrim[data-place="middle"] { background: radial-gradient(75% 48% at 50% 50%, rgba(var(--ael-scrim-rgb), var(--ael-scrim-a)) 0%, rgba(var(--ael-scrim-rgb), 0) 100%); }
+          .ael-scrim[data-place="bottom"] { background: linear-gradient(0deg, rgba(var(--ael-scrim-rgb), var(--ael-scrim-a)) 0%, rgba(var(--ael-scrim-rgb), 0) 58%); }
+          .ael-scrim[data-align="left"][data-place="middle"] { background: linear-gradient(90deg, rgba(var(--ael-scrim-rgb), var(--ael-scrim-a)) 0%, rgba(var(--ael-scrim-rgb), 0) 75%); }
+          .ael-block { position: absolute; left: 10cqw; right: 10cqw; text-align: center; color: var(--ael-ink); }
+          .ael-block[data-align="left"] { text-align: left; }
+          .ael-block[data-place="top"] { top: 12cqh; }
+          .ael-block[data-place="middle"] { top: 50%; transform: translateY(-50%); }
+          .ael-block[data-place="bottom"] { bottom: 12cqh; }
+          .ael-set { display: inline-block; max-width: 80cqw; }
+          .ael-kmask { display: block; overflow: hidden; padding: 0.1em 0 0.15em; margin-bottom: 1.6cqmin; }
+          .ael-kicker { display: inline-block; font-size: 3.6cqmin; letter-spacing: 0.24em; text-transform: uppercase; font-weight: 500; }
+          .ael-line { display: block; font-size: 7.6cqmin; line-height: 1.12; font-weight: 500;
+            letter-spacing: calc((0.02 + 0.43 * var(--ael-open)) * 1em); }
+          .ael-line.ael-measure { letter-spacing: 0.02em !important; text-wrap: balance; }
+          .ael-row { display: block; white-space: nowrap; }
+          .ael-m { display: inline-block; overflow: hidden; vertical-align: top; padding: 0.06em 0 0.16em; margin-bottom: -0.1em; }
+          .ael-w { display: inline-block; }
+          .ael-rule { display: block; width: 100%; height: max(2px, 0.28cqmin); margin-top: 2.6cqmin; background: var(--ael-accent); transform-origin: 50% 50%; }
+          .ael-block[data-align="left"] .ael-rule { transform-origin: 0% 50%; }
+          .ael-f1 { font-family: "Cormorant Garamond", serif; } .ael-f2 { font-family: "Playfair Display", serif; }
+          .ael-f3 { font-family: "Fraunces", serif; } .ael-f4 { font-family: "DM Serif Display", serif; }
+          .ael-f5 { font-family: "Inter", sans-serif; }
+        </style>
+        <div class="ael-plate">
+          <div class="ael-slot" data-slot="plate">
+            <div class="ael-default"></div>
+          </div>
+        </div>
+        <div class="ael-scrim" data-place="middle" data-align="center"></div>
+        <div class="ael-block ael-f1" data-place="middle" data-align="center">
+          <div class="ael-set">
+            <span class="ael-kmask"><span class="ael-kicker"></span></span>
+            <span class="ael-line"></span>
+            <span class="ael-rule"></span>
+          </div>
+        </div>
+        <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+        <script>
+          (function () {
+            "use strict";
+            var ID = "ad-editorial-line";
+            var root = document.getElementById("root");
+            var V = window.__hyperframes && window.__hyperframes.getVariables ? window.__hyperframes.getVariables() : {};
+            function num(v, d, lo, hi) { var n = Number(v); n = isFinite(n) && v !== "" && v !== null && v !== undefined ? n : d; return Math.max(lo, Math.min(hi, n)); }
+            function colour(v, d) { v = String(v == null ? "" : v).trim(); return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : d; }
+            function pick(v, list, d) { return list.indexOf(v) >= 0 ? v : d; }
+            function words(v, d) { return v === undefined || v === null ? d : String(v).replace(/\s+/g, " ").trim(); }
+            function lum(hex) {
+              var h = hex.slice(1); if (h.length < 6) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+              return (0.2126 * parseInt(h.slice(0, 2), 16) + 0.7152 * parseInt(h.slice(2, 4), 16) + 0.0722 * parseInt(h.slice(4, 6), 16)) / 255;
+            }
+            var FONTS = ["Cormorant Garamond", "Playfair Display", "Fraunces", "DM Serif Display", "Inter"];
+            var line = words(V.line, "Made slowly, worn for years") || "Made slowly, worn for years";
+            var kicker = words(V.kicker, "Since 1962");
+            var font = pick(V.font, FONTS, "Cormorant Garamond");
+            var ink = colour(V.ink, "#f7f1e6");
+            var place = pick(V.place, ["top", "middle", "bottom"], "middle");
+            var align = pick(V.align, ["left", "center"], "center");
+            var showRule = !(V.rule === false || V.rule === "false");
+            var at = num(V.at, 0.3, 0, 4);
+            var S = num(V.seconds, 1.8, 1, 4);
+            root.style.setProperty("--ael-ground", colour(V.ground, "#2c2621"));
+            root.style.setProperty("--ael-ink", ink);
+            root.style.setProperty("--ael-accent", colour(V.accent, "#c9a46a"));
+            root.style.setProperty("--ael-scrim-a", String(num(V.scrim, 0.45, 0, 0.8)));
+            root.style.setProperty("--ael-scrim-rgb", lum(ink) > 0.5 ? "0, 0, 0" : "255, 255, 255");
+
+            var block = root.querySelector(".ael-block");
+            var scrim = root.querySelector(".ael-scrim");
+            block.setAttribute("data-place", place); block.setAttribute("data-align", align);
+            scrim.setAttribute("data-place", place); scrim.setAttribute("data-align", align);
+            block.style.fontFamily = '"' + font + '", ' + (font === "Inter" ? "sans-serif" : "serif");
+
+            var kmask = root.querySelector(".ael-kmask");
+            var kEl = root.querySelector(".ael-kicker");
+            if (kicker) kEl.textContent = kicker; else kmask.style.display = "none";
+            var rule = root.querySelector(".ael-rule");
+            if (!showRule) rule.style.display = "none";
+
+            // each word in its own mask; the spaces between them take the tracking too
+            var lineEl = root.querySelector(".ael-line");
+            var list = line.split(" "), wEls = [], mEls = [];
+            for (var i = 0; i < list.length; i++) {
+              var m = document.createElement("span"); m.className = "ael-m";
+              var w = document.createElement("span"); w.className = "ael-w"; w.textContent = list[i];
+              m.appendChild(w); mEls.push(m); wEls.push(w);
+            }
+
+            // Rows fixed from the start: the words are laid out once at the set tracking (0.02em, balanced rows), each
+            // row is then kept on one line (nowrap) while the tracking closes, so a word never changes rows. The opening
+            // tracking is narrowed (one value for every row) when the widest row would not fit the block at 0.45em.
+            // Laid out again when the fonts arrive (it only reads the DOM, so seeking stays exact).
+            function layout() {
+              while (lineEl.firstChild) lineEl.removeChild(lineEl.firstChild);
+              lineEl.classList.add("ael-measure");
+              for (var j = 0; j < mEls.length; j++) {
+                if (j > 0) lineEl.appendChild(document.createTextNode(" "));
+                lineEl.appendChild(mEls[j]);
+              }
+              var rows = [], top = null;
+              for (j = 0; j < mEls.length; j++) {
+                var t = Math.round(mEls[j].offsetTop);
+                if (top === null || Math.abs(t - top) > 2) { rows.push([]); top = t; }
+                rows[rows.length - 1].push(mEls[j]);
+              }
+              var avail = block.clientWidth * 0.98, fpx = parseFloat(getComputedStyle(lineEl).fontSize) || 1, open = 0.43;
+              for (j = 0; j < rows.length; j++) {
+                var r = rows[j], first = r[0].getBoundingClientRect(), last = r[r.length - 1].getBoundingClientRect();
+                var chars = 0;
+                for (var q = 0; q < r.length; q++) chars += r[q].textContent.length + (q > 0 ? 1 : 0);
+                var room = (avail - (last.right - first.left)) / (fpx * Math.max(1, chars));
+                open = Math.min(open, Math.max(0, room));
+              }
+              while (lineEl.firstChild) lineEl.removeChild(lineEl.firstChild);
+              for (j = 0; j < rows.length; j++) {
+                var row = document.createElement("span"); row.className = "ael-row";
+                for (q = 0; q < rows[j].length; q++) {
+                  if (q > 0) row.appendChild(document.createTextNode(" "));
+                  row.appendChild(rows[j][q]);
+                }
+                lineEl.appendChild(row);
+              }
+              lineEl.style.letterSpacing = "calc((0.02 + " + open.toFixed(4) + " * var(--ael-open)) * 1em)";
+              lineEl.classList.remove("ael-measure");
+            }
+            layout();
+            if (document.fonts) {
+              if (document.fonts.ready) document.fonts.ready.then(layout);
+              if (document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", layout);
+            }
+
+            var D = Math.max(0.5, parseFloat(root.getAttribute("data-duration")) || 4);
+            var IN = at + S;
+            var k = D < IN ? D / IN : 1;   // a short mount: the whole move shrinks to fit, never cut
+            var AT = at * k, L = S * k, END = IN * k;
+            var spread = 0.3 * L, each = wEls.length > 1 ? spread / (wEls.length - 1) : 0;
+
+            var tl = gsap.timeline({ paused: true });
+            if (kicker) tl.fromTo(kEl, { yPercent: 115 }, { yPercent: 0, duration: 0.45 * L, ease: "power3.out", immediateRender: true }, AT);
+            tl.fromTo(root, { "--ael-open": 1 }, { "--ael-open": 0, duration: 0.9 * L, ease: "expo.out", immediateRender: true }, AT + 0.1 * L);
+            tl.fromTo(wEls, { yPercent: 118 }, { yPercent: 0, duration: 0.55 * L, ease: "power3.out", stagger: each, immediateRender: true }, AT + 0.1 * L);
+            if (showRule) tl.fromTo(rule, { scaleX: 0 }, { scaleX: 1, duration: 0.5 * L, ease: "power3.out", immediateRender: true }, AT + 0.5 * L);
+            if (D > END) tl.to({}, { duration: D - END }, END);   // HOLD: still to the end
+            window.__timelines = window.__timelines || {};
+            window.__timelines[ID] = tl;
+          })();
+        </script>
+      </div>
+    </template>
+  </body>
+</html>

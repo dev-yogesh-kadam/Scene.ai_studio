@@ -81,10 +81,14 @@ def runs_without_approve(prefs, kinds):
     return prefs["permission"] == "all" or (prefs["permission"] == "videos" and "video" not in kinds)
 
 
+LIBRARY_SIZES = ("compact", "normal", "large")
+
+
 def studio(db, user_id):
     """{"workflows": {kind: workflow id}, "kind": the kind Create shows, "project": id or None, "skills": [ids, newest
     first], "seen": the one-time tips already shown, "hover_play": frames on the canvas play when the pointer rests on
-    them (on unless turned off)}."""
+    them (on unless turned off), "library_size": the Library's card size (compact, normal or large; normal unless
+    chosen)}."""
     kept = _read(db, STUDIO_KEY.format(int(user_id)))
     project = kept.get("project")
     return {"workflows": kept.get("workflows") if isinstance(kept.get("workflows"), dict) else {},
@@ -92,7 +96,8 @@ def studio(db, user_id):
             "project": project if isinstance(project, int) and not isinstance(project, bool) else None,
             "skills": kept.get("skills") if isinstance(kept.get("skills"), list) else [],
             "seen": kept.get("seen") if isinstance(kept.get("seen"), list) else [],
-            "hover_play": kept.get("hover_play") if isinstance(kept.get("hover_play"), bool) else True}
+            "hover_play": kept.get("hover_play") if isinstance(kept.get("hover_play"), bool) else True,
+            "library_size": kept.get("library_size") if kept.get("library_size") in LIBRARY_SIZES else "normal"}
 
 
 def set_studio(db, user_id, body):
@@ -119,6 +124,10 @@ def set_studio(db, user_id, body):
         if not isinstance(body["hover_play"], bool):
             raise ValueError("Playing frames on hover is on or off.")
         kept["hover_play"] = body["hover_play"]
+    if "library_size" in body:
+        if body["library_size"] not in LIBRARY_SIZES:
+            raise ValueError("The Library's cards are compact, normal or large.")
+        kept["library_size"] = body["library_size"]
     if "seen" in body:   # the one-time tips the user has seen (the canvas's first tip): added to, never taken from
         seen = body["seen"]
         if not isinstance(seen, list) or not all(isinstance(s, str) and NAME.match(s) for s in seen):

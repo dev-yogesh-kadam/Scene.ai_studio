@@ -59,4 +59,4 @@ is and what the frame can hold. Decide it from the brief (the platform) and keep
 - Captions at the very bottom of a 9:16 frame, under the platform's buttons.
 - A 90-second piece for TikTok with the idea at second 40.
 
-See also: `social-hooks`, `pacing`, `skills/social-video.md`.
+See also: `social-hooks`, `pacing`, `skills/reel.md`.

@@ -1,6 +1,7 @@
 """Shared memory: NeuralCore the agent plans with, the descriptions its model writes, the uploads and notes it
 keeps, and the skills it is given."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
 import json
 
 from conftest import a_job
@@ -111,14 +112,14 @@ def test_the_agent_puts_a_saved_asset_it_knows_by_name_into_a_slot(client, monke
                      {"item": harbour, "asset": 0, "slot": "ref_4"}]}]}   # a picture of the project, not attached
 
     monkeypatch.setattr(client.app.state.agent, "ask", fake_ask)
-    plan = client.post("/api/agent/plan", json={"instruction": "/short-film a short film: Meera walks home in the rain", "project_id": film(client)}).json()
+    plan = client.post("/api/agent/plan", json={"instruction": "/reel a short film: Meera walks home in the rain", "project_id": film(client)}).json()
     step = plan["steps"][0]
     assert [(u.get("asset"), u["id"], u["name"], u["slot"]) for u in step["uses"]] == [
         (meera, 0, "Meera", "ref_1"), (None, harbour, "Harbour", "ref_4")]
     # The model was given the book, with the user's note, and the skill for a film.
     assert '"name": "Meera"' in asked["message"] and "Use her for every shot of the girl." in asked["message"]
     assert '"asset": %d' % cafe in asked["message"] and "A harbour at dawn." in asked["message"]
-    assert "skill short-film" in asked["message"]
+    assert "skill reel" in asked["message"] + asked["system"]   # Task 37A (a header skill goes in the system prompt): short-film is gone; Reel is a Studio skill
     assert "NeuralCore (the project's memory)" in asked["system"]
 
     # On Approve the browser sends the saved asset by its id, which the job takes as it is.
@@ -142,11 +143,11 @@ def test_an_asset_saved_from_the_library_keeps_what_the_model_saw_and_notes_can_
 
 
 def test_only_the_user_picks_a_skill_and_a_video_gets_the_default(tmp_path):
-    # a message's words never pick a skill: only the ones the user chose are given, in their order; the one exception is
-    # the director, which comes on its own (marked "auto") for multi-shot story work (skills.wants_directing)
-    assert [(s["id"], s.get("auto")) for s in skills.pick("a short film: a girl finds a stray dog in the rain")] == [("shot-planner", True)]
+    # a message's words never pick a skill: only the ones the user chose are given, in their order. Task 37A: Studio's
+    # shot-planner has no "auto: story": Script to Video loads it at its stage 5, so nothing comes on its own
+    assert skills.pick("a short film: a girl finds a stray dog in the rain") == []
     assert skills.pick("make a 20 second Reel ad for our coffee product") == []
-    assert [s["id"] for s in skills.pick("x", force=["product-ad", "no-such-skill", "product-ad"])] == ["product-ad"]
+    assert [s["id"] for s in skills.pick("x", force=["product-ad", "no-such-skill", "ad-film"])] == ["ad-film"]
     # a message asking for a video is one for the default skill; an edit of a video already there is not
     assert skills.DEFAULT == "story-to-screen" and skills.find(skills.DEFAULT)
     for said in ("make a video from this script and audio", "turn my script into a film", "create a 30 second reel for my cafe",
@@ -175,14 +176,13 @@ def test_only_the_user_picks_a_skill_and_a_video_gets_the_default(tmp_path):
     assert skills.wants_video("@1 @2 make a video of these renders")
     # A short follow-up is about the same work as the message before it.
     assert skills.wants_video("yes, portrait", [{"instruction": "make a video of my dog"}])
-    # Every skill that ships can be read and has words the user can name it by.
+    # Every skill that ships can be read (Task 37A: Studio's own skills; words no longer pick one).
     shipped = skills.load()
-    assert {s["id"] for s in shipped} >= {"short-film", "product-ad", "character-sheet", "social-video"}
-    # (a skill an admin adds may have no trigger words: it then runs only when named with /command)
-    assert all(s["text"] and s["words"].pattern != "(?!)" for s in shipped if s["id"] in ("short-film", "product-ad", "character-sheet", "social-video"))
+    assert {s["id"] for s in shipped} >= {"story-to-screen", "ad-film", "reel", "image-set", "motion-graphics"}
+    assert all(s["text"] for s in shipped)
     # A skill whose words can't be read is left out.
-    (tmp_path / "broken.md").write_text("id: broken\nwords: (unclosed\n---\nText.", encoding="utf-8")
-    (tmp_path / "fine.md").write_text("id: fine\ntitle: Fine\nwords: \\bfine\\b\n---\nDo it well.", encoding="utf-8")
+    (tmp_path / "broken.md").write_text("id: broken\nowner: Scene.ai Studio\nwords: (unclosed\n---\nText.", encoding="utf-8")
+    (tmp_path / "fine.md").write_text("id: fine\nowner: Scene.ai Studio\ntitle: Fine\nwords: \\bfine\\b\n---\nDo it well.", encoding="utf-8")
     assert [s["id"] for s in skills.load(tmp_path)] == ["fine"]
     assert "Fine (skill fine v1):\nDo it well." == skills.guide(skills.pick("a fine thing", folder=tmp_path, force=["fine"]))
 
@@ -206,7 +206,7 @@ def test_a_file_dropped_into_a_job_is_kept_once_as_an_upload_of_its_project(clie
     # A deleted project takes its NeuralCore with it: nothing is left outside a project.
     second = client.post("/api/jobs", data={"settings": json.dumps(settings)}, files={"ref:ref_1": ("cafe.png", PNG + b"cafe", "image/png")})
     assert second.status_code == 200
-    client.delete("/api/projects/%d" % project)
+    delete_for_good(client, project)
     assert client.get("/api/kit").json()["entries"] == [] and not client.app.state.db.one("SELECT 1 FROM assets")
     assert client.get("/api/kit/%d/file" % upload_id).status_code == 404
 

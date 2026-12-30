@@ -2,9 +2,10 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router';
 import { api } from '../common/api';
 import type { Section } from './sectionList';
-import { useConsole } from './sections/shared/context';
+import { useConsole } from './sections/shared/consoleContext';
 import { classesOf } from '../common/cx';
 import css0 from '../common/components/Shared.module.css';
 import css1 from '../common/components/Shared2.module.css';
@@ -19,12 +20,20 @@ type Result = { kind: string; label: string; note?: string; run: () => void };
 type Found = {
   users: { name: string; email: string; role: string; disabled?: boolean | number }[];
   jobs: { name: string; user_name: string; status: string }[];
-  projects: { name: string; user_name: string; parent_id?: number | null }[];
+  projects: {
+    name: string;
+    user_name: string;
+    parent_id?: number | null;
+    top: number;
+    org_ref?: string | null;
+    deleted?: boolean;
+  }[];
   workflows: { id: string; title: string }[];
 };
 
 export function Palette({ mine, onClose }: { mine: Section[]; onClose: () => void }) {
   const { go } = useConsole();
+  const navigate = useNavigate();
   const [text, setText] = useState('');
   const [items, setItems] = useState<Result[]>([]);
   const [at, setAt] = useState(0);
@@ -84,15 +93,30 @@ export function Palette({ mine, onClose }: { mine: Section[]; onClose: () => voi
           note: `${j.user_name} · ${j.status}`,
           run: () => go('jobs', { q: j.name, status: '', offset: 0 }),
         })),
-      ...found.projects.map((p) => ({
-        kind: p.parent_id ? 'Module' : 'Project',
-        label: p.name,
-        note: p.user_name,
-        run: () => go('projects', { q: p.name }),
-      })),
+      // a project opens its jobs (Task 35A: the Projects section went; Studio shows its admin every project)
+      ...found.projects
+        .filter(() => can('jobs'))
+        .map((p) => ({
+          kind: p.parent_id ? 'Module' : 'Project',
+          label: p.name,
+          note: p.user_name + (p.deleted ? ' · in Recently deleted' : '') + ' · its jobs',
+          run: () =>
+            go('jobs', {
+              org: p.org_ref || 'none',
+              project: p.org_ref ? String(p.top) : '',
+              status: '',
+              q: '',
+              offset: 0,
+            }),
+        })),
       ...found.workflows
         .filter(() => can('workflows'))
-        .map((w) => ({ kind: 'Model', label: w.title, note: w.id, run: () => go('workflows', { show: '' }) })),
+        .map((w) => ({
+          kind: 'Model',
+          label: w.title,
+          note: w.id,
+          run: () => void navigate('/workflows/' + encodeURIComponent(w.id)),
+        })),
     ]);
   };
 

@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClaudeOnThisPC } from './ClaudeConnection';
+import { MemoryRouter } from 'react-router';
 import { ProvidersPart } from './Providers';
 import { signInWords, usageWords, type ClaudeStatus } from './claude';
 import { type ProvidersData } from './providerWords';
@@ -163,7 +164,9 @@ describe('Claude on this PC', () => {
     expect(screen.queryByRole('button', { name: 'Check' })).not.toBeInTheDocument();
   });
 
-  it('in the Providers: the list of Claude accounts in place of The agent uses and the one card, and not in Add key', async () => {
+  // Task 35A: the Claude accounts are on the Claude page of APIs & servers (/endpoints/claude, Servers.tsx); the list
+  // of providers shows no Claude provider's card of its own.
+  it('in the Providers: no Claude provider card, no The agent uses, and not in Add key', async () => {
     const user = userEvent.setup();
     vi.stubGlobal(
       'fetch',
@@ -174,8 +177,13 @@ describe('Claude on this PC', () => {
         return new Response(JSON.stringify(said), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }),
     );
-    render(<ProvidersPart data={DATA} claude={SIGNED_IN} refresh={async () => undefined} />);
-    expect(await screen.findByTestId('claude-accounts')).toBeInTheDocument();
+    render(
+      <MemoryRouter>
+        <ProvidersPart data={DATA} claude={SIGNED_IN} refresh={async () => undefined} />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId('what-makes-what')).toBeInTheDocument();
+    for (const p of DATA.providers) expect(screen.queryByTestId(`tile-${p.id}`)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('The agent uses')).not.toBeInTheDocument();
     expect(screen.queryByTestId('claude-on-this-pc')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add key' }));

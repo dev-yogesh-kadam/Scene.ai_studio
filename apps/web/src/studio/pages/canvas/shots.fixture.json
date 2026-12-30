@@ -1,0 +1,250 @@
+{
+  "about": "Task 57: the shots (stacks) of one canvas, read by both arrange.ts (shots.test.ts) and approval.shot_key (backend/tests/test_approval.py). groups: the items drawn as one stack; every other item is a shot of its own. winners: of two approved takes of one shot (its stack changed after the approvals) the latest approved counts, on both sides.",
+  "items": [
+    {
+      "id": 1,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 1
+      }
+    },
+    {
+      "id": 2,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 1
+      }
+    },
+    {
+      "id": 3,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 1
+      }
+    },
+    {
+      "id": 4,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 2,
+        "board": "Outputs"
+      }
+    },
+    {
+      "id": 5,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 2,
+        "board": "Outputs"
+      }
+    },
+    {
+      "id": 6,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 2
+      }
+    },
+    {
+      "id": 7,
+      "workflow": "image/x",
+      "kind": "image",
+      "settings": {
+        "shot_number": 1
+      }
+    },
+    {
+      "id": 8,
+      "workflow": "image/x",
+      "kind": "image",
+      "settings": {
+        "board": "Characters"
+      }
+    },
+    {
+      "id": 9,
+      "workflow": "image/x",
+      "kind": "image",
+      "settings": {
+        "board": "Characters",
+        "shot_number": 3
+      }
+    },
+    {
+      "id": 10,
+      "workflow": "edit/film",
+      "kind": "video",
+      "settings": {}
+    },
+    {
+      "id": 11,
+      "workflow": "edit/film",
+      "kind": "video",
+      "settings": {}
+    },
+    {
+      "id": 12,
+      "workflow": "edit/assemble",
+      "kind": "video",
+      "settings": {
+        "board": "Outputs"
+      }
+    },
+    {
+      "id": 13,
+      "workflow": "edit/assemble",
+      "kind": "video",
+      "settings": {
+        "board": "Outputs"
+      }
+    },
+    {
+      "id": 14,
+      "workflow": "image/x",
+      "kind": "image",
+      "settings": {}
+    },
+    {
+      "id": 15,
+      "workflow": "upload/file",
+      "kind": "audio",
+      "settings": {}
+    },
+    {
+      "id": 16,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "board": "Outputs"
+      }
+    },
+    {
+      "id": 17,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "board": "Outputs"
+      }
+    },
+    {
+      "id": 18,
+      "workflow": "image/x",
+      "kind": "image",
+      "settings": {
+        "board": "Props"
+      }
+    },
+    {
+      "id": 19,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": "4"
+      }
+    },
+    {
+      "id": 20,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": "4"
+      }
+    },
+    {
+      "id": 21,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 5
+      },
+      "approval": "approved",
+      "approval_at": 200
+    },
+    {
+      "id": 22,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 5
+      },
+      "approval": "approved",
+      "approval_at": 100
+    },
+    {
+      "id": 23,
+      "workflow": "video/x",
+      "kind": "video",
+      "settings": {
+        "shot_number": 5
+      }
+    }
+  ],
+  "boards": [
+    {
+      "name": "Outputs",
+      "stacks": [
+        {
+          "group": "shot:a",
+          "items": [5, 4]
+        },
+        {
+          "group": "x",
+          "items": [17, 16]
+        },
+        {
+          "group": "cut",
+          "items": [13, 12]
+        }
+      ]
+    },
+    {
+      "name": "Characters",
+      "stacks": [
+        {
+          "group": "hero",
+          "items": [9, 8]
+        }
+      ]
+    },
+    {
+      "name": "Final video",
+      "stacks": [
+        {
+          "group": "final",
+          "items": [11, 10]
+        }
+      ]
+    },
+    {
+      "name": "Props",
+      "stacks": [
+        {
+          "group": "lamp",
+          "items": [18]
+        }
+      ]
+    }
+  ],
+  "entries": [7],
+  "groups": [
+    [1, 2, 3],
+    [4, 5],
+    [8, 9],
+    [10, 11],
+    [12, 13],
+    [16, 17],
+    [21, 22, 23]
+  ],
+  "winners": [
+    {
+      "shot": [21, 22, 23],
+      "winner": 21
+    }
+  ]
+}

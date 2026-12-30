@@ -1,6 +1,8 @@
 id: html-scenes
 title: HTML scenes — motion graphics you design, drawn by HyperFrames
 version: 5
+owner: Scene.ai Studio
+mark: SAI-GH-9R4C
 desc: Load before writing a page for the render_html tool: the page rules, fonts, media, and how to make titles, lower thirds, captions, stat cards and end cards look designed.
 words: (?!)
 guide: true

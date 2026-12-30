@@ -25,7 +25,7 @@ def studio(client, tmp_path, monkeypatch):
     the test's own with one studio skill."""
     folder = tmp_path / "skills"
     folder.mkdir()
-    (folder / "plain.md").write_text("id: plain\ntitle: Plain\n---\nDo plain things.", encoding="utf-8")
+    (folder / "plain.md").write_text("id: plain\nowner: Scene.ai Studio\ntitle: Plain\n---\nDo plain things.", encoding="utf-8")
     monkeypatch.setattr(skills, "FOLDER", folder)
     client.post("/api/auth/register", json=ADA)
     desk = console(client, ADA)
@@ -87,7 +87,7 @@ def test_an_admin_publishes_what_they_read_and_everyone_gets_it(studio, monkeypa
                             json={"revision": 1, "id": "bob-reel", "title": "Bob's reel"}).json()
     assert answer["published"] == {"id": "bob-reel", "title": "Bob's reel", "version": "1"}
     header, _ = skills.parse((s["folder"] / "bob-reel.md").read_text(encoding="utf-8"))
-    assert header.get("words") == "" and not {"next", "craft", "auto", "guide"} & set(header)   # nothing beyond its steps
+    assert header.get("owner") == "Scene.ai Studio" and not header.get("words") and not {"next", "craft", "auto", "guide"} & set(header)   # nothing beyond its steps
     # the owner: published, and one entry in the picker (the studio's), though /my-reel still works for them
     own = mine(s["bob"])[0]
     assert own["status"] == "published" and own["published_id"] == "bob-reel" and own["in_picker"] is False

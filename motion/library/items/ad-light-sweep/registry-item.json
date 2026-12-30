@@ -1,0 +1,28 @@
+{
+  "name": "ad-light-sweep",
+  "type": "hyperframes:component",
+  "title": "Light Sweep",
+  "description": "Product reveal: the product picture stands underexposed on the film's own plate, one band of light crosses its shape, the key light comes up and the product settles and holds. Slots: plate (a shot or a picture), product (a cut-out picture).",
+  "tags": ["ad", "product", "reveal", "light", "sweep", "hero", "packshot", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["product reveal"],
+  "fits": ["drinks", "beauty", "tech", "food", "fashion", "jewellery", "automotive"],
+  "needs": ["a product picture", "a video plate"],
+  "seconds": [2.5, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "light", "type": "color", "label": "Colour of the light", "default": "#fff1d6"},
+    {"id": "ground", "type": "color", "label": "Ground when there is no plate", "default": "#3a2f27"},
+    {"id": "place", "type": "enum", "label": "Where the product stands", "default": "center", "options": ["center", "left", "right"]},
+    {"id": "size", "type": "number", "label": "Product height (% of the frame)", "default": 68, "min": 30, "max": 90},
+    {"id": "angle", "type": "number", "label": "Angle of the light (degrees)", "default": 112, "min": 60, "max": 160},
+    {"id": "dark", "type": "number", "label": "How dark before the light (0 to 0.9)", "default": 0.6, "min": 0, "max": 0.9},
+    {"id": "sweep_at", "type": "number", "label": "When the light starts (s)", "default": 0.4, "min": 0, "max": 6},
+    {"id": "sweep_seconds", "type": "number", "label": "How long the light takes to cross (s)", "default": 1.4, "min": 0.6, "max": 3},
+    {"id": "shadow", "type": "boolean", "label": "Contact shadow under the product", "default": true}
+  ],
+  "files": [
+    {"path": "ad-light-sweep.html", "target": "compositions/ad/ad-light-sweep.html", "type": "hyperframes:composition"}
+  ]
+}

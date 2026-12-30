@@ -106,7 +106,14 @@ export default function ExportDialog({ id, name, close }: { id: number; name: st
   }, [id, format, size, fps]);
   const cancel = useCallback(async () => {
     if (!job) return;
-    await api('/api/jobs/' + job, { method: 'DELETE' }).catch(() => {});
+    setError('');
+    try {
+      await api('/api/jobs/' + job, { method: 'DELETE' });
+    } catch (e) {
+      // Task 42: a cancel that did not reach the studio never looks done; the export goes on and says so
+      setError(`Not stopped: ${((e as Error).message || 'the studio did not answer').replace(/\.$/, '')}. Try again.`);
+      return;
+    }
     setJob(null);
     setProgress(undefined);
   }, [job]);

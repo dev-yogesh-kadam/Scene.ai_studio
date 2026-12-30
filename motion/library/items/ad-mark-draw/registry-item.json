@@ -1,0 +1,30 @@
+{
+  "name": "ad-mark-draw",
+  "type": "hyperframes:component",
+  "title": "Mark Draw",
+  "description": "Logo: a mark given as SVG path data is drawn as one line, then its fill rises inside the line and the optional name rises under it, and it holds. Slots: plate (a shot or a picture). The mark itself is the variable mark (path data) with its viewbox.",
+  "tags": ["ad", "logo", "mark", "symbol", "draw", "line", "stroke", "svg", "end card", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["logo"],
+  "fits": ["any"],
+  "needs": ["a logo as SVG path data", "words", "a video plate"],
+  "seconds": [2.5, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "mark", "type": "string", "label": "The mark as SVG path data (up to 2000 characters)", "default": "M50 8a42 42 0 1 1 0 84a42 42 0 1 1 0-84z M50 24c-15 11-19 32 0 52c19-20 15-41 0-52z"},
+    {"id": "viewbox", "type": "string", "label": "The mark viewBox (four numbers)", "default": "0 0 100 100"},
+    {"id": "stroke", "type": "number", "label": "Line width (% of the mark size)", "default": 2.4, "min": 0.5, "max": 8},
+    {"id": "ink", "type": "color", "label": "Colour of the line and the name", "default": "#f2efe8"},
+    {"id": "accent", "type": "color", "label": "Colour of the fill", "default": "#d9673f"},
+    {"id": "ground", "type": "color", "label": "Ground when there is no plate", "default": "#1b1d22"},
+    {"id": "fill_after", "type": "boolean", "label": "Fill the mark after the line is drawn", "default": true},
+    {"id": "name", "type": "string", "label": "Words under the mark (blank hides them)", "default": "AUREL"},
+    {"id": "font", "type": "enum", "label": "Typeface of the words", "default": "Montserrat", "options": ["Montserrat", "Inter", "Space Grotesk", "Fraunces", "Cormorant Garamond", "Syne"]},
+    {"id": "draw_at", "type": "number", "label": "When the line starts (s)", "default": 0.2, "min": 0, "max": 4},
+    {"id": "draw_seconds", "type": "number", "label": "How long the line takes (s)", "default": 1.6, "min": 0.6, "max": 4}
+  ],
+  "files": [
+    {"path": "ad-mark-draw.html", "target": "compositions/ad/ad-mark-draw.html", "type": "hyperframes:composition"}
+  ]
+}

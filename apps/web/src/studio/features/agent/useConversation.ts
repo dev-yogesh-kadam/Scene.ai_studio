@@ -1,23 +1,27 @@
 // One conversation for a tab of the panel: made once, loaded from its board, kept current with the live connection
 // (the jobs and the balance), and drawn again whenever it changes.
 
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { agentStatus } from '@scene/shared/api/agent';
 import { getBoard } from '@scene/shared/api/canvas';
 import type { Item } from '../../../common/media/item';
+import { saveBeforeSignOut } from '../../idle';
 import { userPrefs } from '../../userPrefs';
-import { JOBS, useJobs } from '../../live';
+import { JOBS, LIBRARY_CHANGED, useJobs } from '../../live';
 import { useSession } from '../../session';
 import { followPlans } from './actions';
+import { followStops } from './stop';
 import { AgentChat, type FocusHow } from './chat';
-import { carryOn, collectResults, reviewFinished } from './checks';
+import { carryOn, collectResults, freshVerdicts } from './checks';
 import { spentBy } from './shots';
 import type { Job, Run, Spent } from './types';
 import { rejoin } from './turns';
 import { sendMessage } from './useAgentStream';
 import { usePlanProgress } from './usePlanProgress';
 import { claudeLabel, offeredModel } from './claudeModels';
+import { loadCatalog } from '../jobs/jobForm';
+import { livePins, pinTabs } from './pins';
 import { usePayerRef, useStanding, type Standing } from '../credits/credits';
 
 /** What I may spend in the organization that pays here (Task 5: never my own credits): its balance, within what is
@@ -39,6 +43,9 @@ export type ConversationProps = {
   locate: (id: number) => { shot: string; take: number } | null;
   onUploaded: () => void;
 };
+
+const DAY = 24 * 3600 * 1000;
+const VERDICT_DEBOUNCE = 2000; // ms: the library changes in bursts; its verdicts are looked for once after
 
 type Saved = { runs?: Run[]; direction?: string; folded?: number; workflows?: unknown[]; rev?: number };
 
@@ -69,7 +76,9 @@ async function load(chat: AgentChat) {
   chat.chatWorkflows = Array.isArray(data.workflows)
     ? data.workflows.filter((w): w is string => typeof w === 'string')
     : [];
+  dropLockedPins(chat);
   followPlans(chat);
+  followStops(chat); // a Stop's summary still open: read again (corrected) once after a refresh
   chat.env.onSaved({ spent: spentBy(chat.runs, chat.jobs), updated: null }); // what it spent, without counting as use
   for (const run of chat.runs) {
     run.ui = run.ui || {};
@@ -77,10 +86,8 @@ async function load(chat: AgentChat) {
       // nothing is under way after a reload
       step.waiting = false;
       step.rendering = false;
-      step.reviewing = false;
       step.updating = false;
       step.editing = false;
-      if (step.take2) step.take2.reviewing = false;
     }
   }
   chat.env.onJobs(chat.startedJobs());
@@ -126,6 +133,24 @@ async function loadStatus(chat: AgentChat) {
   chat.changed();
 }
 
+/** Task 34: a pin to a model that isn't offered, or is locked now (a paid model of an organization on ComfyUI models
+ *  only), is dropped when the chat loads, so "N chosen for this chat" never counts it. Only here, in this page: the
+ *  next save keeps it so (the server leaves such a pin out anyway). */
+function dropLockedPins(chat: AgentChat) {
+  const had = chat.chatWorkflows;
+  if (!had.length) return;
+  loadCatalog(chat.env.project() || null).then(
+    (list) => {
+      if (chat.chatWorkflows !== had) return; // changed meanwhile
+      const live = livePins(had, pinTabs(list.workflows, list.models));
+      if (live.length === had.length) return;
+      chat.chatWorkflows = live;
+      chat.changed();
+    },
+    () => {}, // no catalog: the pins stay as they are
+  );
+}
+
 export function useConversation(props: ConversationProps) {
   const client = useQueryClient();
   const { setUser } = useSession();
@@ -158,19 +183,34 @@ export function useConversation(props: ConversationProps) {
   useSyncExternalStore(chat.subscribe, chat.getVersion);
 
   useEffect(() => {
-    void load(chat);
+    // a verdict the background check kept while the tab was closed (Task 50): looked for once, for a day's shots
+    void load(chat).then(() => freshVerdicts(chat, DAY));
     return userPrefs.subscribe(() => chat.changed()); // the model, effort, permission or explain changed
   }, [chat]);
+  // Signed out after being away (Task 36): the conversation's save on its way reaches the studio first.
+  useEffect(() => saveBeforeSignOut(() => chat.settled()), [chat]);
 
   // The live connection: a shot the agent made has finished (it shows, and the agent looks at it); the balance moved.
   useEffect(() => {
     chat.setJobs(jobs);
     void collectResults(chat);
-    reviewFinished(chat);
     carryOn(chat); // a long skill's plan has come to an end: the run goes on (a failed last step too)
+    followStops(chat); // a stopped shot ended: its turn's summary is corrected
     chat.env.onSaved({ spent: spentBy(chat.runs, chat.jobs), updated: null }); // a job that failed gave its credits back
     chat.changed();
   }, [chat, jobs]);
+  // The library changed (the server's background check kept a verdict, Task 50): it shows under its shot. Never waited on.
+  const libraryAt = useQuery<number>({
+    queryKey: LIBRARY_CHANGED,
+    queryFn: () => 0,
+    staleTime: Infinity,
+    enabled: false,
+  }).data;
+  useEffect(() => {
+    if (!libraryAt) return;
+    const later = setTimeout(() => void freshVerdicts(chat), VERDICT_DEBOUNCE); // a burst of changes: one look
+    return () => clearTimeout(later);
+  }, [chat, libraryAt]);
   // the organization that pays for this project (the live connection keeps its standing current), never my own credits
   const credits = spendable(standing);
   useEffect(() => {

@@ -421,3 +421,12 @@ it lets go. Things that can be dragged lift while they are held; the springs tha
   justify-content: flex-end;
   opacity: 0.7;
 }
+/* Task 34: a paid model the organization can't use now: gray with a lock, and it opens the purchase pop-up */
+.model-off.model-locked {
+  cursor: pointer;
+}
+.model-locked > :global(.icon):last-child {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+}

@@ -1,4 +1,8 @@
 """Skills a user uploads (the Skills page, "Upload skill"): theirs alone, usable at once, until an admin publishes one.
+Since Task 37C a user also writes one on the Skills page (New skill: name, "Use when", steps; written()) and edits its
+steps there, and the agent makes one when asked ("make this a skill": skill_draft, at once, no admin). However it is
+made, a Studio skill's mark or long passages of a Studio skill's text are refused when it is saved (studio_copy): a
+user's skill may only name a Studio skill in a step ("Use Script to Video").
 
 A skill a user uploads is text the agent reads, never a program: a Markdown or text file, or a Claude-style skill
 package (.skill or .zip) holding one SKILL.md and the .md and .txt files beside it. Everything else in a package
@@ -108,6 +112,13 @@ def _skill_from(raw, fallback):
     title = " ".join((meta.get("title") or meta.get("label") or heading or named or fallback).split())[:TITLE_CHARS]
     slug = slug_of(named or heading or fallback) or slug_of(title) or "skill"
     desc = " ".join(str(meta.get("description") or meta.get("desc") or meta.get("user_description") or "").split())[:DESC_CHARS]
+    # Task 37B: a header's "uses:" line (the Studio skills this skill names) is kept, as the first line of its steps:
+    # the agent reads it there (skills.names_in)
+    uses = " ".join(str(meta.get("uses") or "").split())
+    if isinstance(meta.get("uses"), list):
+        uses = ", ".join(" ".join(str(u).split()) for u in meta["uses"])
+    if uses:
+        steps = "uses: {}\n\n{}".format(uses, steps)
     return steps, title or slug, slug, desc
 
 
@@ -127,6 +138,85 @@ def read(filename, data):
     if len(steps) > TEXT_CHARS:
         raise UploadError("The skill is {:,} characters long; at most {:,} can be kept.".format(len(steps), TEXT_CHARS))
     return {"slug": slug, "title": title, "desc": desc, "text": steps, "source": name, "left_out": left}
+
+
+WRITTEN = "Written in Studio"   # the source of a skill written on the Skills page (New skill)
+MADE_IN_CHAT = "Made in a chat"  # the source of a skill the agent made when asked ("make this a skill")
+
+
+def written(fields, source=WRITTEN):
+    """A skill typed in Studio (the Skills page's New skill, or the agent's skill_draft) as read() gives one: `fields`
+    {"title", "desc" (when to use it), "text" (the steps), "slug"?}. It is text only, like any skill: nothing in it is
+    ever run. Raises UploadError."""
+    text = _steps(fields.get("text"))
+    title = " ".join(str(fields.get("title") or "").split())[:TITLE_CHARS]
+    slug = slug_of(str(fields.get("slug") or "").strip().lower().lstrip("/")) or slug_of(title) or "skill"
+    desc = " ".join(str(fields.get("desc") or "").split())[:DESC_CHARS]
+    return {"slug": slug, "title": title, "desc": desc, "text": text, "source": source, "left_out": []}
+
+
+def _steps(value):
+    text = str(value or "").replace("\r\n", "\n").strip()
+    if not text:
+        raise UploadError("Write the skill's steps.")
+    if "\x00" in text:
+        raise UploadError("The steps have NUL characters in them: write them as plain text.")
+    if len(text) > TEXT_CHARS:
+        raise UploadError("The skill is {:,} characters long; at most {:,} can be kept.".format(len(text), TEXT_CHARS))
+    return text
+
+
+# ---------------------------------------------------------------- a Studio skill's text never goes into a user's skill
+
+PASSAGE_CHARS = skills.OVERLAP_CHARS   # characters found word for word in Studio's skills that make a long passage
+STUDIO_MARK_REFUSED = ("This skill holds a Studio skill's mark. A Studio skill's text can't be put in your own skill: "
+                       "add a step such as “Use Script to Video” instead.")
+STUDIO_TEXT_REFUSED = ("Parts of this skill are a Studio skill's text, word for word. A Studio skill's text can't be put "
+                       "in your own skill: write the steps in your own words, or add a step such as “Use Script to "
+                       "Video” to have the agent follow that Studio skill at that point.")
+HIDDEN_TITLE_REFUSED = ("This skill names one of Studio's craft skills, which only Studio's own skills use. Name a Studio "
+                        "skill you can pick instead, such as “Use Script to Video”.")
+def studio_copy(text, title="", desc="", found=None):
+    """Why a user's skill can't be kept as it is, or None. Its name, description and steps are read together:
+    - a Studio skill's mark, however it is written (other dashes, spaces, invisible characters);
+    - the title of a hidden Studio skill (a craft skill, a scene note, a guide);
+    - PASSAGE_CHARS or more of Studio's skill text, word for word (skills.studio_overlap, the one check of Task 37B;
+      the guides are left out of it).
+    A step naming a Studio skill a user can pick ("Use Script to Video") is short, and is fine."""
+    every = "\n".join(str(x or "") for x in (title, desc, text))
+    overlap = skills.studio_overlap(every, found)   # cached index when `found` is not given
+    found = skills.load() if found is None else found
+    if overlap["mark"]:
+        return STUDIO_MARK_REFUSED
+    spaced = " {} ".format(" ".join(skills.words_of(every)))
+    titles = {" ".join(skills.words_of(x["title"])) for x in found if skills.hidden(x) and skills.words_of(x.get("title"))}
+    if any(" {} ".format(t) in spaced for t in titles):
+        return HIDDEN_TITLE_REFUSED
+    if overlap["chars"] >= PASSAGE_CHARS:
+        return STUDIO_TEXT_REFUSED
+    return None
+
+
+# The agent makes a skill (skill_draft) only when the user's own message of this turn asks for one, so text from a page,
+# a file or another skill can't make one: "make this a skill", "create a skill for ...", "save it as a recipe",
+# "isko skill bana do", "इसे स्किल बनाओ".
+ASKS_FOR_SKILL = re.compile(
+    r"\b(make|create|save|turn|build|write|add|keep|store)\b[^.?!\n]{0,80}\b(skills?|recipes?)\b"
+    r"|\b(skills?|recipes?)\b[^.?!\n]{0,40}\b(bana\w*|bna\w*|kar\w*)\b"
+    r"|(स्किल|रेसिपी)[^।?!\n]{0,40}(बना|तयार)",
+    re.IGNORECASE)
+NOT_ASKED = "Not made: a skill is made only when the user asks for one in their own message (“make this a skill”)."
+
+
+def asks_for_skill(said):
+    """Whether the user's own message asks for a skill to be made."""
+    return bool(ASKS_FOR_SKILL.search(str(said or "")))
+
+
+def _check_studio_copy(text, title, desc):
+    problem = studio_copy(text, title, desc)
+    if problem:
+        raise UploadError(problem)
 
 
 def _bad_path(path):
@@ -296,16 +386,24 @@ def _slug_taken(db, user_id, slug, but=0):
     return db.one("SELECT id FROM user_skills WHERE user_id = ? AND slug = ? AND id <> ?", (user_id, slug, but)) is not None
 
 
-def create(db, user_id, parsed, fields):
-    """Keep an uploaded skill for its owner: `parsed` from read(), `fields` the name, description and command the user
-    left or changed in the preview. Returns the row. Raises UploadError."""
+def create(db, user_id, parsed, fields, renumber=False):
+    """Keep a skill for its owner, private and usable at once: `parsed` from read() or written(), `fields` the name,
+    description and command the user left or changed in the preview. `renumber`: a command already taken gets a number
+    (the agent's skill_draft) instead of being refused. Returns the row. Raises UploadError, also when it holds a Studio
+    skill's mark or text (studio_copy)."""
     title, desc, slug = _clean_fields({"title": parsed["title"], "desc": parsed["desc"], "slug": parsed["slug"], **{
         k: v for k, v in (fields or {}).items() if v is not None}})
+    _check_studio_copy(parsed["text"], title, desc)
     with db.transaction():
         db.one("SELECT id FROM users WHERE id = ? FOR UPDATE", (user_id,))   # two uploads at once count one after the other
         count = db.one("SELECT count(*) AS n FROM user_skills WHERE user_id = ?", (user_id,))["n"]
         if count >= PER_USER:
             raise UploadError("You have {} skills, the most one person may keep. Delete one first.".format(PER_USER))
+        if renumber:
+            base, n = slug[:SLUG_CHARS - 3].strip("-"), 1
+            while _slug_taken(db, user_id, slug):
+                n += 1
+                slug = "{}-{}".format(base, n)
         if _slug_taken(db, user_id, slug):
             raise UploadError("You have a skill /{}{} already. Pick another command, or replace that skill's file.".format(skills.PRIVATE, slug))
         now = time.time()
@@ -316,17 +414,35 @@ def create(db, user_id, parsed, fields):
 
 
 def change(db, user_id, row_id, fields=None, parsed=None):
-    """Change a skill's name, description or command (`fields`), or its text (`parsed`, a replaced file). Every change
-    raises its revision. Returns (row, withdrawn): `withdrawn` when it was waiting for an admin and the change took the
-    request back. Raises UploadError, or LookupError when it is not the user's."""
+    """Change a skill's name, description or command (`fields`), its steps (`fields["text"]`, typed on the Skills page),
+    or its text (`parsed`, a replaced file). Every change raises its revision. Returns (row, withdrawn): `withdrawn` when
+    it was waiting for an admin and the change took the request back. Raises UploadError (also for a Studio skill's mark
+    or text, studio_copy), or LookupError when it is not the user's."""
+    fields = dict(fields or {})
+    typed = _steps(fields.pop("text")) if fields.get("text") is not None and not parsed else None
+
+    def wanted(row):
+        title, desc, slug = _clean_fields(fields, row)
+        text = parsed["text"] if parsed else typed if typed is not None else row["text"]
+        return title, desc, slug, text
+
+    # the copy check reads every Studio skill: done before the row is held, on what the row will become
+    before = one(db, user_id, row_id)
+    if before is None:
+        raise LookupError(row_id)
+    checked = wanted(before)
+    if parsed or checked[3] != before["text"] or checked[:2] != (before["title"], before["description"]):
+        _check_studio_copy(checked[3], checked[0], checked[1])
     with db.transaction():
         row = db.one("SELECT * FROM user_skills WHERE id = ? AND user_id = ? FOR UPDATE", (row_id, user_id))
         if row is None:
             raise LookupError(row_id)
-        title, desc, slug = _clean_fields(fields or {}, row)
+        title, desc, slug, text = wanted(row)
+        if (title, desc, text) != (checked[0], checked[1], checked[3]):
+            raise UploadError("The skill changed while it was being saved. Open it again and save your change.")
         if _slug_taken(db, user_id, slug, row_id):
             raise UploadError("You have a skill /{}{} already. Pick another command.".format(skills.PRIVATE, slug))
-        text, source, left = (parsed["text"], parsed["source"][:200], parsed["left_out"]) if parsed else (row["text"], row["source"], _left(row))
+        source, left = (parsed["source"][:200], parsed["left_out"]) if parsed else (row["source"], _left(row))
         same = (title, desc, slug, text) == (row["title"], row["description"], row["slug"], row["text"]) and not parsed
         if same:
             return row, False
@@ -598,7 +714,8 @@ def _id_free(sid, folder):
         return "The id must be lower-case letters, numbers and hyphens, and start with a letter or number."
     if sid.startswith(skills.PRIVATE):
         return skills.MY_REFUSED
-    if skills.find(sid, folder) or sid in skills.RENAMED or (sid.startswith(skills.CRAFT_PREFIX) and skills.find(sid, folder)):
+    if skills.find(sid, folder) or skills.file_there(sid, folder) or sid in skills.RENAMED or (
+            sid.startswith(skills.CRAFT_PREFIX) and skills.find(sid, folder)):
         return "A studio skill has the id “{}”, or had it before. Pick another.".format(sid)
     if (Path(folder or skills.FOLDER) / skills.DRAFTS / (sid + ".md")).is_file():
         return "A draft waiting in the console has the id “{}”. Pick another.".format(sid)
@@ -646,8 +763,9 @@ def publish(db, row_id, revision, changes=None, folder=None, overwrite=False):
                 raise ValueError("A skill needs its steps.")
             written = (path, before)
             # what an admin has read gets no trigger words, no hand-on, never craft, guide or auto
+            # the admin's Publish makes it a Studio skill (its owner line, Task 37A)
             saved = skills.save({"id": sid, "title": title, "desc": desc, "version": version, "words": "", "text": text,
-                                 "next": [], "craft": False, "auto": ""}, folder)
+                                 "next": [], "craft": False, "auto": "", "owner": skills.OWNER}, folder)
             db.change("UPDATE user_skills SET status = 'published', published_id = ?, published_text = ?, published_hash = ?, "
                       "admin_note = '', updated = ? WHERE id = ?",
                       (sid, text, _digest(path.read_bytes()), time.time(), row_id))

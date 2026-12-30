@@ -2,20 +2,19 @@
 // the message, what the agent did, its reply and its plan's steps. The shape is the one the classic studio saved, so
 // old conversations still open, here and on the phone site; fields a newer page does not know stay on the objects.
 
+import type { SavedStop } from './stop';
 import type { CanvasJob } from '../../pages/canvas/arrange';
 import type { LimitStop } from '../credits/credits';
+import type { Review } from '../../../common/media/reviewWords';
 
-export type Review = {
-  passed: boolean;
-  problem?: string;
-  fix?: { prompt?: string };
-  checks?: { level: string }[];
-};
+/** The verdict kept with a result (Task 50: made on the server, shown as it is; common/media/reviewWords.ts). */
+export type { Review };
 
 /** One go at a shot: the step itself is the first take, retakes have this shape too. */
 export type Take = {
   job?: string | null;
   made?: number | null;
+  madeAt?: number; // when the page found it made: its background verdict is looked for a while after (freshVerdicts)
   madeInfo?: { duration?: number | null; width?: number | null; height?: number | null };
   madeAll?: { id: number; kind: string; name: string }[];
   queuedAt?: number | null;
@@ -23,11 +22,6 @@ export type Take = {
   credits?: number;
   rating?: number;
   review?: Review;
-  reviewing?: boolean;
-  reviewError?: string;
-  toWeigh?: boolean;
-  mayRetake?: boolean;
-  tries?: number;
   misses?: number;
   error?: string | null;
 };
@@ -38,12 +32,25 @@ export type Retake = {
   why?: string;
   settings: { refs?: Record<string, unknown> } & Record<string, unknown>;
   start?: { id: number; slot: string };
+  /** Task 57B: the shot is approved: the card asks this first ("Shot 4 is approved. Make another take?") */
+  ask?: string;
+  /** ...the approved take it would make again, and the person's yes to it (sent with the job as approved_ok) */
+  approved?: number;
+  yes?: boolean;
 };
 
 export type Use = { id?: number; asset?: number; name: string; kind?: string; label: string; cast?: boolean };
 
 /** A model the card can switch a step to: priced for the step as it is now, or greyed with why it can't make it. */
-export type MenuModel = { id: string; title: string; kind: string; credits?: number | null; why?: string };
+export type MenuModel = {
+  id: string;
+  title: string;
+  kind: string;
+  credits?: number | null;
+  why?: string;
+  /** Task 34: a paid model the organization can't use now: shown last, gray with a lock, never chosen */
+  locked?: 'purchase';
+};
 /** How a video model makes sound: a switch (its choices), or always / never (said, not offered). */
 export type SoundMenu =
   { mode: 'switch'; choices: { id: string; label: string }[] } | { mode: 'always' | 'never'; label: string };
@@ -112,6 +119,9 @@ export type Step = Take & {
   motion?: unknown;
   sound?: unknown;
   skipped?: boolean;
+  /** Task 57B: the step would make an approved shot again: the card asks first; made only with the yes (remake_yes) */
+  approved_shot?: { item: number; ask: string };
+  remake_yes?: number;
   open?: boolean;
   editing?: boolean;
   updating?: boolean;
@@ -148,6 +158,30 @@ export type Activity = {
   why?: string;
   gone?: boolean;
   safe?: string;
+  /** Task 58A: on the "Read … tokens" line, the turn's rounds (names and numbers only). */
+  details?: RoundDetails;
+};
+
+/** Task 58A: a turn's rounds, as agent.round_details sends them. */
+export type RoundDetails = {
+  rounds: number;
+  tool_calls: number;
+  sent_back: string[];
+  cache_read: number;
+  other_input: number;
+  written: number;
+  output: number;
+  seconds: number;
+  rows: {
+    n: number;
+    for: string;
+    tools?: string[];
+    input?: number;
+    cache_read?: number;
+    cache_write?: number;
+    output?: number;
+    seconds?: number;
+  }[];
 };
 export type Question = {
   text: string;
@@ -197,6 +231,9 @@ export type AccountOut = {
   offer: { id: number; kind: string; label: string } | null;
 };
 
+/** A skill the agent made for the user (backend skill_draft): its command without the slash, its row, its name. */
+export type SkillMade = { id: string; row: number; title: string };
+
 export type Run = {
   instruction: string;
   parts?: Part[];
@@ -209,6 +246,7 @@ export type Run = {
   chips?: Chips;
   memoryUsed?: string[];
   contentNote?: string; // the content check's one line on this plan (a warning, never a block)
+  skillsMade?: SkillMade[]; // the user's own skills the agent made in this turn ("make this a skill", Task 37C)
   unapproved?: boolean; // a skill the user uploaded, not approved by an admin, is in this conversation: never run without Approve
   steps: Step[];
   total: number;
@@ -239,6 +277,7 @@ export type Run = {
   planState?: string;
   title?: string;
   seenPlan?: unknown;
+  stop?: SavedStop; // what the agent's Stop did to this turn's shots (Task 42, stop.ts): kept, and corrected as they end
 };
 
 export type Pending = {

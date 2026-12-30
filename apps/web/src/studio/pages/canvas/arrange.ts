@@ -8,6 +8,7 @@
 // Pure: it returns a new layout and changes nothing it is given.
 
 import type { Job } from '@scene/shared/types/api';
+import { timing } from '@scene/shared/monitor';
 import type { Item } from '../../../common/media/item';
 import {
   ACTIVE,
@@ -30,8 +31,8 @@ import {
   heightOf,
   parentOf,
   shotNumber,
-  rowName,
   stacked,
+  rowNamer,
   type Band,
   type BoardCard,
   type Key,
@@ -41,12 +42,41 @@ import {
   type Row,
   type Spot,
   type Stack,
+  winnerOf,
 } from './geometry';
 import { placeFree } from './free';
 import type { Free } from './marks';
 
 /** A job as the live connection gives it, with the settings it was sent with. */
 export type CanvasJob = Job & { settings?: Record<string, unknown>; error?: string; reason?: string; summary?: string };
+
+/** What of a job places it on the canvas: all arrange() (and placeFree) reads of one. Its progress (step, eta,
+ *  position) is not in it, so a job only moving on lays nothing out again; its frame reads that from the live jobs. */
+export type PlacingJob = Pick<
+  CanvasJob,
+  'id' | 'status' | 'project_id' | 'workflow' | 'name' | 'created' | 'finished'
+> & {
+  settings?: Record<string, unknown>;
+};
+
+/** The settings that place a job: its board, shot number, parent and clips (parentOf, shotNumber, boardFor). */
+const PLACING_SETTINGS = ['board', 'shot_number', 'parent', 'clips'] as const;
+
+/** A job with only what places it. */
+export function placingJob(job: CanvasJob): PlacingJob {
+  const { id, status, project_id, workflow, name, created, finished } = job;
+  const out: PlacingJob = { id, status, project_id, workflow, name, created, finished };
+  const s = job.settings;
+  if (s && typeof s === 'object') {
+    const kept: Record<string, unknown> = {};
+    for (const key of PLACING_SETTINGS) if (key in s) kept[key] = s[key];
+    out.settings = kept;
+  } else if ('settings' in job) out.settings = s;
+  return out;
+}
+
+/** The live jobs with only what places them (a stable function: the query's select, see useCanvasLayout). */
+export const placingJobs = (jobs: readonly CanvasJob[]) => jobs.map(placingJob);
 
 export type OnBoard = { board: string; name: string; stack?: Stack };
 
@@ -56,13 +86,13 @@ export type Arranged = {
   bands: Band[];
   cards: BoardCard[];
   onBoard: Map<number, OnBoard>;
-  jobs: CanvasJob[]; // the jobs drawn as frames: running, waiting, or failed a short while ago
+  jobs: PlacingJob[]; // the jobs drawn as frames: running or waiting (their progress: the live jobs, by id)
 };
 
 type Input = {
   layout: Layout;
   items: Item[];
-  jobs: CanvasJob[];
+  jobs: PlacingJob[];
   entries: KitEntry[];
   placed: Placed;
   project: number;
@@ -89,20 +119,19 @@ type Pending = { key: string; board: string; name: string; n: number | null; cre
  *  drawn on that board meanwhile, rather than in the shots for a moment and then on the board. */
 const PLACING = 600;
 
-export function arrange({
-  layout: saved,
-  items,
-  jobs: every,
-  entries,
-  placed,
-  project,
-  now,
-  free = {},
-}: Input): Arranged {
+/** arrange(), timed for the studio's speed numbers (Task 45: canvas_layout, sent only for measured pages). */
+export function arrange(input: Input): Arranged {
+  const from = performance.now();
+  const done = arrangeNow(input);
+  timing('canvas_layout', performance.now() - from, done.spots.size);
+  return done;
+}
+
+function arrangeNow({ layout: saved, items, jobs: every, entries, placed, project, now, free = {} }: Input): Arranged {
   // an export for Premiere is a job too, but it makes a download, not a frame: never drawn on the canvas
   const all = every.filter((j) => j.workflow !== 'edit/premiere');
   const layout = copy(saved);
-  const mine = (j: CanvasJob) => !project || j.project_id === project;
+  const mine = (j: PlacingJob) => !project || j.project_id === project;
   // The board a job's result goes on (placement.py): the one its settings name, if the canvas has it; the whole film on
   // Final video. Null: the result goes in the shots.
   const shown = new Set([...BOARDS.map(([id]) => id), ...placed.boards.map((b) => boardOf(b.name))]);
@@ -116,6 +145,8 @@ export function arrange({
   // Only work in progress is drawn; a job that failed leaves nothing on the canvas (the chat says why).
   const jobs = all.filter((j) => ACTIVE.includes(j.status) && mine(j));
   const known = new Set(items.map((i) => i.id));
+  // the jobs whose results are here (looked up, never searched for in the items)
+  const made = new Set<unknown>(items.map((i) => i.job_id));
   // A job that has just finished keeps its place until what it made comes in (a moment later), so the result lands
   // where the job was and the shots never trade places. Two minutes at most: a job may make nothing to show here.
   // (A job making something for a board holds no place in the shots: it is drawn on its board, see pending.)
@@ -125,15 +156,55 @@ export function arrange({
       mine(j) &&
       j.finished &&
       now - j.finished < 120 &&
-      !items.some((i) => i.job_id === j.id) &&
+      !made.has(j.id) &&
       !boardFor(j.settings, j.workflow),
   );
   const live = new Set([...jobs, ...landing].map((j) => 'job:' + j.id));
 
-  const rowOf = (key: Key) => layout.rows.find((row) => row.keys.includes(key));
-  const newRow = () => layout.rows[layout.rows.push({ id: ++layout.count, name: '', keys: [] }) - 1];
+  // Kept for the time of this call, in step with every change to the rows below, so nothing is searched for again:
+  // each row's place (rows are only added at the end until the placing is done), the rows each key is in, and the
+  // row of each shot number (the first one, as a search would find).
+  const at = new Map<Row, number>();
+  const holding = new Map<Key, Set<Row>>();
+  const shotRows = new Map<unknown, Row>();
+  const hold = (key: Key, row: Row) => {
+    const rows = holding.get(key);
+    if (rows) rows.add(row);
+    else holding.set(key, new Set([row]));
+  };
+  /** Takes a key out of every row it is in. */
+  const takeOut = (key: Key) => {
+    for (const row of holding.get(key) ?? []) row.keys = row.keys.filter((k) => k !== key);
+    holding.delete(key);
+  };
+  layout.rows.forEach((row, i) => {
+    at.set(row, i);
+    for (const key of row.keys) hold(key, row);
+    if (!shotRows.has(row.shot)) shotRows.set(row.shot, row);
+  });
+  /** The first row the key is in. */
+  const rowOf = (key: Key) => {
+    let first: Row | undefined;
+    for (const row of holding.get(key) ?? []) if (!first || at.get(row)! < at.get(first)!) first = row;
+    return first;
+  };
+  const newRow = () => {
+    const row: Row = { id: ++layout.count, name: '', keys: [] };
+    at.set(row, layout.rows.push(row) - 1);
+    return row;
+  };
   // The row of a numbered shot, made when its first take comes.
-  const shotRow = (n: number) => layout.rows.find((row) => row.shot === n) || Object.assign(newRow(), { shot: n });
+  const shotRow = (n: number) => {
+    const found = shotRows.get(n);
+    if (found) return found;
+    const row = Object.assign(newRow(), { shot: n });
+    shotRows.set(n, row);
+    return row;
+  };
+  const add = (row: Row, key: Key) => {
+    row.keys.push(key);
+    hold(key, row);
+  };
 
   const onBoard = new Map<number, OnBoard>();
   for (const e of entries)
@@ -177,25 +248,28 @@ export function arrange({
     if (n) {
       // a numbered shot is always in its own row, wherever it was dragged
       const row = shotRow(n);
-      if (!row.keys.includes(item.id)) {
-        for (const other of layout.rows) other.keys = other.keys.filter((key) => key !== item.id);
-        row.keys.push(item.id);
+      if (!holding.get(item.id)?.has(row)) {
+        takeOut(item.id);
+        add(row, item.id);
       }
       continue;
     }
     if (rowOf(item.id)) continue;
     const held = item.job_id && rowOf('job:' + item.job_id); // finished work takes the place its job was holding
-    if (held) held.keys.splice(held.keys.indexOf('job:' + item.job_id), 0, item.id);
-    else (rowOf(parentOf(item.settings) ?? '') || newRow()).keys.push(item.id);
+    if (held) {
+      held.keys.splice(held.keys.indexOf('job:' + item.job_id), 0, item.id);
+      hold(item.id, held);
+    } else add(rowOf(parentOf(item.settings) ?? '') || newRow(), item.id);
   }
   for (const job of [...jobs].reverse()) {
-    if (pendingKeys.has('job:' + job.id)) {
-      for (const row of layout.rows) row.keys = row.keys.filter((key) => key !== 'job:' + job.id);
+    const key = 'job:' + job.id;
+    if (pendingKeys.has(key)) {
+      takeOut(key);
       continue;
     }
-    if (rowOf('job:' + job.id) || items.some((i) => i.job_id === job.id)) continue;
+    if (rowOf(key) || made.has(job.id)) continue;
     const n = shotNumber(job.settings);
-    (n ? shotRow(n) : rowOf(parentOf(job.settings) ?? '') || newRow()).keys.push('job:' + job.id);
+    add(n ? shotRow(n) : rowOf(parentOf(job.settings) ?? '') || newRow(), key);
   }
   for (const row of layout.rows)
     row.keys = row.keys.filter((key) =>
@@ -207,9 +281,27 @@ export function arrange({
     ...layout.rows.filter((row) => row.shot).sort((a, b) => (a.shot ?? 0) - (b.shot ?? 0)),
     ...layout.rows.filter((row) => !row.shot),
   ];
+  const stacksShown = new Set(layout.rows.map((row) => `shot:${row.shot}`));
   for (const key of Object.keys(layout.picks))
-    if (!layout.rows.some((row) => `shot:${row.shot}` === key) && !key.startsWith('board:')) delete layout.picks[key];
+    if (!stacksShown.has(key) && !key.startsWith('board:')) delete layout.picks[key];
 
+  // the approved take of a stack (Task 57): on top when a new take arrives, and it says how many came after it
+  const approvedAt = (key: Key) => {
+    const found = typeof key === 'number' ? named.get(key) : undefined;
+    return found?.approval === 'approved' ? Number(found.approval_at) || 0 : -1;
+  };
+  const approvedKey = (key: Key) => approvedAt(key) >= 0;
+  /** What an approved take's spot says (Task 57): the winner how many takes came after it (`newest`: the stack's
+   *  members, the newest first), and every approved take when more than one of its stack is. */
+  const approvedFacts = (key: Key, newest: Key[]): Partial<Spot> => {
+    if (!approvedKey(key)) return {};
+    const count = newest.filter(approvedKey).length;
+    const winner = winnerOf(newest, approvedAt) === key;
+    return {
+      ...(winner && newest.indexOf(key) > 0 ? { newer: newest.indexOf(key) } : {}),
+      ...(count > 1 ? { approvedTakes: count } : {}),
+    };
+  };
   const heights = new Map(items.map((i) => [i.id as Key, heightOf(i)]));
   const jobOf = new Map(all.map((j) => ['job:' + j.id, j]));
   const settingsOf = (key: Key) => (typeof key === 'number' ? named.get(key)?.settings : jobOf.get(key)?.settings);
@@ -220,9 +312,11 @@ export function arrange({
   const bands: Band[] = [];
 
   // Spots for a stack whose top is at (x, y): earlier takes behind it, each a little up and to the right.
-  const stackSpots = (stack: Stack, order: Key[], x: number, y: number, extra: Partial<Spot> = {}) =>
+  const stackSpots = (stack: Stack, order: Key[], x: number, y: number, extra: Partial<Spot> = {}) => {
+    const place = new Map<Key, number>(); // a member's place in the stack (the first, as indexOf finds)
+    stack.members.forEach((key, i) => place.has(key) || place.set(key, i));
     order.forEach((key, depth) => {
-      const takeNo = stack.members.length - stack.members.indexOf(key); // the oldest is take 1
+      const takeNo = stack.members.length - (place.get(key) ?? -1); // the oldest is take 1
       const shown = Math.min(depth, STACK_SHOWN);
       spots.set(key, {
         x: x + shown * STACK_STEP,
@@ -232,24 +326,31 @@ export function arrange({
         stack,
         takeNo,
         label: stack.shot ? `Take ${takeNo} of ${stack.members.length}` : '',
+        ...approvedFacts(key, stack.members),
         ...extra,
       });
     });
+  };
 
+  const nameOf = rowNamer(layout.rows);
   let y = 0;
   for (const row of layout.rows) {
     const sizes = row.keys.map(sizeOf);
-    const shot = rowName(layout.rows, row);
+    const shot = nameOf(row);
     // A numbered row's takes of its shot sit side by side at the left, the newest first (so work in progress is never
     // hidden behind older takes); the rest of the row (work made from them: a trim, an upscale) follows them.
-    const members = row.shot
+    const newest = row.shot
       ? row.keys.filter((key) => shotNumber(settingsOf(key)) === row.shot).sort((a, b) => madeAt(b) - madeAt(a))
       : [];
-    const rest = row.keys.filter((key) => !members.includes(key));
+    // the approved take first, then the others newest first (Task 57)
+    const top = winnerOf(newest, approvedAt);
+    const members = top === undefined ? newest : [top, ...newest.filter((key) => key !== top)];
+    const taken = new Set(members);
+    const rest = row.keys.filter((key) => !taken.has(key));
     if (members.length) {
-      const stack = { key: `shot:${row.shot}`, members, shot: row.shot };
+      const stack = { key: `shot:${row.shot}`, members: newest, shot: row.shot };
       members.forEach((key, i) => {
-        const takeNo = members.length - i; // the oldest is take 1
+        const takeNo = newest.length - newest.indexOf(key); // the oldest is take 1
         spots.set(key, {
           x: i * (FRAME + GAP),
           y,
@@ -260,6 +361,7 @@ export function arrange({
           spread: true,
           label: `Take ${takeNo} of ${members.length}`,
           shot,
+          ...approvedFacts(key, newest),
         });
       });
     }
@@ -268,7 +370,20 @@ export function arrange({
     y += Math.max(...sizes) + SLATE + BAR_ROOM + GAP; // the selection's bar has its room under every row
   }
 
-  const cards = placeBoards({ layout, items, entries, placed, onBoard, bands, heights, spots, stackSpots, pending });
+  const cards = placeBoards({
+    layout,
+    items,
+    entries,
+    placed,
+    onBoard,
+    bands,
+    heights,
+    spots,
+    stackSpots,
+    pending,
+    approvedAt,
+    approvedFacts,
+  });
   placeFree({ spots, free, items, jobs: all });
   return { layout, spots, bands, cards, onBoard, jobs };
 }
@@ -284,6 +399,8 @@ type BoardInput = {
   spots: Map<Key, Spot>;
   stackSpots: (stack: Stack, order: Key[], x: number, y: number, extra?: Partial<Spot>) => void;
   pending: Pending[]; // jobs making something for a board, drawn there
+  approvedAt: (key: Key) => number; // when a take was approved, -1 when it isn't (Task 57)
+  approvedFacts: (key: Key, newest: Key[]) => Partial<Spot>;
 };
 
 type Entry = { key: Key; name: string; h: number; lift?: number; stack?: Stack; order?: Key[]; entry?: KitEntry };
@@ -373,6 +490,8 @@ function placeBoards({
   spots,
   stackSpots,
   pending,
+  approvedAt,
+  approvedFacts,
 }: BoardInput) {
   const boards: [string, string][] = [
     ...BOARDS,
@@ -382,6 +501,13 @@ function placeBoards({
   ];
   const groups = new Map<string, Entry[]>(boards.map(([id]) => [id, []]));
   const outputs: Item[] = [];
+  // each stack's order worked out once, not again for each of its takes
+  const orders = new Map<Stack, Key[]>();
+  const orderOf = (stack: Stack) => {
+    let order = orders.get(stack);
+    if (!order) orders.set(stack, (order = stacked(layout, stack.key, stack.members, approvedAt)));
+    return order;
+  };
   for (const item of items) {
     const where = onBoard.get(item.id);
     if (!where) continue;
@@ -392,8 +518,7 @@ function placeBoards({
       continue;
     }
     // A stack is one card: its top take, with the others behind it.
-    const order =
-      where.stack && where.stack.members.length > 1 ? stacked(layout, where.stack.key, where.stack.members) : null;
+    const order = where.stack && where.stack.members.length > 1 ? orderOf(where.stack) : null;
     if (order && order[0] !== item.id) continue;
     // The takes behind peek out above it: the card is that much taller, so they stay clear of the entry's name.
     const lift = order ? Math.min(order.length - 1, STACK_SHOWN) * STACK_STEP : 0;
@@ -488,6 +613,7 @@ function placeBoards({
                   label: `Take ${i + 1} of ${n}`,
                   home: s.id,
                   shot: row.label,
+                  ...approvedFacts(e.key, [...row.list.map((x) => x.key)].reverse()),
                 }
               : { x: ex, y: y + ENTRY_NAME, h: e.h, board: true, output: true, home: s.id, shot: row.label },
           );

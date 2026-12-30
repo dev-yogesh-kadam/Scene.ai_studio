@@ -80,7 +80,7 @@ def usage(state, org, user, start=None, end=None, now=None):
     db, credits_api = state.db, state.credits
     first, upto = stretch(db, credits_api, start, end, now)
     day, tomorrow, month, later = credits_api.periods(now)
-    everyone = org["role"] in ("owner", "admin")
+    everyone = org["role"] == "owner"   # the Owner (or a Studio admin there) sees everyone's; anyone else their own
     values = (day, tomorrow, month, later, first, upto)
     where = "c.org_id = ? AND c.reason IN ('generation', 'agent', 'refund') AND {at} >= to_timestamp(?) AND {at} < to_timestamp(?)".format(at=AT)
     args = (org["id"], min(month, first), max(later, upto))

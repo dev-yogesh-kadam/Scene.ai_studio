@@ -1,18 +1,29 @@
-// The Library page: everything the user has made, with search. Three views: All (every item), Projects (a folder for
-// each project, opened to its items) and Not in a project (items that belong to none).
+// The Library page: everything the user has made, with search. Four views: All (every item), Projects (a folder for
+// each project, opened to its items), Not in a project (items that belong to none) and Recently deleted (Task 55).
+// Task 48: only the rows near the view are drawn (VirtualGrid); the cards come in three sizes (the person's choice,
+// kept with their Studio preferences); the view, its filter and words, where each list was and the card with the focus
+// are kept for this place in the tab's history, so Back from Create or a project lands where one was.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import type { ProjectRow } from '@scene/shared/types/api';
 import { api } from '../../../common/api';
+import { approvedInIt } from '../../../common/media/approval';
 import { ask, askText, tell } from '../../../common/components/Dialog';
 import { Segmented } from '../../../common/components/Segmented';
 import { Still } from '../../../common/components/Still';
 import { EmptyState, ErrorBanner, Skeleton } from '../../../common/components/States';
 import { ago, initials } from '../../../common/format';
 import { MediaCard } from '../../features/media/MediaCard';
-import { LoadMore, useLibraryPages } from '../../features/media/useLibraryPages';
-import { OLDER, inShown, useCurrentOrg } from '../../orgs';
+import { RecentlyDeleted } from '../../features/trash/RecentlyDeleted';
+import { movedToBin } from '../../features/trash/undoNote';
+import { useLibraryPages } from '../../features/media/useLibraryPages';
+import { VirtualGrid, type Spot } from '../../features/media/VirtualGrid';
+import { tabPrefs } from '../../../common/prefs';
+import { userPrefs, useUserPrefs } from '../../userPrefs';
+import type { LibrarySize } from '@scene/shared/api/preferences';
+import { OLDER, inShown, mayCreate, useCurrentOrg, visitingRef } from '../../orgs';
 import { classesOf } from '../../../common/cx';
 import mt from '../../../common/components/MediaTile.module.css';
 import css0 from '../../../common/components/Shared2.module.css';
@@ -20,6 +31,7 @@ import css1 from '../../../common/components/Shared3.module.css';
 import css2 from '../../../common/components/Shared4.module.css';
 import css3 from '../Shared.module.css';
 import css4 from '../projects/ProjectsPage.module.css';
+import own from './LibraryPage.module.css';
 import { Icon } from '../../../common/components/Icon/Icon';
 const css = classesOf(css0, css1, css2, css3, css4);
 
@@ -35,6 +47,7 @@ const VIEWS = [
   { id: 'all', label: 'All work' },
   { id: 'projects', label: 'Projects' },
   { id: 'none', label: 'Not in a project' },
+  { id: 'deleted', label: 'Recently deleted' },
 ] as const;
 type View = (typeof VIEWS)[number]['id'];
 const KINDS = [
@@ -43,20 +56,61 @@ const KINDS = [
   { id: 'image', label: 'Images' },
   { id: 'audio', label: 'Audio' },
 ];
+const SIZES: { id: LibrarySize; label: string }[] = [
+  { id: 'compact', label: 'Compact' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'large', label: 'Large' },
+];
+const SIZE_CLASS: Record<LibrarySize, string> = { compact: own.compact, normal: '', large: own.large };
+
+/** Where the Library was, for one place in the tab's history (location.key): what Back comes back to. */
+type Place = {
+  tab?: View;
+  open?: number | null;
+  kind?: string;
+  typed?: string;
+  spots?: Record<string, Spot | null>; // each list seen (by its filter): the card on top of the view
+  focus?: number | null; // the card that had the focus
+};
+const PLACES = 'scene.library.places';
+const PLACES_KEPT = 12;
+function readPlaces(): Record<string, Place> {
+  try {
+    const found = JSON.parse(tabPrefs.get(PLACES, '{}')) as unknown;
+    return found && typeof found === 'object' ? (found as Record<string, Place>) : {};
+  } catch {
+    return {};
+  }
+}
+function keepPlace(key: string, place: Place) {
+  const all = readPlaces();
+  delete all[key];
+  const kept = Object.entries({ ...all, [key]: place }).slice(-PLACES_KEPT);
+  tabPrefs.set(PLACES, JSON.stringify(Object.fromEntries(kept)));
+}
 
 export const useProjects = () =>
   useQuery({
     queryKey: ['projects'],
-    queryFn: () => api<{ projects: Project[] }>('/api/projects').then((a) => a.projects),
+    queryFn: () =>
+      api<{ projects: Project[] }>(
+        '/api/projects' + (visitingRef() ? '?org=' + encodeURIComponent(visitingRef()) : ''),
+      ).then((a) => a.projects),
   });
 
 export default function LibraryPage() {
   const client = useQueryClient();
-  const [tab, setTab] = useState<View>('all');
-  const [openId, setOpenId] = useState<number | null>(null); // the project opened from the Projects view
-  const [kind, setKind] = useState('');
-  const [typed, setTyped] = useState('');
-  const [q, setQ] = useState('');
+  const placeKey = useLocation().key;
+  const [kept] = useState(() => readPlaces()[placeKey] ?? {});
+  const [tab, setTab] = useState<View>(kept.tab ?? 'all');
+  const [openId, setOpenId] = useState<number | null>(kept.open ?? null); // the project opened from the Projects view
+  const [kind, setKind] = useState(kept.kind ?? '');
+  const [typed, setTyped] = useState(kept.typed ?? '');
+  const [q, setQ] = useState(kept.typed ?? '');
+  const spots = useRef<Record<string, Spot | null>>({ ...kept.spots });
+  const focus = useRef<number | null>(kept.focus ?? null);
+  const firstGrid = useRef(true); // the focus goes back only to the list shown when the page is come back to
+  const size = useUserPrefs().studio.library_size ?? 'normal';
   const projectsQuery = useProjects();
   const shownOrg = useCurrentOrg();
   // the organization shown now, or the older projects: only a view (the server decides what each may open)
@@ -71,17 +125,49 @@ export default function LibraryPage() {
 
   const project = tab === 'none' ? ('none' as const) : tab === 'projects' && open ? open.id : undefined;
   const folders = tab === 'projects' && !open;
+  const deleted = tab === 'deleted';
   // an opened project shows its modules' items too
   const filter = { kind, q, project, modules: tab === 'projects' && !!open, org: orgFilter };
   const items = useLibraryPages(
     ['library', 'page', filter],
     filter,
-    !folders && !projectsQuery.isPending && !shownOrg.loading,
+    !folders && !deleted && !projectsQuery.isPending && !shownOrg.loading,
   );
+  const listKey = JSON.stringify(filter);
+
+  // Kept for Back as it changes: the view, the filter and words, where each list is, the focus.
+  const save = useCallback(
+    () => keepPlace(placeKey, { tab, open: openId, kind, typed, spots: spots.current, focus: focus.current }),
+    [placeKey, tab, openId, kind, typed],
+  );
+  useEffect(save, [save]);
+  const saveSoon = useRef(0);
+  useEffect(() => () => clearTimeout(saveSoon.current), []);
+  const onSpot = useCallback(
+    (spot: Spot | null) => {
+      spots.current = { ...spots.current, [listKey]: spot };
+      clearTimeout(saveSoon.current);
+      saveSoon.current = window.setTimeout(save, 150);
+    },
+    [listKey, save],
+  );
+  const onFocusItem = useCallback(
+    (id: number) => {
+      focus.current = id;
+      save();
+    },
+    [save],
+  );
+  // a list shown again goes back to where it was; the focus too when the page itself is come back to
+  const restore = () => ({ spot: spots.current[listKey] ?? null, focus: firstGrid.current ? focus.current : null });
+  useEffect(() => {
+    if (items.items) firstGrid.current = false;
+  }, [items.items]);
 
   const changed = () => {
     void client.invalidateQueries({ queryKey: ['projects'] });
     void client.invalidateQueries({ queryKey: ['library'] });
+    void client.invalidateQueries({ queryKey: ['trash'] });
   };
   const run = (action: () => Promise<unknown>) => action().then(changed, (e: Error) => tell(e.message));
   const pick = (id: View) => {
@@ -114,7 +200,13 @@ export default function LibraryPage() {
           <Segmented choices={VIEWS} current={tab} onPick={pick} />
         </div>
         {/* What kind of item is shown applies to items, not to the folders of the Projects view. */}
-        <div>{!folders && <Segmented choices={KINDS} current={kind} onPick={setKind} />}</div>
+        <div>{!folders && !deleted && <Segmented choices={KINDS} current={kind} onPick={setKind} />}</div>
+        <span style={{ flex: 1 }} />
+        {!folders && !deleted && (
+          <div role="group" aria-label="Card size">
+            <Segmented choices={SIZES} current={size} onPick={(id) => userPrefs.setStudio({ library_size: id })} />
+          </div>
+        )}
       </div>
       <div className="row" style={{ marginBottom: 16 }}>
         {tab === 'projects' && open ? (
@@ -142,13 +234,14 @@ export default function LibraryPage() {
                   title: `Delete "${open.name}"?`,
                   danger: true,
                   confirm: 'Delete project',
-                  message: `Its ${open.items} items, its modules and its NeuralCore are deleted with it, for good. This can't be undone.`,
+                  message: `Its ${open.items} items, its modules and its NeuralCore go with it.${approvedInIt(open.approved)} You can restore it for 30 days from Recently deleted on All projects.`,
                 }).then(
                   (sure) =>
                     sure &&
                     void run(async () => {
                       await api('/api/projects/' + open.id, { method: 'DELETE' });
                       setOpenId(null);
+                      movedToBin({ projects: [open.id], done: changed });
                     }),
                 )
               }
@@ -156,7 +249,7 @@ export default function LibraryPage() {
               Delete project
             </button>
           </>
-        ) : tab === 'projects' && shownOrg.current && !shownOrg.isOlder ? (
+        ) : tab === 'projects' && shownOrg.current && !shownOrg.isOlder && mayCreate(shownOrg.current.role) ? (
           <button
             className="btn small"
             onClick={() =>
@@ -171,21 +264,41 @@ export default function LibraryPage() {
           </button>
         ) : null}
       </div>
-      {folders ? (
+      {deleted ? (
+        <RecentlyDeleted show="items" />
+      ) : folders ? (
         <Folders projects={projects} q={q} onOpen={(p) => setOpenId(p.id)} />
+      ) : items.items?.length && !items.isError ? (
+        <VirtualGrid
+          key={listKey}
+          className={css('media-grid') + (SIZE_CLASS[size] ? ' ' + SIZE_CLASS[size] : '')}
+          role="feed"
+          label="Library"
+          items={items.items}
+          total={items.hasNextPage ? null : items.items.length}
+          more={items.hasNextPage}
+          busy={items.isFetchingNextPage}
+          onMore={() => void items.fetchNextPage()}
+          restore={restore}
+          onSpot={onSpot}
+          onFocusItem={onFocusItem}
+          render={(item, cell) => (
+            <MediaCard
+              key={item.id}
+              item={item}
+              cell={cell}
+              manage
+              projects={projectsQuery.data ?? []}
+              onChanged={changed}
+            />
+          )}
+        />
       ) : (
-        <div className={css('media-grid')}>
+        <div className={css('media-grid') + (SIZE_CLASS[size] ? ' ' + SIZE_CLASS[size] : '')}>
           {items.isError ? (
             <ErrorBanner error={items.error} onRetry={() => void items.refetch()} wide />
           ) : !items.items ? (
             <Skeleton count={12} />
-          ) : items.items.length ? (
-            <>
-              {items.items.map((item) => (
-                <MediaCard key={item.id} item={item} manage projects={projectsQuery.data ?? []} onChanged={changed} />
-              ))}
-              <LoadMore pages={items} />
-            </>
           ) : (
             <EmptyState wide icon={q || project || kind ? 'search' : 'image'}>
               {q || project || kind ? 'Nothing matches.' : 'Nothing here yet. Make something on the Create page.'}

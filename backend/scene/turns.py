@@ -31,8 +31,8 @@ import re
 import time
 import uuid
 
-from . import conversations
-from .db import as_everyone
+from . import bug_offers, conversations
+from .db import as_everyone, offload
 
 UNWATCHED_LIMIT = 30 * 60   # seconds a turn may run with no page watching it before it is stopped
 KEEP_DAYS = 7               # a turn's row is deleted this many days after it started, if the page never kept it
@@ -42,6 +42,7 @@ BEAT_STALE = 90             # a running turn with no beat for this long was left
 ASK_AGAIN = 3               # seconds a page waits before it asks again about a turn another process runs
 MAX_STATUS = 600            # status lines ("Working…", one a second while nothing else is said) a running turn keeps
 ACCESS_CHECK = 5            # seconds between looks at whether a colleague following a turn may still see it
+SESSION_CHECK = 30          # seconds between looks at whether the owner watching their turn is still signed in (Task 36)
 KEPT_FOR = 10 * 60          # seconds a kept turn's row stays (the same id sent again soon after still joins it)
 ORPHAN_AFTER = 60           # seconds after its start a running row of this process with no task here is interrupted
 FINISH_TRIES = 2            # writes of a turn's end before it is left to the sweep
@@ -256,10 +257,19 @@ class Turns:
         turn = Turn(turn_id, user_id, project_id, tab, own)
         self.live[turn_id] = turn
         turn.task = asyncio.create_task(self._run(turn, work()))
+        if not message["auto"]:   # Task 33: the person says something is broken: a report card under this turn
+            await self._offer(bug_offers.after_said, self.db, user_id, project_id, tab, turn_id, message["instruction"])
         return None
 
+    async def _offer(self, how, *args):
+        """Task 33: draft a bug report card (bug_offers.py). Never stops or slows the turn when it can't."""
+        try:
+            await offload(how, *args)
+        except Exception as e:
+            print("A bug report card was not kept: {}: {}".format(type(e).__name__, e))
+
     async def _run(self, turn, events):
-        answer, error = None, None
+        answer, error, failure = None, None, None
         try:
             async for event in events:
                 if event.get("type") == "plan":
@@ -271,7 +281,7 @@ class Turns:
         except asyncio.CancelledError:
             error = {"type": "interrupted" if self.closing else "stopped"}
         except Exception as failed:   # the turn's own failure: its last line, as the stream always sent it
-            error = error_line(failed)
+            error, failure = error_line(failed), failed
         turn.finishing = True
         line = answer or error
         state = "done" if answer else line["type"]
@@ -289,6 +299,8 @@ class Turns:
                 else:
                     with contextlib.suppress(asyncio.CancelledError):
                         await asyncio.sleep(1)
+        if state == "error":   # Task 33: something of ours broke: a report card under it (never sent without a click)
+            await self._offer(bug_offers.after_turn_error, self.db, turn, failure, line)
         turn.state = state
         turn.add(line)
         turn.end()
@@ -303,11 +315,12 @@ class Turns:
             (state, json.dumps(conversations.clean(line), ensure_ascii=False) if state == "done" else None, error,
              json.dumps(out, ensure_ascii=False) if out else None, turn.id))
 
-    async def watch(self, turn_id, keep_alive, view=None):
+    async def watch(self, turn_id, keep_alive, view=None, signed_in=None):
         """Every line of a turn so far, then the live ones, with {"type": "ping"} after keep_alive quiet seconds; the
         last line is the plan, the error, or the stop. A turn this process does not run: one line from its row. The
         caller has checked the turn is the user's. view(event): the owner's filter (internals.Reader.view; the turn's
-        own when not given)."""
+        own when not given). signed_in(): whether the watcher's session still holds, asked every SESSION_CHECK
+        seconds; once not (signed out, idle, ended), the watch ends on {"type": "closed"} and the turn runs on."""
         turn = self.live.get(turn_id)
         if turn is None:
             row = await self.row(turn_id)
@@ -318,17 +331,17 @@ class Turns:
             return
         turn.watchers += 1
         try:
-            async for line in self._lines(turn, keep_alive, view or turn.own):
+            async for line in self._lines(turn, keep_alive, view or turn.own, signed_in, every=SESSION_CHECK):
                 yield line
         finally:
             turn.watchers -= 1
             turn.left = time.monotonic()
 
-    async def _lines(self, turn, keep_alive, view, allowed=None, cut=None):
+    async def _lines(self, turn, keep_alive, view, allowed=None, cut=None, every=ACCESS_CHECK):
         """The turn's lines through `view`. Someone following it (allowed given) is asked again at every pass, at most
         ACCESS_CHECK seconds apart, and `cut` (set by close_followers) ends it at once: {"type": "closed"}."""
         seen, checked, quiet = 0, time.monotonic(), time.monotonic()
-        wait = min(keep_alive, ACCESS_CHECK) if allowed is not None else keep_alive
+        wait = min(keep_alive, every) if allowed is not None else keep_alive
         while True:
             wake = turn.wake
             while seen < len(turn.events):
@@ -354,7 +367,7 @@ class Turns:
             if cut is not None and cut.is_set():
                 yield {"type": "closed"}
                 return
-            if allowed is not None and time.monotonic() - checked >= min(ACCESS_CHECK, wait):
+            if allowed is not None and time.monotonic() - checked >= min(every, wait):
                 checked = time.monotonic()
                 if not await allowed():   # their access was taken away while they followed it
                     yield {"type": "closed"}

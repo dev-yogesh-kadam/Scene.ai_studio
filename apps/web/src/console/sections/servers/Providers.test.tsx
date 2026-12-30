@@ -1,7 +1,9 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProvidersPart } from './Providers';
+import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
+import { ProviderPage, ProvidersPart } from './Providers';
 import {
   checkWords,
   keyWords,
@@ -12,6 +14,15 @@ import {
   type ProviderKey,
   type ProvidersData,
 } from './providerWords';
+
+// Task 35A: the list (ProvidersPart) shows one short card a provider and What makes what; each provider's page
+// (ProviderPage) has its keys, models and options. Both use links, so both are drawn in a router.
+const routed = (ui: ReactNode) => render(<MemoryRouter>{ui}</MemoryRouter>);
+const list = (data: ProvidersData) => routed(<ProvidersPart data={data} refresh={async () => undefined} />);
+const page = (data: ProvidersData, id: number) =>
+  routed(
+    <ProviderPage data={data} provider={data.providers.find((p) => p.id === id)!} refresh={async () => undefined} />,
+  );
 
 const KEY: ProviderKey = {
   id: 7,
@@ -179,7 +190,7 @@ describe('the Providers part', () => {
       saved: true,
       check: { ok: true, status: 'ok', error: '', models: 22, credits: 91296 },
     });
-    render(<ProvidersPart data={DATA} refresh={async () => undefined} />);
+    list(DATA);
     await user.click(screen.getByRole('button', { name: 'Add key' }));
     await user.selectOptions(screen.getByLabelText('Provider'), 'new:model_server');
     await user.type(screen.getByLabelText('Name'), 'Zoro');
@@ -202,9 +213,12 @@ describe('the Providers part', () => {
       },
     });
     expect(screen.queryByTestId('add-key')).not.toBeInTheDocument(); // it worked: the form closes
-    const card = screen.getByTestId('provider-3');
-    expect(within(card).getByText('…1234')).toBeInTheDocument();
-    expect(within(card).getByText('Works · 91,296 credits')).toBeInTheDocument();
+    // the new provider's short card: its line, and its page link (where its key shows its label and last 4)
+    expect(screen.getByTestId('tile-3-line')).toHaveTextContent('22 models · 1 key');
+    expect(within(screen.getByTestId('tile-3')).getByRole('link', { name: 'Zoro' })).toHaveAttribute(
+      'href',
+      '/endpoints/3',
+    );
     expect(document.body.textContent).not.toContain('mk_live_alpha1234');
   });
 
@@ -212,7 +226,7 @@ describe('the Providers part', () => {
     const user = userEvent.setup();
     const failing = { ok: false, status: 'invalid', error: 'This key is not known.', models: 0 };
     const sent = serve({ ...DATA, saved: false, check: failing }, { ...WITH_V1, saved: true, check: failing });
-    render(<ProvidersPart data={WITH_V1} refresh={async () => undefined} />);
+    list(WITH_V1);
     await user.click(screen.getByRole('button', { name: 'Add key' }));
     await user.selectOptions(screen.getByLabelText('Provider'), '3');
     expect(screen.queryByLabelText('Address')).not.toBeInTheDocument(); // an existing provider: only the key
@@ -234,8 +248,12 @@ describe('the Providers part', () => {
       ...WITH_V1,
       providers: [DATA.providers[0], { ...WITH_V1.providers[1], keys: [{ ...KEY, unlocks }] }],
     };
-    render(<ProvidersPart data={data} refresh={async () => undefined} />);
+    page(data, 3);
     expect(screen.getByTestId('unlocks-7')).toHaveTextContent('Unlocks Video: Seedance 2.5 · Voiceover: Speech');
+    expect(screen.getByTestId('key-7')).toHaveTextContent('…1234');
+    // its models by category, each folding
+    expect(screen.getByTestId('provider-models-3')).toHaveTextContent('Video (1)');
+    expect(screen.getByTestId('provider-models-3')).toHaveTextContent('Voiceover (1)');
   });
 
   it('pastes several keys: each line is said, and a new provider is made once', async () => {
@@ -259,7 +277,7 @@ describe('the Providers part', () => {
         results: [{ line: 1, label: 'Video key', saved: false, check: ok, words: 'Already here as Video key' }],
       },
     );
-    render(<ProvidersPart data={DATA} refresh={async () => undefined} />);
+    list(DATA);
     await user.click(screen.getByRole('button', { name: 'Add key' }));
     await user.selectOptions(screen.getByLabelText('Provider'), 'new:model_server');
     await user.click(screen.getByRole('button', { name: 'Several keys' }));
@@ -283,15 +301,56 @@ describe('the Providers part', () => {
 
   it('says what makes what: each kind of work, its models and their keys, read only', async () => {
     const sent = serve();
-    render(<ProvidersPart data={WITH_V1} refresh={async () => undefined} />);
+    list(WITH_V1);
     const transcribe = await screen.findByTestId('capability-transcribe');
     expect(transcribe).toHaveTextContent('Transcription');
+    expect(transcribe).toHaveTextContent('Zoro'); // who makes it
     expect(transcribe).toHaveTextContent('A, B (test key)');
-    expect(screen.getByTestId('capability-music')).toHaveTextContent('Nothing makes this yet: add a provider key');
+    // the kinds nothing makes yet, under one fold
+    expect(within(screen.getByTestId('nothing-makes')).getByTestId('capability-music')).toHaveTextContent(
+      'Music: add a provider key',
+    );
+    expect(screen.getByTestId('nothing-makes')).toHaveTextContent('Nothing makes this yet (1)');
     expect(screen.getByTestId('what-makes-what')).toHaveTextContent('Nothing makes 1 kind of work yet');
     expect(within(screen.getByTestId('what-makes-what')).queryByRole('button')).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/ComfyUI|router/i);
     expect(sent).toEqual([]); // only read
+  });
+
+  it('what makes what: a search finds a model and who makes it; the filters narrow it', async () => {
+    const user = userEvent.setup();
+    serveWith({
+      capabilities: [
+        {
+          capability: 'text_to_video',
+          words: 'Video',
+          models: [
+            {
+              id: 'h3',
+              name: 'MiniMax H3',
+              providers: ['Zoro'],
+              keys: [{ label: 'No key', mode: 'live', status: 'ok' }],
+            },
+            { id: 'hailuo', name: 'MiniMax Hailuo 3', providers: ['OpenRouter'], keys: [] },
+            { id: 'veo', name: 'Veo 3.1', providers: ['OpenRouter'], keys: [] },
+          ],
+          live: true,
+          state: 'provider',
+        },
+      ],
+    });
+    list(WITH_V1);
+    const table = await screen.findByTestId('what-makes-what');
+    await user.type(within(table).getByPlaceholderText('Search model, work or provider'), 'minimax');
+    await vi.waitFor(() => expect(within(table).queryByText('Veo 3.1')).toBeNull());
+    expect(within(table).getByText('MiniMax H3')).toBeTruthy();
+    expect(within(table).getByText('MiniMax Hailuo 3')).toBeTruthy();
+    await user.selectOptions(within(table).getByLabelText('Made by'), 'OpenRouter');
+    expect(within(table).queryByText('MiniMax H3')).toBeNull();
+    await user.selectOptions(within(table).getByLabelText('Made by'), '');
+    await user.selectOptions(within(table).getByLabelText('Has a key'), 'yes');
+    expect(within(table).getByText('MiniMax H3')).toBeTruthy();
+    expect(within(table).queryByText('MiniMax Hailuo 3')).toBeNull();
   });
 });
 
@@ -365,9 +424,12 @@ const WITH_OPENROUTER: ProvidersData = {
 describe('the OpenRouter card', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('shows with no key, above the Claude accounts, with a grey dot and its one line', () => {
+  it('shows with no key: on the list a short card saying so, on its page a grey dot and its one line', () => {
     serve();
-    render(<ProvidersPart data={WITH_OPENROUTER} refresh={async () => undefined} />);
+    list(WITH_OPENROUTER);
+    expect(screen.getByTestId('tile-9-line')).toHaveTextContent('No key yet');
+    expect(within(screen.getByTestId('tile-9')).queryByRole('button', { name: 'Switch off' })).toBeNull();
+    page(WITH_OPENROUTER, 9);
     const card = screen.getByTestId('openrouter-card');
     expect(within(card).getByText('No key yet')).toBeTruthy();
     expect(
@@ -375,8 +437,6 @@ describe('the OpenRouter card', () => {
     ).toBeTruthy();
     expect(within(card).getByTestId('openrouter-dot').className).not.toMatch(/online|offline/);
     expect(within(card).queryByRole('button', { name: 'Remove' })).toBeNull();
-    const order = card.compareDocumentPosition(screen.getByTestId('claude-accounts'));
-    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('opens the form set to OpenRouter: key, label, max at once, daily cap, no provider list, no address', async () => {
@@ -387,7 +447,7 @@ describe('the OpenRouter card', () => {
       saved: true,
       check: { ok: true, status: 'ok', error: '', models: 2, credits: null, usd: OR_KEY.usd },
     });
-    render(<ProvidersPart data={WITH_OPENROUTER} refresh={async () => undefined} />);
+    page(WITH_OPENROUTER, 9);
     const card = screen.getByTestId('openrouter-card');
     await user.click(within(card).getByRole('button', { name: 'Add OpenRouter key' }));
     const form = within(card).getByTestId('add-key');
@@ -415,18 +475,18 @@ describe('the OpenRouter card', () => {
     const user = userEvent.setup();
     serve();
     const keyed = { ...OR_KEY, usd: { limit: 50, left: 42.5, used: 7.5, resets: 'monthly' }, alerts: [] };
-    render(
-      <ProvidersPart
-        data={{ ...WITH_OPENROUTER, providers: [...DATA.providers, { ...OPENROUTER, keys: [keyed], models: 2 }] }}
-        refresh={async () => undefined}
-      />,
-    );
+    const keyedData = {
+      ...WITH_OPENROUTER,
+      providers: [...DATA.providers, { ...OPENROUTER, keys: [keyed], models: 2 }],
+    };
+    page(keyedData, 9);
     const card = screen.getByTestId('openrouter-card');
     expect(within(card).getByTestId('openrouter-dot').className).toMatch(/online/);
     expect(within(card).getByTestId('key-21').textContent).toContain(
       'US$42.50 left of a US$50.00 limit (resets monthly)',
     );
     for (const name of ['Test', 'Edit', 'Remove']) expect(within(card).getByRole('button', { name })).toBeTruthy();
+    list(keyedData);
     await user.click(screen.getByRole('button', { name: 'Add key' }));
     const options = Array.from((screen.getByLabelText('Provider') as HTMLSelectElement).options).map((o) => o.text);
     expect(options).toContain('OpenRouter (OpenRouter)');
@@ -483,14 +543,16 @@ describe('the ElevenLabs card', () => {
 
   it('shows with no key, right below OpenRouter, grey, "No key yet", its line and Add ElevenLabs key', () => {
     serve();
-    render(<ProvidersPart data={WITH_ELEVEN} refresh={async () => undefined} />);
+    list(WITH_ELEVEN);
+    const after = screen.getByTestId('tile-9').compareDocumentPosition(screen.getByTestId('tile-10'));
+    expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId('tile-10-line')).toHaveTextContent('No key yet');
+    page(WITH_ELEVEN, 10);
     const card = screen.getByTestId('elevenlabs-card');
     expect(within(card).getByText('No key yet')).toBeTruthy();
     expect(within(card).getByText('Voiceovers and sound effects. Uses your ElevenLabs plan.')).toBeTruthy();
     expect(within(card).getByTestId('elevenlabs-dot').className).not.toMatch(/online|offline/);
     expect(within(card).getByRole('button', { name: 'Add ElevenLabs key' })).toBeTruthy();
-    const after = screen.getByTestId('openrouter-card').compareDocumentPosition(card);
-    expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('adds a key on the card: key, label, max at once, daily cap; the key is never shown again', async () => {
@@ -501,7 +563,7 @@ describe('the ElevenLabs card', () => {
       saved: true,
       check: { ok: true, status: 'ok', error: '', models: 2, credits: null, eleven: EL_KEY.eleven },
     });
-    render(<ProvidersPart data={WITH_ELEVEN} refresh={async () => undefined} />);
+    page(WITH_ELEVEN, 10);
     const card = screen.getByTestId('elevenlabs-card');
     await user.click(within(card).getByRole('button', { name: 'Add ElevenLabs key' }));
     const form = within(card).getByTestId('add-key');
@@ -529,12 +591,7 @@ describe('the ElevenLabs card', () => {
   it('with a key: green dot, the plan note for a small plan, and Test, Edit, Switch off, Remove', () => {
     serve();
     const pro = { ...EL_KEY, alerts: ["This plan doesn't cover customer use. Use a Scale or Business key."] };
-    render(
-      <ProvidersPart
-        data={{ ...WITH_ELEVEN, providers: [...WITH_OPENROUTER.providers, { ...ELEVEN, keys: [pro], models: 2 }] }}
-        refresh={async () => undefined}
-      />,
-    );
+    page({ ...WITH_ELEVEN, providers: [...WITH_OPENROUTER.providers, { ...ELEVEN, keys: [pro], models: 2 }] }, 10);
     const card = screen.getByTestId('elevenlabs-card');
     expect(within(card).getByTestId('elevenlabs-dot').className).toMatch(/online/);
     expect(within(card).getByText("This plan doesn't cover customer use. Use a Scale or Business key.")).toBeTruthy();
@@ -545,12 +602,7 @@ describe('the ElevenLabs card', () => {
   it('replaces the key in Edit: the new key is sent in the old one’s place, label and settings kept', async () => {
     const user = userEvent.setup();
     const sent = serve({ ...WITH_ELEVEN, providers: [...WITH_OPENROUTER.providers, { ...ELEVEN, keys: [EL_KEY] }] });
-    render(
-      <ProvidersPart
-        data={{ ...WITH_ELEVEN, providers: [...WITH_OPENROUTER.providers, { ...ELEVEN, keys: [EL_KEY], models: 2 }] }}
-        refresh={async () => undefined}
-      />,
-    );
+    page({ ...WITH_ELEVEN, providers: [...WITH_OPENROUTER.providers, { ...ELEVEN, keys: [EL_KEY], models: 2 }] }, 10);
     const line = screen.getByTestId('key-31');
     await user.click(within(line).getByRole('button', { name: 'Edit' }));
     await user.type(within(line).getByLabelText('New key'), 'sk_newnewnewNEW1');

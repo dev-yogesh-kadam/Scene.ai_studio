@@ -58,7 +58,7 @@ class Recorder:
             sender.on_delivered = self.forget_words   # told which calls' words Langfuse took
 
     def record(self, purpose, model, asked, started, messages, answer_format, content=None, usage=None, error=None, tool=None,
-               metadata=None):
+               metadata=None, rounds=None):
         acting = ACTING.get()
         usage = usage or {}
         user_id = int(acting) if acting not in (EVERYONE, None) and str(acting).isdigit() else None
@@ -76,6 +76,11 @@ class Recorder:
             (self.folder / "{}.json.gz".format(call_id)).write_bytes(gzip.compress(json.dumps(kept, ensure_ascii=False).encode("utf-8")))
         except (OSError, TypeError, ValueError):
             pass   # the row is what counts; the words are a help
+        if rounds:   # Task 58A: its rounds, kept as long as the row (no words in them: what each was for and its tokens)
+            try:
+                (self.folder / "{}.rounds.json".format(call_id)).write_text(json.dumps(rounds, ensure_ascii=False), encoding="utf-8")
+            except (OSError, TypeError, ValueError):
+                pass
         if self.langfuse is not None:
             try:
                 self.langfuse.add(purpose, model, asked, started, ended, shown, content, usage, error, tool,
@@ -100,6 +105,14 @@ class Recorder:
                 pass
         return gone
 
+    def rounds(self, call_id):
+        """Task 58A: a call's rounds ({"for", "rounds": [{"n", "for", "tools", "input", "cache_read", "cache_write",
+        "output", "seconds"}]}), or None."""
+        try:
+            return json.loads((self.folder / "{}.rounds.json".format(int(call_id))).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
     def exchange(self, call_id):
         try:
             return json.loads(gzip.decompress((self.folder / "{}.json.gz".format(int(call_id))).read_bytes()))
@@ -116,6 +129,12 @@ class Recorder:
             for path in self.folder.glob("*.json.gz"):
                 try:
                     if path.stat().st_mtime < now - KEEP_EXCHANGES:
+                        path.unlink()
+                except OSError:
+                    pass
+            for path in self.folder.glob("*.rounds.json"):   # Task 58A: as long as the rows
+                try:
+                    if path.stat().st_mtime < now - KEEP_CALLS:
                         path.unlink()
                 except OSError:
                     pass

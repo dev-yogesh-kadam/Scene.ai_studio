@@ -1,3 +1,6 @@
 {
-  "studio_first_load_js": 452237
+  "studio_first_load_js": 452237,
+  "console_first_load_js_gzip": 92160,
+  "canvas_page_gzip": 57344,
+  "agent_gzip": 45056
 }

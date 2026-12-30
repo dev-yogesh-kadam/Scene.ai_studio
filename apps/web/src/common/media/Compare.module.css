@@ -1,0 +1,140 @@
+/* Compare (Task 57): two side by side on a wide screen, one above the other on a narrow one. */
+.compare {
+  width: min(1400px, calc(100vw - 32px));
+  max-width: none;
+  height: min(920px, calc(100dvh - 32px));
+  max-height: none;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface, var(--canvas));
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+}
+.compare::backdrop {
+  background: var(--scrim);
+}
+.compare:not([open]) {
+  display: none;
+}
+.panes {
+  flex: 1;
+  min-height: 240px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.pane {
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 160px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--canvas);
+  touch-action: none;
+}
+.panes[data-zoomed] .stage {
+  cursor: grab;
+}
+.media {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center;
+}
+.media img,
+.media video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+.caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+.caption b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 50%;
+}
+.state {
+  padding: 0 8px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--line-strong);
+  font-size: 12px;
+}
+.quiet {
+  color: var(--muted);
+  font-size: 12px;
+}
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.transport input {
+  flex: 1;
+  min-width: 80px;
+}
+.facts table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.facts caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 4px;
+}
+.facts th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  width: 110px;
+  vertical-align: top;
+  padding: 4px 8px 4px 0;
+}
+.facts td {
+  width: calc(50% - 55px);
+  vertical-align: top;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+.keys {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 720px) {
+  .compare {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 16px);
+    padding: 12px;
+  }
+  .panes {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+  .facts th {
+    width: 80px;
+  }
+}

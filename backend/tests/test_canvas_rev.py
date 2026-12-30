@@ -2,6 +2,7 @@
 older copy is refused (409) without changing anything; a viewer can't save it; someone outside can't touch it."""
 
 from test_api import ADMIN
+from orgs_help import add_guest
 from test_sharing import BOB, CAT, as_, setup
 
 LAYOUT = {"rows": [{"id": 1, "name": "Shot 1", "keys": [1, 2]}], "count": 1, "picks": {}}
@@ -65,12 +66,12 @@ def test_a_save_tells_the_project_and_a_wrong_rev_tells_no_one(client, monkeypat
 def test_suggestions_are_only_people_already_worked_with_and_everyone_for_an_admin(client):
     # Bob, made first, is the admin; Ada (signed in) and Cat have accounts. Bob and Cat are not put in Ada's
     # organization here: its people are suggested too (test_orgs.py), which is not what this test is about
-    _, film = setup(client, members=False)
+    _, film = setup(client, members=False, studio_admin=True)
     def names(q):
         return [p["name"] for p in client.get("/api/people", params={"q": q}).json()["people"]]
     assert names("example") == []                 # Ada shares nothing yet: no list of users for a member
     assert names("") == []
-    client.post("/api/projects/{}/members".format(film), json={"people": [{"email": CAT["email"], "role": "viewer"}]})
+    add_guest(client, film, CAT, "viewer")   # a guest, added before Task 33 (part 4): a project's Add takes only its organization's people now
     assert names("cat") == ["Cat"] and names("example") == ["Cat"]
     assert names("%") == [] and names("_") == []  # wildcards are letters here
     as_(client, CAT)

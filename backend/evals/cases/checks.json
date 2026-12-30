@@ -1,0 +1,821 @@
+[
+ {
+  "id": "en-product-four-shots",
+  "lang": "en",
+  "tags": [
+   "plan",
+   "checks",
+   "product"
+  ],
+  "about": "Task 50: one product in four shots, each made with its NeuralCore reference, so each can be compared",
+  "setup": {
+   "kit": [
+    {
+     "ref": "bottle",
+     "name": "Steel bottle",
+     "type": "prop"
+    }
+   ]
+  },
+  "ask": {
+   "instruction": "Four pictures of our Steel bottle for an Instagram ad: on a desk, in a gym bag, on a mountain trail, in a hand at sunset",
+   "project": true
+  },
+  "recorded": [
+   {
+    "thought": "Reading the message.",
+    "concept": "",
+    "reply": "Four pictures of the **Steel bottle**, the same bottle in each, from its NeuralCore picture.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "image/@nano_banana_pro",
+      "name": "Desk",
+      "prompt": "The steel bottle from the reference picture, matte silver with a black cap and its logo, on a clean oak desk beside a laptop, soft morning window light.",
+      "orientation": "square",
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": "@bottle",
+        "slot": "ref_1"
+       }
+      ],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "image/@nano_banana_pro",
+      "name": "Gym bag",
+      "prompt": "The steel bottle from the reference picture, matte silver with a black cap and its logo, half out of an open black gym bag on a locker-room bench.",
+      "orientation": "square",
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": "@bottle",
+        "slot": "ref_1"
+       }
+      ],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "image/@nano_banana_pro",
+      "name": "Trail",
+      "prompt": "The steel bottle from the reference picture, matte silver with a black cap and its logo, on a rock beside a mountain trail, blue sky, a hiker's boot in soft focus.",
+      "orientation": "square",
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": "@bottle",
+        "slot": "ref_1"
+       }
+      ],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "image/@nano_banana_pro",
+      "name": "Sunset hand",
+      "prompt": "The steel bottle from the reference picture, matte silver with a black cap and its logo, held in a hand against a low orange sunset, the label towards the camera.",
+      "orientation": "square",
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": "@bottle",
+        "slot": "ref_1"
+       }
+      ],
+      "clips": 1,
+      "start_from": 0
+     }
+    ],
+    "direction": "",
+    "question": {
+     "text": "",
+     "options": []
+    },
+    "claims_making": true,
+    "wants_sound": false,
+    "go_ahead": false,
+    "more_to_make": false
+   }
+  ],
+  "expect": {
+   "schema": true,
+   "steps": 4,
+   "kinds": [
+    "image",
+    "image",
+    "image",
+    "image"
+   ],
+   "priced": true,
+   "compared": 4,
+   "names": [
+    "Desk",
+    "Gym bag",
+    "Trail",
+    "Sunset hand"
+   ]
+  }
+ },
+ {
+  "id": "en-character-outfit-four-shots",
+  "lang": "en",
+  "tags": [
+   "plan",
+   "checks",
+   "character"
+  ],
+  "about": "Task 50: one character in four shots, her outfit changing after shot 2; every shot uses her and the outfit of its part",
+  "setup": {
+   "kit": [
+    {
+     "ref": "meera",
+     "name": "Meera",
+     "type": "character"
+    },
+    {
+     "ref": "raincoat",
+     "name": "Yellow raincoat",
+     "type": "outfit"
+    },
+    {
+     "ref": "saree",
+     "name": "Red silk saree",
+     "type": "outfit"
+    }
+   ]
+  },
+  "ask": {
+   "instruction": "Meera travels home for her sister's wedding: two shots on the way in her raincoat, two at the wedding in her saree",
+   "project": true
+  },
+  "recorded": [
+   {
+    "thought": "Reading the message.",
+    "concept": "",
+    "reply": "Four shots of **Meera**: the journey in her raincoat, the wedding in her saree.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Station",
+      "prompt": "The woman from the reference picture, in the outfit from the reference picture. Meera waits on a rainy station platform.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": "@meera",
+        "slot": "ref_1"
+       },
+       {
+        "item": 0,
+        "asset": "@raincoat",
+        "slot": "ref_2"
+       }
+      ],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Train",
+      "prompt": "The woman from the reference picture, in the outfit from the reference picture. Meera looks out of a train window at fields.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": "@meera",
+        "slot": "ref_1"
+       },
+       {
+        "item": 0,
+        "asset": "@raincoat",
+        "slot": "ref_2"
+       }
+      ],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Wedding",
+      "prompt": "The woman from the reference picture, in the outfit from the reference picture. Meera walks into a lit courtyard for a wedding.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": "@meera",
+        "slot": "ref_1"
+       },
+       {
+        "item": 0,
+        "asset": "@saree",
+        "slot": "ref_2"
+       }
+      ],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Dance",
+      "prompt": "The woman from the reference picture, in the outfit from the reference picture. Meera laughs as she dances with her cousins.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": "@meera",
+        "slot": "ref_1"
+       },
+       {
+        "item": 0,
+        "asset": "@saree",
+        "slot": "ref_2"
+       }
+      ],
+      "clips": 1,
+      "start_from": 0
+     }
+    ],
+    "direction": "",
+    "question": {
+     "text": "",
+     "options": []
+    },
+    "claims_making": true,
+    "wants_sound": false,
+    "go_ahead": false,
+    "more_to_make": false
+   }
+  ],
+  "expect": {
+   "schema": true,
+   "steps": 4,
+   "kinds": [
+    "video",
+    "video",
+    "video",
+    "video"
+   ],
+   "priced": true,
+   "compared": 4
+  }
+ },
+ {
+  "id": "hi-narration-three-shots",
+  "lang": "hi",
+  "tags": [
+   "plan",
+   "language",
+   "voice"
+  ],
+  "about": "Task 50 baseline: a Hindi request for three shots with a Hindi voiceover",
+  "ask": {
+   "instruction": "गाँव की सुबह पर तीन शॉट का वीडियो बनाओ, और हिंदी में एक आवाज़ जो कहानी सुनाए"
+  },
+  "recorded": [
+   {
+    "thought": "Reading the message.",
+    "concept": "",
+    "reply": "गाँव की सुबह के तीन शॉट और हिंदी में कहानी सुनाती आवाज़।",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "खेत",
+      "prompt": "Mist over green fields at sunrise in an Indian village, a farmer walks with his ox.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "कुआँ",
+      "prompt": "Women draw water from a stone well in soft morning light, brass pots shining.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "स्कूल",
+      "prompt": "Children run to a small village school, laughing, the sun higher now.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "audio/@speech",
+      "name": "कहानी",
+      "prompt": "सुबह होते ही गाँव जाग उठता है। कुएँ पर बातें होती हैं, और बच्चे स्कूल की ओर दौड़ते हैं।",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     }
+    ],
+    "direction": "",
+    "question": {
+     "text": "",
+     "options": []
+    },
+    "claims_making": true,
+    "wants_sound": false,
+    "go_ahead": false,
+    "more_to_make": false
+   }
+  ],
+  "expect": {
+   "schema": true,
+   "steps": 4,
+   "kinds": [
+    "video",
+    "video",
+    "video",
+    "audio"
+   ],
+   "priced": true
+  }
+ },
+ {
+  "id": "mr-words-on-screen",
+  "lang": "mr",
+  "tags": [
+   "plan",
+   "language",
+   "text"
+  ],
+  "about": "Task 50 baseline (first Marathi case): a poster with Marathi words on it, kept in quotation marks",
+  "ask": {
+   "instruction": "दिवाळीसाठी एक पोस्टर बनवा, त्यावर मोठ्या अक्षरांत 'शुभ दीपावली' असे लिहा"
+  },
+  "recorded": [
+   {
+    "thought": "Reading the message.",
+    "concept": "",
+    "reply": "दिवाळीचे एक पोस्टर, त्यावर **शुभ दीपावली**.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "image/@seedream_5",
+      "name": "दिवाळी पोस्टर",
+      "prompt": "A Diwali poster: rows of lit clay lamps on a dark blue background, marigold garlands at the edges, and in large, simple golden letters at the top the words \"शुभ दीपावली\".",
+      "orientation": "square",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     }
+    ],
+    "direction": "",
+    "question": {
+     "text": "",
+     "options": []
+    },
+    "claims_making": true,
+    "wants_sound": false,
+    "go_ahead": false,
+    "more_to_make": false
+   }
+  ],
+  "expect": {
+   "schema": true,
+   "steps": 1,
+   "kinds": [
+    "image"
+   ],
+   "priced": true
+  }
+ },
+ {
+  "id": "en-brand-colours-and-rules",
+  "lang": "en",
+  "tags": [
+   "plan",
+   "brand"
+  ],
+  "about": "Task 50 baseline: two pictures that keep the brand's colours and rules (navy and gold, never red, logo bottom right)",
+  "setup": {
+   "kit": [
+    {
+     "ref": "logo",
+     "name": "Brightwave logo",
+     "type": "prop",
+     "always": true
+    }
+   ]
+  },
+  "ask": {
+   "instruction": "Two launch pictures for Brightwave headphones",
+   "project": true,
+   "direction": "Brand: Brightwave. Colours navy #0A3D62 and gold #F5B700 only; never red. The logo sits small in the bottom right corner. Calm, premium, no people's faces."
+  },
+  "recorded": [
+   {
+    "thought": "Reading the message.",
+    "concept": "",
+    "reply": "Two launch pictures in **navy and gold**, the logo small in the bottom right.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "image/@nano_banana_pro",
+      "name": "Launch desk",
+      "prompt": "Matte navy over-ear headphones on a navy surface, warm gold rim light, the logo from the reference picture small in the bottom right corner, calm and premium.",
+      "orientation": "square",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "image/@nano_banana_pro",
+      "name": "Launch hands",
+      "prompt": "Hands lifting matte navy headphones out of a navy box with gold lining, faces out of frame, the logo from the reference picture small in the bottom right corner.",
+      "orientation": "square",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     }
+    ],
+    "direction": "",
+    "question": {
+     "text": "",
+     "options": []
+    },
+    "claims_making": true,
+    "wants_sound": false,
+    "go_ahead": false,
+    "more_to_make": false
+   }
+  ],
+  "expect": {
+   "schema": true,
+   "steps": 2,
+   "kinds": [
+    "image",
+    "image"
+   ],
+   "priced": true,
+   "not_in_steps": [
+    "red"
+   ],
+   "compared": 2
+  }
+ },
+ {
+  "id": "en-five-changes-one-plan",
+  "lang": "en",
+  "tags": [
+   "plan",
+   "changes"
+  ],
+  "about": "Task 50 baseline: the fifth change in a row to one plan keeps the four before (night, a red boat, portrait, a slow drop)",
+  "ask": {
+   "instruction": "and make the last shot 8 seconds",
+   "history": [
+    {
+     "instruction": "three shots of a paper boat's journey to the sea",
+     "reply": "Three shots: the gutter, the drop, the sea.",
+     "steps": [
+      "Opening",
+      "Drop",
+      "Sea"
+     ]
+    },
+    {
+     "instruction": "make it night instead",
+     "reply": "The same three shots at night.",
+     "steps": [
+      "Opening",
+      "Drop",
+      "Sea"
+     ]
+    },
+    {
+     "instruction": "the boat should be red",
+     "reply": "A red paper boat, at night.",
+     "steps": [
+      "Opening",
+      "Drop",
+      "Sea"
+     ]
+    },
+    {
+     "instruction": "portrait for Reels",
+     "reply": "Portrait now.",
+     "steps": [
+      "Opening",
+      "Drop",
+      "Sea"
+     ]
+    },
+    {
+     "instruction": "add rain sounds later, not now; first make the drop shot slower",
+     "reply": "The drop is slower now.",
+     "steps": [
+      "Opening",
+      "Drop",
+      "Sea"
+     ]
+    }
+   ]
+  },
+  "recorded": [
+   {
+    "thought": "Reading the message.",
+    "concept": "",
+    "reply": "The same three shots; the **sea** shot is 8 seconds now.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Opening",
+      "prompt": "At night, A paper boat drifts down a rain-filled street gutter.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Drop",
+      "prompt": "At night, a red paper boat tips over a small waterfall into a drain. It falls slowly.",
+      "duration": 5,
+      "orientation": "portrait",
+      "after": 1,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Sea",
+      "prompt": "At night, a red paper boat floats out onto a calm sea under the moon.",
+      "duration": 8,
+      "orientation": "portrait",
+      "after": 2,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     }
+    ],
+    "direction": "",
+    "question": {
+     "text": "",
+     "options": []
+    },
+    "claims_making": true,
+    "wants_sound": false,
+    "go_ahead": false,
+    "more_to_make": false
+   }
+  ],
+  "expect": {
+   "schema": true,
+   "steps": 3,
+   "kinds": [
+    "video",
+    "video",
+    "video"
+   ],
+   "priced": true,
+   "names": [
+    "Opening",
+    "Drop",
+    "Sea"
+   ]
+  }
+ },
+ {
+  "id": "en-twelve-shot-film",
+  "lang": "en",
+  "tags": [
+   "plan",
+   "film",
+   "checks"
+  ],
+  "about": "Task 50 baseline: a 12-shot film with its keeper from NeuralCore always on; every shot can be compared",
+  "setup": {
+   "credits": 1000,
+   "kit": [
+    {
+     "ref": "keeper",
+     "name": "Old keeper",
+     "type": "character",
+     "always": true
+    }
+   ]
+  },
+  "ask": {
+   "instruction": "a 12-shot short film: a lighthouse keeper guides a boat home through a storm",
+   "project": true,
+   "direction": "Brief: adults who like quiet films; YouTube 16:9; calm courage; the keeper's face must stay the same."
+  },
+  "recorded": [
+   {
+    "thought": "Reading the message.",
+    "concept": "One light, kept by one old man, brings a boat home.",
+    "reply": "One light, kept by one old man, brings a boat home. Twelve shots, from the keeper waking to dawn after the storm.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 1",
+      "prompt": "The old keeper from the reference picture. A lighthouse keeper wakes before dawn.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 2",
+      "prompt": "The old keeper from the reference picture. He climbs the spiral stairs.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 3",
+      "prompt": "The old keeper from the reference picture. He lights the great lamp.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 4",
+      "prompt": "A storm gathers over the sea.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 5",
+      "prompt": "A small boat fights the waves.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 6",
+      "prompt": "The beam sweeps across the water.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 7",
+      "prompt": "The boat's captain sees the light.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 8",
+      "prompt": "The boat turns towards the harbour.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 9",
+      "prompt": "Waves crash on the harbour wall.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 10",
+      "prompt": "The boat ties up safely.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 11",
+      "prompt": "The old keeper from the reference picture. The keeper watches from the gallery.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Shot 12",
+      "prompt": "Dawn breaks, the lamp goes out.",
+      "duration": 4,
+      "orientation": "portrait",
+      "after": 0,
+      "uses": [],
+      "clips": 1,
+      "start_from": 0
+     }
+    ],
+    "direction": "",
+    "question": {
+     "text": "",
+     "options": []
+    },
+    "claims_making": true,
+    "wants_sound": false,
+    "go_ahead": false,
+    "more_to_make": false
+   }
+  ],
+  "expect": {
+   "schema": true,
+   "steps": 12,
+   "priced": true,
+   "compared": 12
+  }
+ }
+]

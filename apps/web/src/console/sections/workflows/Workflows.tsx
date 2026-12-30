@@ -1,14 +1,17 @@
 // The console's Workflows section: every model the providers offer (each a workflow of its own), who each is offered
-// to, its resolutions, how it has done, and a test run.
+// to, its resolutions, how it has done, and a test run. Task 35A fix 12: a filter by type (All, Video, Image, Audio,
+// Upscale and any other type found, each with its count) beside All / Need attention / Admins only / Off, both in the
+// address; a model opens a page at /workflows/<its id> (it was a side panel: WorkflowPage.tsx).
 
 import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { api } from '../../../common/api';
 import { Segmented } from '../../../common/components/Segmented';
-import { useFilters, useSection } from '../shared/context';
+import { useAddressFilters, useSection } from '../shared/context';
 import { Facts, Loaded, Table, ago, failed, number } from '../shared/ui';
 import { shownCredits } from '../../../common/format';
 import { ResolutionSwitches } from './ResolutionSwitches';
-import { WorkflowDrawer } from './WorkflowDrawer';
+import { WorkflowPage } from './WorkflowPage';
 import { PILL, Tag, needsAttention, succeeded, type Report } from './workflowData';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
@@ -58,17 +61,54 @@ function Offering({ report }: { report: Report }) {
   );
 }
 
+// The types in the order the filter lists them; any other type found comes after, as it is named.
+const TYPE_ORDER = ['video', 'image', 'audio', 'upscaler'];
+const TYPE_WORDS: Record<string, string> = { video: 'Video', image: 'Image', audio: 'Audio', upscaler: 'Upscale' };
+export const typeWords = (kind: string) => TYPE_WORDS[kind] || kind.charAt(0).toUpperCase() + kind.slice(1);
+
+/** The types of the models listed, each with its count: the four first, then any other, by name. */
+export function typesOf(workflows: { kind: string }[]) {
+  const counts = new Map<string, number>();
+  for (const w of workflows) counts.set(w.kind, (counts.get(w.kind) ?? 0) + 1);
+  const rank = (k: string) => (TYPE_ORDER.includes(k) ? TYPE_ORDER.indexOf(k) : TYPE_ORDER.length);
+  return [...counts.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
+}
+
 export default function Workflows() {
-  const [s, set] = useFilters<{ show: string }>('workflows');
-  const [opened, setOpened] = useState<string | null>(null);
+  const location = useLocation();
+  const id = location.pathname.slice('/workflows/'.length);
+  return location.pathname.startsWith('/workflows/') && id ? <ModelPage key={id} id={id} /> : <ModelList />;
+}
+
+/** One model's page, from the same list the section reads (its id escaped in the address). */
+function ModelPage({ id }: { id: string }) {
+  let wanted = id;
+  try {
+    wanted = decodeURIComponent(id);
+  } catch {
+    // an address typed by hand: looked for as it is
+  }
+  const query = useSection('workflows', ['list'], () => api<Report>('/api/admin/workflows'));
+  return (
+    <Loaded query={query}>
+      {(report) => <WorkflowPage workflow={report.workflows.find((w) => w.id === wanted)} report={report} />}
+    </Loaded>
+  );
+}
+
+function ModelList() {
+  const navigate = useNavigate();
+  const [s, set, search] = useAddressFilters('workflows', { show: '', type: '' });
   const query = useSection('workflows', ['list'], () => api<Report>('/api/admin/workflows'));
   return (
     <Loaded query={query}>
       {(report) => {
-        const shown = report.workflows.filter((w) =>
-          s.show === 'attention' ? needsAttention(w) : s.show ? w.audience === s.show : true,
+        const types = typesOf(report.workflows);
+        const shown = report.workflows.filter(
+          (w) =>
+            (!s.type || w.kind === s.type) &&
+            (s.show === 'attention' ? needsAttention(w) : s.show ? w.audience === s.show : true),
         );
-        const open = report.workflows.find((w) => w.id === opened);
         return (
           <>
             <Offering report={report} />
@@ -94,6 +134,19 @@ export default function Workflows() {
                 <h2>Models</h2>
                 <Segmented choices={SHOW} current={s.show} onPick={(show) => set({ show })} />
               </div>
+              <div className={css('toolbar')} data-testid="model-types">
+                <Segmented
+                  choices={[
+                    { id: '', label: `All · ${report.workflows.length}` },
+                    ...types.map(([kind, n]) => ({ id: kind, label: `${typeWords(kind)} · ${n}` })),
+                  ]}
+                  current={s.type}
+                  onPick={(type) => set({ type })}
+                />
+                <span className="muted small" style={{ marginLeft: 'auto' }}>
+                  {`${shown.length} shown`}
+                </span>
+              </div>
               <Table
                 head={['Model', 'Type', 'Offered to', 'Price', 'Jobs', 'Succeeded', 'Last used']}
                 rows={shown.map((w) => [
@@ -101,7 +154,7 @@ export default function Workflows() {
                     {w.title}
                     <div className="muted small">{w.model || w.id}</div>
                   </div>,
-                  w.kind,
+                  typeWords(w.kind),
                   <Tag key="a" of={PILL[w.audience]} />,
                   w.example ? (
                     shownCredits(w.example) + ' cr'
@@ -114,14 +167,16 @@ export default function Workflows() {
                   succeeded(w),
                   w.last_used ? ago(w.last_used) : '',
                 ])}
-                onRow={(i) => setOpened(shown[i].id)}
+                onRow={(i) =>
+                  void navigate('/workflows/' + encodeURIComponent(shown[i].id), { state: { list: search } })
+                }
                 empty="None."
               />
               <p className="muted small" style={{ marginTop: 10 }}>
-                Price: an image, or 5 seconds of video or sound. Select a model for a test run and who it is offered to.
+                Price: an image, or 5 seconds of video or sound. Select a model to open its page: who it is offered to,
+                its resolutions and a test run.
               </p>
             </div>
-            {open && <WorkflowDrawer key={open.id} workflow={open} report={report} onClose={() => setOpened(null)} />}
           </>
         );
       }}

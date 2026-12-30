@@ -1,0 +1,48 @@
+# The secret scan's short list (Task 44, 29 Dec 2026): gitleaks' own rules, minus the exact values it found in the
+# whole history that are NOT keys. No file is skipped: each entry is one exact value (anchored), so a real key
+# anywhere, also in these files, still stops a push.
+# Gone through on 29 Dec 2026 (gitleaks 8.18.4, 33 findings, 31 values, none a real key). Look again by 30 Jun 2027.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Made-up keys and passwords of the tests, file hashes, ComfyUI model names"
+regexes = [
+  # the tests' made-up accounts' passwords
+  '''^Smoke-test-2026-pass$''',
+  '''^Invite-person-2026-pass$''',
+  '''^Finance-35a-2026-pass$''',
+  '''^Empty-person-2026-pass$''',
+  '''^Plan-person-2026-pass$''',
+  '''^Shots-person-2026-pass$''',
+  # the tests' made-up provider keys (Providers.test.tsx, test_elevenlabs.py, test_openrouter.py)
+  '''^sk-or-v1-secretTEST$''',
+  '''^sk_0123456789abcdef0123456789abcdefTEST$''',
+  '''^sk-or-v1-0123456789abcdefTEST$''',
+  # RenderMachine.test.tsx's made-up token
+  '''^abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG$''',
+  # RFC 6238 appendix B's TOTP secret (test_security.py)
+  '''^GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ$''',
+  # test_observability.py: what the log scrubber must hide (AWS's documented example key, a made-up GitHub token,
+  # jwt.io's sample token, a two-line "private key", a made-up key)
+  '''^AKIAIOSFODNN7EXAMPLE$''',
+  '''^ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$''',
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U$''',
+  '''^-----BEGIN RSA PRIVATE KEY-----\\nMIIEow\\n-----END RSA PRIVATE KEY----(-)?$''',
+  '''^abc123def456ghi$''',
+  # test_ops.py's made-up key in a log line
+  '''^zz-abcdef123456$''',
+  # motion/library.lock.json: sha256 hashes of the motion library's files
+  '''^eaac0b25e67c56ae23fdc169c8bc5668b50356576dae1a63abe77fb214e0a052$''',
+  '''^6ea79d3c6ad0dd897e1c413ab9e546bb53922d1d0942946e0a2112d978a9a018$''',
+  '''^dba49036b1b4019e545a41ebcfcd7b7c7f5ba1c0a5f3f32737b4960d093304a4$''',
+  '''^5db92e264094715d5218569e6d7bd33efc93edaa300397f14764d0edbd951570$''',
+  '''^a65f3c684384d8af1924a3f5ba6f9467460894b0aa357fad4178173b1d6dfb4b$''',
+  '''^25cd02ae486cc5063e0215a4e4cfb15de83700c87ac48bac4d57dc6aaf3ebb89$''',
+  '''^ec04c80990132e2564ccf1c9cfeb978de4d5eea463acce4957c956a3642892bf$''',
+  # storage/cache/node_definitions.json (committed once in ab62077, untracked since 110dc89): ComfyUI model names
+  # under "key"
+  '''^kling-3\.0-turbo$''',
+  '''^happyhorse-1\.[01]-(t2v|i2v|r2v)$''',
+]

@@ -187,3 +187,33 @@ def test_the_query_indexes_of_0012_come_and_go_with_it(scratch):
     assert {"projects_user", "alerts_open"} <= indexes()
     schema.downgrade(scratch, "0011")
     assert not {"projects_user", "alerts_open"} & indexes()
+
+
+def test_the_canvas_versions_of_0060_come_and_go_with_it(scratch):
+    # Task 40B, after 0059
+    def shape():
+        with psycopg.connect(scratch) as conn:
+            table = conn.execute("SELECT to_regclass('public.board_versions') IS NOT NULL").fetchone()[0]
+            column = conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = 'boards' "
+                                  "AND column_name = 'saved_by'").fetchone()[0]
+            return table, column
+    schema.upgrade(scratch, "0060")
+    assert shape() == (True, 1)
+    schema.downgrade(scratch, "0059")
+    assert shape() == (False, 0)
+    schema.upgrade(scratch, "0060")
+    assert shape() == (True, 1)
+
+
+def test_the_preview_facts_of_0061_come_and_go_with_it(scratch):
+    # Task 48B, after 0060
+    def columns():
+        with psycopg.connect(scratch) as conn:
+            return {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = "
+                                               "'generations' AND column_name LIKE 'preview_%'")}
+    schema.upgrade(scratch, "0061")
+    assert columns() == {"preview_bytes", "preview_seconds"}
+    schema.downgrade(scratch, "0060")
+    assert columns() == set()
+    schema.upgrade(scratch, "0061")
+    assert columns() == {"preview_bytes", "preview_seconds"}

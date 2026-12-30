@@ -1,0 +1,177 @@
+<!doctype html>
+<!--
+  Lockup Hero (the studio's own ad piece, Task 61): the product with its name and line, the end card of an ad.
+  Two layouts: "stack" (the product large in the upper part, the name and the line centred under it) and "over" (the
+  product big in the frame, the name and line over the lower third on a quiet scrim). The product settles in (scale
+  1.04 to 1, rising a little), an optional logo arrives by a mask wipe, the name rises in a line mask and the line
+  follows; then everything holds still.
+
+  Slots: "plate" (the film's shot, full bleed; default a plain studio ground), "product" (a cut-out picture; default a
+  plain bottle drawn here), "logo" (optional, a small picture above the name; empty = no logo).
+  Timing: IN = at + 1.45 s, then a still HOLD; a mount shorter than IN shrinks the move to fit. Seek-safe: one paused
+  timeline, styles tweened straight on their elements, nothing random, no timers, nothing fetched.
+-->
+<html
+  lang="en"
+  data-composition-id="ad-lockup-hero"
+  data-composition-duration="4"
+  data-composition-variables='[
+    {"id":"name","type":"string","label":"Product name","default":"Aurel Cold Brew"},
+    {"id":"line","type":"string","label":"Line under the name (empty hides it)","default":"Slow-steeped. Served cold."},
+    {"id":"layout","type":"enum","label":"Layout","default":"stack","options":["stack","over"]},
+    {"id":"font","type":"enum","label":"Font","default":"Fraunces","options":["Fraunces","Playfair Display","DM Serif Display","Cormorant Garamond","Inter","Montserrat"]},
+    {"id":"ink","type":"color","label":"Colour of the words","default":"#1c1916"},
+    {"id":"accent","type":"color","label":"Accent (cap and label of the drawn product)","default":"#8a4b23"},
+    {"id":"ground","type":"color","label":"Ground (and the scrim behind the words)","default":"#ece4d7"},
+    {"id":"at","type":"number","label":"When the move starts (s)","default":0.2,"min":0,"max":4}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Lockup Hero</title>
+  </head>
+  <body>
+    <template>
+      <div id="root" data-composition-id="ad-lockup-hero" data-duration="4" data-fps="30">
+        <style>
+          #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
+            --alh-ground: #ece4d7; --alh-ink: #1c1916; --alh-accent: #8a4b23; background: var(--alh-ground); }
+          #root *, #root *::before, #root *::after { box-sizing: border-box; }
+          .alh-fonts-1 { font-family: "Fraunces", serif; } .alh-fonts-2 { font-family: "Playfair Display", serif; }
+          .alh-fonts-3 { font-family: "DM Serif Display", serif; } .alh-fonts-4 { font-family: "Cormorant Garamond", serif; }
+          .alh-fonts-5 { font-family: "Inter", sans-serif; } .alh-fonts-6 { font-family: "Montserrat", sans-serif; }
+          .alh-box, .alh-plate, .alh-slot { position: absolute; inset: 0; }
+          .alh-box { overflow: hidden; }
+          .alh-slot > img, .alh-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .alh-default-plate { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 70%, color-mix(in srgb, var(--alh-ground) 90%, #000) 70.15% 100%),
+              radial-gradient(80% 65% at 50% 45%, color-mix(in srgb, var(--alh-ground) 70%, #fff) 0%, var(--alh-ground) 75%); }
+          /* the frame makes no stacking context (no z-index), so the scrim can sit between the product and the words */
+          .alh-frame { position: absolute; top: 6cqh; bottom: 7cqh; left: 10cqw; right: 10cqw;
+            display: flex; flex-direction: column; align-items: center; }
+          .alh-stage { position: relative; z-index: 2; flex: 1 1 auto; min-height: 0; width: 100%; }
+          .alh-settle { position: absolute; inset: 0; transform-origin: 50% 100%; will-change: transform; }
+          .alh-stage .alh-slot > img, .alh-stage .alh-slot > video { object-fit: contain; object-position: 50% 100%; }
+          .alh-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+          .alh-scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 34cqh; z-index: 1;
+            background: linear-gradient(0deg, color-mix(in srgb, var(--alh-ground) 92%, transparent) 0%,
+              color-mix(in srgb, var(--alh-ground) 80%, transparent) 45%, transparent 100%); }
+          .alh-words { position: relative; z-index: 2; flex: none; width: 100%; max-width: 80cqw; margin-top: 3cqmin;
+            text-align: center; color: var(--alh-ink); }
+          .alh-logo { position: relative; height: 8cqmin; width: 30cqmin; margin: 0 auto 2.4cqmin; }
+          .alh-logo .alh-slot > img { object-fit: contain; }
+          .alh-mask { overflow: hidden; padding: 0.08em 0 0.16em; margin: -0.08em 0 -0.16em; }
+          .alh-in { display: block; }
+          .alh-name { font-size: 9cqmin; line-height: 1.04; font-weight: 600; letter-spacing: -0.01em;
+            text-wrap: balance; overflow-wrap: anywhere; }
+          .alh-line { font-size: 4.4cqmin; line-height: 1.25; margin-top: 1.6cqmin; text-wrap: balance; overflow-wrap: anywhere; }
+          /* over: the product big in the frame, the words over the lower third */
+          .alh-frame[data-layout="over"] { display: block; }
+          .alh-frame[data-layout="over"] .alh-stage { position: absolute; z-index: 0; top: -2cqh; bottom: -7cqh; left: -4cqw; right: -4cqw; }
+          .alh-frame[data-layout="over"] .alh-stage .alh-slot > img { object-position: 50% 50%; }
+          .alh-frame[data-layout="over"] .alh-words { position: absolute; left: 0; right: 0; bottom: 3cqh; margin: 0 auto; }
+          .alh-frame[data-layout="over"] .alh-name { font-size: 10cqmin; }
+          .alh-scrim[data-layout="over"] { height: 56cqh; }
+        </style>
+        <div class="alh-box">
+          <div class="alh-plate">
+            <div class="alh-slot" data-slot="plate">
+              <div class="alh-default-plate"></div>
+            </div>
+          </div>
+          <div class="alh-scrim" data-layout="stack"></div>
+          <div class="alh-frame" data-layout="stack">
+            <div class="alh-stage">
+              <div class="alh-settle">
+                <div class="alh-slot" data-slot="product">
+                  <svg viewBox="0 0 240 430" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="alh-glass" x1="0" x2="1">
+                        <stop offset="0" stop-color="#241a14" /><stop offset="0.4" stop-color="#4a3326" />
+                        <stop offset="0.6" stop-color="#3a281d" /><stop offset="1" stop-color="#17110d" />
+                      </linearGradient>
+                    </defs>
+                    <rect x="72" y="44" width="96" height="70" rx="12" fill="url(#alh-glass)" />
+                    <rect x="20" y="96" width="200" height="330" rx="40" fill="url(#alh-glass)" />
+                    <rect x="64" y="8" width="112" height="44" rx="9" style="fill: var(--alh-accent)" />
+                    <rect x="20" y="210" width="200" height="132" style="fill: #f4ede2" />
+                    <rect x="20" y="210" width="200" height="10" style="fill: var(--alh-accent)" />
+                    <rect x="66" y="252" width="108" height="12" rx="2" fill="#2a1f18" />
+                    <rect x="84" y="276" width="72" height="7" rx="2" fill="#8d7c6a" />
+                    <rect x="44" y="116" width="12" height="280" rx="6" fill="#ffffff" opacity="0.16" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div class="alh-words">
+              <div class="alh-logo">
+                <div class="alh-slot" data-slot="logo"></div>
+              </div>
+              <div class="alh-mask"><div class="alh-in alh-name"></div></div>
+              <div class="alh-mask alh-line-mask"><div class="alh-in alh-line"></div></div>
+            </div>
+          </div>
+        </div>
+        <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+        <script>
+          (function () {
+            "use strict";
+            var ID = "ad-lockup-hero";
+            var root = document.getElementById("root");
+            var V = window.__hyperframes && window.__hyperframes.getVariables ? window.__hyperframes.getVariables() : {};
+            function num(v, d, lo, hi) { var n = Number(v); n = isFinite(n) && v !== "" && v !== null && v !== undefined ? n : d; return Math.max(lo, Math.min(hi, n)); }
+            function colour(v, d) { v = String(v == null ? "" : v).trim(); return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : d; }
+            function words(v, d, max) { if (v === undefined || v === null) return d; return String(v).replace(/\s+/g, " ").trim().slice(0, max); }
+            function pick(v, list, d) { return list.indexOf(v) >= 0 ? v : d; }
+            function hasMedia(slot) { return !!(slot && slot.querySelector("img, video")); }
+
+            var layout = pick(V.layout, ["stack", "over"], "stack");
+            var font = pick(V.font, ["Fraunces", "Playfair Display", "DM Serif Display", "Cormorant Garamond", "Inter", "Montserrat"], "Fraunces");
+            var name = words(V.name, "Aurel Cold Brew", 60) || "Aurel Cold Brew";
+            var line = words(V.line, "Slow-steeped. Served cold.", 90);
+            var at = num(V.at, 0.2, 0, 4);
+            root.style.setProperty("--alh-ground", colour(V.ground, "#ece4d7"));
+            root.style.setProperty("--alh-ink", colour(V.ink, "#1c1916"));
+            root.style.setProperty("--alh-accent", colour(V.accent, "#8a4b23"));
+
+            var frame = root.querySelector(".alh-frame");
+            frame.setAttribute("data-layout", layout);
+            // the scrim lies over the plate and under the words: over the product's lower third in "over", under it in "stack"
+            root.querySelector(".alh-scrim").setAttribute("data-layout", layout);
+
+            var wordsBox = root.querySelector(".alh-words");
+            wordsBox.style.fontFamily = '"' + font + '", serif';
+            var nameEl = root.querySelector(".alh-name");
+            var lineEl = root.querySelector(".alh-line");
+            nameEl.textContent = name;
+            lineEl.textContent = line;
+            if (!line) root.querySelector(".alh-line-mask").style.display = "none";
+            var logo = root.querySelector(".alh-logo");
+            var useLogo = hasMedia(logo.querySelector(".alh-slot"));
+            if (!useLogo) logo.style.display = "none";
+
+            var D = Math.max(0.5, parseFloat(root.getAttribute("data-duration")) || 4);
+            var IN = at + 1.45;
+            var k = D < IN ? D / IN : 1;   // a short mount: the whole move shrinks to fit, never cut
+            function T(s) { return (at + s) * k; }
+            var END = IN * k;
+
+            var tl = gsap.timeline({ paused: true });
+            tl.fromTo(root.querySelector(".alh-settle"), { scale: 1.04, yPercent: 2.5 },
+              { scale: 1, yPercent: 0, duration: 1.2 * k, ease: "power3.out", immediateRender: true }, T(0));
+            if (useLogo) {
+              tl.fromTo(logo, { clipPath: "inset(0% 100% 0% 0%)" },
+                { clipPath: "inset(0% 0% 0% 0%)", duration: 0.6 * k, ease: "expo.out", immediateRender: true }, T(0.3));
+            }
+            tl.fromTo(nameEl, { yPercent: 110 }, { yPercent: 0, duration: 0.8 * k, ease: "expo.out", immediateRender: true }, T(0.45));
+            if (line) tl.fromTo(lineEl, { yPercent: 115 }, { yPercent: 0, duration: 0.7 * k, ease: "expo.out", immediateRender: true }, T(0.75));
+            if (D > END) tl.to({}, { duration: D - END }, END);   // HOLD: still to the end
+            window.__timelines = window.__timelines || {};
+            window.__timelines[ID] = tl;
+          })();
+        </script>
+      </div>
+    </template>
+  </body>
+</html>

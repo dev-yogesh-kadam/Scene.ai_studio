@@ -1,0 +1,29 @@
+{
+  "name": "ad-offer-price",
+  "type": "hyperframes:component",
+  "title": "Offer Price",
+  "description": "Lockup: an offer card where the price is the hero; an old price is struck by a drawn line, the new price rises in a mask and settles, the date slides in on a tag, a small legal note follows, then all holds. Slots: plate (a shot or a picture), product (optional cut-out picture beside the price, above it in 9:16).",
+  "tags": ["ad", "lockup", "offer", "price", "sale", "discount", "rupee", "date", "legal", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["lockup"],
+  "fits": ["any"],
+  "needs": ["words", "a product picture", "a video plate"],
+  "seconds": [3, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "offer", "type": "string", "label": "Offer words above the price (empty hides them)", "default": "Launch offer"},
+    {"id": "price", "type": "string", "label": "Price", "default": "₹149"},
+    {"id": "was", "type": "string", "label": "Old price, struck through (empty hides it)", "default": "₹199"},
+    {"id": "until", "type": "string", "label": "Date in the tag (empty hides it)", "default": "Till 31 January"},
+    {"id": "note", "type": "string", "label": "Small legal note (empty hides it)", "default": "T&C apply"},
+    {"id": "font", "type": "enum", "label": "Font", "default": "Montserrat", "options": ["Montserrat", "Inter", "Space Grotesk", "Archivo Black", "Fraunces", "Playfair Display"]},
+    {"id": "ink", "type": "color", "label": "Colour of the words", "default": "#f6f0e6"},
+    {"id": "accent", "type": "color", "label": "Accent (the tag, the strike line)", "default": "#c2410c"},
+    {"id": "ground", "type": "color", "label": "Ground (and the scrim behind the words)", "default": "#16130f"},
+    {"id": "at", "type": "number", "label": "When the move starts (s)", "default": 0.2, "min": 0, "max": 4}
+  ],
+  "files": [
+    {"path": "ad-offer-price.html", "target": "compositions/ad/ad-offer-price.html", "type": "hyperframes:composition"}
+  ]
+}

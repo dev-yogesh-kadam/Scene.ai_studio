@@ -55,4 +55,4 @@ the film tool's beat cut.
 - A slow intro on a social reel.
 - An end card that arrives after the music has ended.
 
-See also: `social-hooks`, `platform-specs`, `scene_presets/montage.md`, `skills/sound-pass.md`.
+See also: `social-hooks`, `platform-specs`, `scene_presets/montage.md`, `skills/sound-voice.md`.

@@ -133,7 +133,16 @@ export const stepMenu = (step: unknown) =>
     method: 'POST',
     json: { step },
   });
+/** The verdict kept with a result and, for a clear problem, its retake priced but not queued (no new check is made
+ *  for a verdict the server kept: Task 50). */
 export const reviewItem = <T>(json: unknown) => api<T>('/api/agent/review', { method: 'POST', json });
+/** The user's answer to a clear problem under a shot (Task 50): "keep" (the note goes away for good) or "retake". */
+export const answerReview = <T>(item: number, answer: 'keep' | 'retake') =>
+  api<{ verdict: T }>('/api/agent/review/answer', { method: 'POST', json: { item, answer } });
+/** "Use as new reference" (Task 50), after the user's yes: the picture becomes the NeuralCore entry's picture; the old
+ *  one is kept as an entry of its own. */
+export const makeReference = <T>(item: number, asset: number) =>
+  api<{ verdict: T }>('/api/agent/review/reference', { method: 'POST', json: { item, asset } });
 export const reroll = <T>(item: number) => api<{ retake: T }>('/api/agent/reroll', { method: 'POST', json: { item } });
 export const storyboard = <T>(json: unknown) => api<T>('/api/agent/storyboard', { method: 'POST', json });
 export const animate = <T>(json: unknown) => api<T>('/api/agent/animate', { method: 'POST', json });

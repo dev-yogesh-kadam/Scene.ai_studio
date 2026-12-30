@@ -1,6 +1,7 @@
 """Asking for access to a project from a link, and its owner or a manager deciding (access.py, api/access.py).
 The answer to someone asking never tells whether the link is real."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
 import threading
 import time
 
@@ -8,6 +9,7 @@ from scene import access
 from scene.security import hash_password
 from scene.db import as_everyone
 from test_api import ADMIN
+from orgs_help import add_guest, my_org, put_in_org
 from test_sharing import BOB, CAT, as_, setup
 
 DAN = {"name": "Dan", "email": "dan@example.com", "password": "correct horse 4"}
@@ -87,8 +89,9 @@ def test_owner_and_managers_see_requests_others_dont(client):
     ref = refs_of(client, film)
     register_dan(client)
     as_(client, ADMIN)
-    client.post("/api/projects/{}/members".format(film), json={"people": [
-        {"email": CAT["email"], "role": "manager"}, {"email": DAN["email"], "role": "creator"}]})
+    put_in_org(client, my_org(client)["ref"], CAT, role="manager")   # Task 32: a Manager of the organization decides
+    client.post("/api/projects/{}/members".format(film), json={"people": [{"email": CAT["email"], "role": "manager"}]})
+    add_guest(client, film, DAN, "creator")   # a guest, added before Task 33 (part 4): a project's Add takes only its organization's people now
     as_(client, BOB)
     ask(client, ref, "please")
     assert client.get("/api/projects/{}/access-requests".format(film)).status_code == 404   # not in it
@@ -134,6 +137,7 @@ def test_a_manager_cannot_give_manager_and_the_owner_can(client):
     _, film = setup(client)
     ref = refs_of(client, film)
     client.post("/api/projects/{}/members".format(film), json={"people": [{"email": CAT["email"], "role": "manager"}]})
+    put_in_org(client, my_org(client)["ref"], CAT, role="manager")   # Task 32: a Manager of the organization decides
     as_(client, BOB)
     ask(client, ref)
     as_(client, CAT)
@@ -198,7 +202,7 @@ def test_deleting_the_project_or_the_user_takes_their_requests(client):
     as_(client, BOB)
     ask(client, ref)
     as_(client, ADMIN)
-    assert client.delete("/api/projects/%d" % film).status_code == 200
+    assert delete_for_good(client, film).status_code == 200
     with as_everyone():
         assert db.all("SELECT * FROM access_requests") == []
     second = client.post("/api/projects", json={"name": "Second"}).json()

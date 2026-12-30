@@ -1,6 +1,8 @@
 id: hyperframes
 title: HyperFrames — motion graphics projects, the way HyperFrames' own guides make them
 version: 4
+owner: Scene.ai Studio
+mark: SAI-GY-1X7B
 desc: Load before any motion graphics project (a logo reveal, a brand reel, an explainer, a launch teaser, kinetic type, a chart): the render contract, the work loop, and where HyperFrames' own guides are.
 words: (?!)
 guide: true

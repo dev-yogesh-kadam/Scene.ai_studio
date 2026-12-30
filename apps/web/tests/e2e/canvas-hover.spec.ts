@@ -5,10 +5,12 @@
 // ffmpeg's test patterns). Screenshots for the report go to SHOTS_DIR when it is set.
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO } from '../support/studio.mjs';
-import { cloneItem, forgetSound } from './db';
+import { cloneItem, forgetSound, runSql } from './db';
 import { project } from './seed';
 import { signIn } from './signin';
 import { watch } from './watch';
@@ -167,8 +169,12 @@ test('the Library closes with a press on the canvas or Esc, stays open for the w
   // adding two items keeps it open
   await search.fill('');
   await library(page).getByRole('button', { name: 'All' }).click();
-  for (const id of [elsewhere, another]) {
-    await library(page).locator('button', { hasText: '+ Add to canvas' }).first().click();
+  // each by its name: the list comes again a moment after the words change, so its order is no guide
+  for (const [id, name] of [
+    [elsewhere, 'Pic'],
+    [another, 'Other'],
+  ] as const) {
+    await library(page).locator('button', { hasText: '+ Add to canvas' }).filter({ hasText: name }).click();
     await expect(frame(page, id)).toBeVisible({ timeout: 15_000 });
   }
   await expect(library(page)).toBeVisible();
@@ -552,4 +558,87 @@ test('three hundred frames: moving the pointer across them asks for no clip', as
   await away(page);
   await page.waitForTimeout(400);
   expect(asked).toEqual([]);
+});
+
+/** A made-up clip larger than a preview (Task 48), made here with ffmpeg's test sources: 1280 x 720, 2 s, with sound. */
+function wideClip(name: string) {
+  const python = join(REPO, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const exe = spawnSync(python, ['-c', 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'], {
+    encoding: 'utf8',
+  }).stdout.trim();
+  const file = join(mkdtempSync(join(tmpdir(), 'scene-preview-')), name);
+  const made = spawnSync(exe, [
+    '-y',
+    '-loglevel',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=d=2:s=1280x720:r=30',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=d=2',
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-shortest',
+    file,
+  ]);
+  expect(made.status, String(made.stderr)).toBe(0);
+  return { name, mime: 'video/mp4', data: readFileSync(file) };
+}
+
+const hasPreview = async (page: Page, id: number) =>
+  ((await (await page.request.get(`/api/library/${id}`)).json()) as { has_preview?: boolean }).has_preview;
+
+test('Task 48: hover plays the small preview; the viewer and the download have the original; an older clip asks for one', async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const page = await owner(browser);
+  const place = await project(page, `Previews ${Date.now()}`);
+  const wide = wideClip('Wide.mp4');
+  const made = await upload(page, place.id, wide);
+  const older = await upload(page, place.id, wideClip('Older.mp4'));
+  await expect.poll(() => hasPreview(page, made), { timeout: 60_000 }).toBe(true);
+  await expect.poll(() => hasPreview(page, older), { timeout: 60_000 }).toBe(true);
+  // the second stands for a video from before previews: none known yet
+  runSql('UPDATE generations SET preview_bytes = NULL, preview_seconds = NULL WHERE id = %s', [older]);
+  expect(await hasPreview(page, older)).toBe(false);
+
+  const asks: string[] = [];
+  page.on('request', (r) => {
+    if (/\/api\/library\/\d+\/preview$/.test(new URL(r.url()).pathname))
+      asks.push(`${r.method()} ${new URL(r.url()).pathname}`);
+  });
+  await open(page, place.ref, made);
+  await rest(page, made, 900);
+  await expect.poll(async () => (await clip(page, made))?.src).toBe(`/api/library/${made}/preview`);
+  await expect.poll(async () => (await clip(page, made))?.paused).toBe(false);
+  await away(page);
+
+  // the viewer plays the original
+  await frame(page, made).dblclick();
+  const viewer = page.getByRole('dialog', { name: 'Viewer' });
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator('video')).toHaveAttribute('src', new RegExp(`/api/library/${made}/file`));
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  // the download is the original, byte for byte
+  const down = await page.request.get(`/api/library/${made}/file?download=true`);
+  expect(Buffer.compare(await down.body(), wide.data)).toBe(0);
+
+  // an older clip: the original plays, and its preview is asked for once
+  await rest(page, older, 900);
+  await expect.poll(async () => (await clip(page, older))?.src).toBe(`/api/library/${older}/file`);
+  await expect.poll(() => asks).toContain(`POST /api/library/${older}/preview`);
+  await away(page);
+  await rest(page, older, 400);
+  await away(page);
+  expect(asks.filter((a) => a === `POST /api/library/${older}/preview`)).toHaveLength(1);
+  await expect.poll(() => hasPreview(page, older), { timeout: 60_000 }).toBe(true);
 });

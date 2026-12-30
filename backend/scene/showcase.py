@@ -92,6 +92,35 @@ def add(db, folder, row, source, section="", name=""):
     return item
 
 
+def add_upload(db, made, section="", name=""):
+    """Put an uploaded file on the Home page, at its end (Task 35A fix 14: every place is filled by upload only). `made`
+    is what site_media.make made of it in the showcase's folder ({key, kind, width, height, duration?, name}): a video
+    made web-ready (its poster beside it), or a picture made a WebP. It has no prompt, no model and no owner."""
+    data = load(db)
+    if made["kind"] not in KINDS:
+        raise ShowcaseError("Only pictures and videos go on the Home page.")
+    if len(data["items"]) >= MAX_ITEMS:
+        raise ShowcaseError(f"The Home page holds {MAX_ITEMS} items at most: take one out first.")
+    section = _name(section, 40)
+    if section and section.lower() not in {s.lower() for s in data["sections"]}:
+        data["sections"] = clean_sections(data["sections"] + [section])
+    section = next((s for s in data["sections"] if s.lower() == section.lower()), "")
+    item = {"key": made["key"], "kind": made["kind"], "name": _name(name) or _name(made.get("name")) or "Untitled",
+            "section": section, "ext": ".mp4" if made["kind"] == "video" else ".webp",
+            "width": made.get("width"), "height": made.get("height"), "duration": made.get("duration"),
+            "prompt": "", "show_prompt": False, "workflow": "", "workflow_title": "", "from": None, "uploaded": True,
+            "added": time.time()}
+    data["items"].append(item)
+    save(db, data)
+    return item
+
+
+def room_left(db):
+    """Refused when the Home page has no room for one more item (checked before an upload is read)."""
+    if len(load(db)["items"]) >= MAX_ITEMS:
+        raise ShowcaseError(f"The Home page holds {MAX_ITEMS} items at most: take one out first.")
+
+
 def change(db, body):
     """Sections, order and each item's name, section and whether its prompt is shown. `body`: {sections: [...],
     items: [{key, name?, section?, show_prompt?}] in the new order}. Items left out of the list keep their place after
@@ -129,6 +158,8 @@ def remove(db, folder, key):
     data["items"].remove(item)
     save(db, data)
     media.remove_result(path_of(folder, item))
+    if item.get("uploaded"):   # an upload's video has its poster beside it (site_media.make)
+        media.remove_result(Path(folder) / (item["key"] + "-poster.webp"))
     return item
 
 

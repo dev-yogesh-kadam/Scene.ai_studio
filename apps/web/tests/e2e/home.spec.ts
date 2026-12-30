@@ -1,5 +1,5 @@
-// Home (Task 25): signing in lands there; Welcome for someone in no organization, First Steps until they have made
-// something, then the Screening Room: its hero screens Home's films (Site media uploads, else the bundled ones), with
+// Home (Task 25): signing in lands there; Welcome for someone in no organization, First Steps until anyone has made
+// something in the organization (Task 33: an upload doesn't count; home-started.spec.ts), then the Screening Room: its hero screens Home's films (Site media uploads, else the bundled ones), with
 // Play and "Make one like this"; its bar's "Make it" makes a project and gives the prompt and the kind picked to the
 // Scene Director (checked up to the call that asks for the plan: answered here, so no model is ever asked); Your
 // projects says where each stands; calm motion stills the hero; only the picked tile under the pointer plays; a shared
@@ -12,7 +12,7 @@ import { expect, test, type Browser, type Page, type Route } from '@playwright/t
 import { CONSOLE } from '../../playwright.config';
 import { ACCOUNTS } from './accounts';
 import { axe } from './axe';
-import { runSql } from './db';
+import { addGuest, runSql, startOrg } from './db';
 import { watch } from './watch';
 
 const ADDRESS = { 'cf-connecting-ip': `198.51.100.${1 + Math.floor(Math.random() * 250)}` };
@@ -148,7 +148,9 @@ test('in an organization with nothing made: First Steps, and an example fills th
   await page.unroute(catalog, noModels);
 });
 
-test('after an upload: the Screening Room screens the bundled films; Make it hands the film to the Director', async () => {
+// Changed on purpose in Task 33: an upload no longer turns Home into the Screening Room; the organization's first
+// result does (made here as jobs.py would mark it).
+test('after the first result: the Screening Room screens the bundled films; Make it hands the film to the Director', async () => {
   const page = mira.page;
   const problems = watch(page);
   night = (await (await page.request.post('/api/projects', { data: { name: 'Night Run', org: org.ref } })).json()) as {
@@ -156,6 +158,9 @@ test('after an upload: the Screening Room screens the bundled films; Make it han
     ref: string;
   };
   await upload(page, night.id, 'night-run.webm');
+  await page.goto('/home');
+  await expect(page.getByRole('heading', { level: 1, name: 'Make your first film in three steps' })).toBeVisible();
+  startOrg(org.ref);
   await page.goto('/home');
   // the hero: no upload for Home's hero yet, so the films the user chose (homeMedia.ts), the jet first
   const hero = page.getByTestId('hero');
@@ -394,12 +399,9 @@ test('the picked row plays only the tile under the pointer', async ({ browser })
 });
 
 test('a shared canvas link still opens straight after signing in', async ({ browser }) => {
-  const page = mira.page;
   const theo = await person(browser, 'Theo Guest');
-  const added = await page.request.post(`/api/projects/${night.id}/members`, {
-    data: { people: [{ email: theo.email, role: 'viewer' }] },
-  });
-  expect(added.ok(), await added.text()).toBe(true);
+  // added from outside before Task 33 (part 4): a guest keeps the place; a project's Add now takes only its organization's people
+  addGuest(night.id, theo.email, 'viewer');
   await theo.page.context().clearCookies();
   await theo.page.goto(`/canvas/${night.ref}`);
   await expect(theo.page.getByText('Sign in to open the shared canvas.')).toBeVisible();

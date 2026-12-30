@@ -1,0 +1,9 @@
+/* The Library's card sizes (Task 48): Normal is the grid as it is (Shared.module.css .media-grid, 230 px at least). */
+.compact {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+.large {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 22px;
+}

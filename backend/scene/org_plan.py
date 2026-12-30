@@ -63,9 +63,14 @@ def given_words(seconds, zone):
     return "{} {} {}".format(found.day, found.strftime("%B"), found.year)
 
 
-def give(db, credits, org_id, plan_id, by_user_id, note, expect, amount=None, price_inr=None, now=None):
+def give(db, credits, org_id, plan_id, by_user_id, note, expect, amount=None, price_inr=None, now=None, open_models=False,
+         report=None):
     """Give the plan `plan_id` to the organization: its credits and bonus added, the plan kept. Returns (the credits
-    added, the new balance, the plan kept as `shown` gives it to an Owner)."""
+    added, the new balance, the plan kept as `shown` gives it to an Owner).
+
+    Task 34: `open_models` (the console's "Also open paid models (change to Both)", ticked): an organization on
+    "ComfyUI models only" changes to Both in the same transaction: the credits, the plan and the change are saved
+    together or not at all. `report` (a dict), when given, gets "models_opened": whether the choice changed."""
     expect = _expected(expect)
     plan_id = _whole(plan_id)
     if plan_id is None:
@@ -98,9 +103,13 @@ def give(db, credits, org_id, plan_id, by_user_id, note, expect, amount=None, pr
                "plan_bonus = ?, plan_given = to_timestamp(?), plan_given_by = ?, plan_seq = plan_seq + 1 WHERE id = ?",
                (total, plan["id"], plan["name"], float(plan["price_inr"]), int(plan["credits"]), int(plan["bonus_credits"]),
                 now or time.time(), by_user_id, org_id))
+        opened = bool(open_models) and bool(db.change(
+            "UPDATE organizations SET model_source = 'both' WHERE id = ? AND model_source = 'comfyui'", (org_id,)))
         credits._log(by_user_id, total, "admin grant", None, note, None, org_id=org_id)
         after = db.one("SELECT credits, " + ", ".join(COLUMNS) + " FROM organizations WHERE id = ?", (org_id,))
     credits._changed(org_id)
+    if report is not None:
+        report["models_opened"] = opened
     return total, int(after["credits"]), shown(after, "owner", db.time_zone)
 
 
@@ -132,7 +141,7 @@ def shown(org, role, zone=None):
         return None
     found = {"id": org.get("plan_id"), "name": org["plan_name"], "credits": int(org["plan_credits"]),
              "bonus_credits": int(org["plan_bonus"])}
-    if role in ("owner", "admin"):
+    if role == "owner":
         found["price_inr"] = org["plan_price_inr"]
         found["given"] = org["plan_given"]
         found["given_words"] = given_words(org["plan_given"], zone)

@@ -1,0 +1,137 @@
+{
+  "name": "ad-call-to-act",
+  "type": "hyperframes:component",
+  "title": "Call To Act",
+  "description": "Lockup: the closing call to act with a button shape (order, visit, call, book, shop, get the app); words above, the button's outline draws, its fill floods in, the label rises, one soft press, plain words under it (a site, a phone, a handle), then all holds. Slots: plate (a shot or a picture), logo (optional picture).",
+  "tags": [
+    "ad",
+    "lockup",
+    "call to action",
+    "cta",
+    "button",
+    "order",
+    "shop",
+    "end card",
+    "slots"
+  ],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": [
+    "lockup"
+  ],
+  "fits": [
+    "any"
+  ],
+  "needs": [
+    "words",
+    "a logo",
+    "a video plate"
+  ],
+  "seconds": [
+    3,
+    8
+  ],
+  "shapes": [
+    "16:9",
+    "9:16",
+    "1:1"
+  ],
+  "variables": [
+    {
+      "id": "action",
+      "type": "enum",
+      "label": "What the button asks",
+      "default": "order",
+      "options": [
+        "order",
+        "visit",
+        "call",
+        "book",
+        "shop",
+        "download"
+      ]
+    },
+    {
+      "id": "label",
+      "type": "string",
+      "label": "Button words (empty = the words of the action)",
+      "default": ""
+    },
+    {
+      "id": "line",
+      "type": "string",
+      "label": "Words above the button (empty hides them)",
+      "default": "Slow-steeped. Served cold."
+    },
+    {
+      "id": "detail",
+      "type": "string",
+      "label": "Plain words under the button: a site, a phone, a handle (empty hides them)",
+      "default": "aurel.in"
+    },
+    {
+      "id": "shape",
+      "type": "enum",
+      "label": "Button shape",
+      "default": "pill",
+      "options": [
+        "pill",
+        "rounded",
+        "square"
+      ]
+    },
+    {
+      "id": "font",
+      "type": "enum",
+      "label": "Font",
+      "default": "Inter",
+      "options": [
+        "Inter",
+        "Montserrat",
+        "Space Grotesk",
+        "Archivo Black",
+        "Syne",
+        "Fraunces"
+      ]
+    },
+    {
+      "id": "accent",
+      "type": "color",
+      "label": "Button colour",
+      "default": "#e3a64f"
+    },
+    {
+      "id": "label_ink",
+      "type": "color",
+      "label": "Colour of the button words",
+      "default": "#16130f"
+    },
+    {
+      "id": "ink",
+      "type": "color",
+      "label": "Colour of the other words",
+      "default": "#f6f0e6"
+    },
+    {
+      "id": "ground",
+      "type": "color",
+      "label": "Ground (and the scrim behind the words)",
+      "default": "#16130f"
+    },
+    {
+      "id": "at",
+      "type": "number",
+      "label": "When the move starts (s)",
+      "default": 0.2,
+      "min": 0,
+      "max": 4
+    }
+  ],
+  "files": [
+    {
+      "path": "ad-call-to-act.html",
+      "target": "compositions/ad/ad-call-to-act.html",
+      "type": "hyperframes:composition"
+    }
+  ]
+}

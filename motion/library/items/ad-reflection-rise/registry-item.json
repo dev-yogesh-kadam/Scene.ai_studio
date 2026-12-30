@@ -1,0 +1,26 @@
+{
+  "name": "ad-reflection-rise",
+  "type": "hyperframes:component",
+  "title": "Reflection Rise",
+  "description": "Product reveal: the product rises up through a floor line onto a glossy surface while its faded mirror image comes down under the line in step, then it lands with a short settle and holds. Slots: plate (a shot or a picture), product (a cut-out picture).",
+  "tags": ["ad", "product", "reveal", "reflection", "mirror", "rise", "floor", "gloss", "packshot", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["product reveal"],
+  "fits": ["beauty", "tech", "jewellery", "drinks", "fashion", "automotive"],
+  "needs": ["a product picture", "a video plate"],
+  "seconds": [2.5, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "ground", "type": "color", "label": "Ground and floor colour", "default": "#cfc8bd"},
+    {"id": "floor", "type": "number", "label": "Floor line height (% of the frame from the bottom)", "default": 24, "min": 10, "max": 40},
+    {"id": "place", "type": "enum", "label": "Where the product stands", "default": "center", "options": ["center", "left", "right"]},
+    {"id": "size", "type": "number", "label": "Product height (% of the frame)", "default": 56, "min": 25, "max": 72},
+    {"id": "rise_at", "type": "number", "label": "When the rise starts (s)", "default": 0.3, "min": 0, "max": 4},
+    {"id": "rise_seconds", "type": "number", "label": "How long the rise takes (s)", "default": 1.3, "min": 0.6, "max": 3},
+    {"id": "reflection", "type": "number", "label": "Strength of the reflection (0 to 0.6)", "default": 0.35, "min": 0, "max": 0.6}
+  ],
+  "files": [
+    {"path": "ad-reflection-rise.html", "target": "compositions/ad/ad-reflection-rise.html", "type": "hyperframes:composition"}
+  ]
+}

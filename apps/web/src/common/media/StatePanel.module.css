@@ -1,0 +1,68 @@
+/* The state of an item in the viewer (Task 57). */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.head h3 {
+  margin: 0;
+}
+.badge {
+  padding: 0 8px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--line-strong);
+  font: 600 12px/20px var(--sans);
+}
+.badge[data-state='review'] {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.badge[data-state='changes'] {
+  box-shadow: 0 0 0 1px var(--warn);
+}
+.badge[data-state='approved'] {
+  background: var(--ok);
+  box-shadow: none;
+  color: var(--canvas);
+}
+.by {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.note {
+  margin: 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--warn);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.history {
+  font-size: 12px;
+  color: var(--muted);
+}
+.history ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.history b {
+  color: var(--text);
+  font-weight: 600;
+}
+.history q,
+.history em {
+  display: block;
+  overflow-wrap: anywhere;
+}

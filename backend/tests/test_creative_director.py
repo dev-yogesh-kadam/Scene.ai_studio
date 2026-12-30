@@ -81,7 +81,7 @@ def test_a_big_job_without_a_brief_is_sent_back_once_to_ask_for_one(client, monk
     assert plan["steps"] == [] and [q["text"] for q in plan["questions"]] == ["Who is it for?"]
     assert any("no brief yet (/brief is empty)" in t for t in told(seen)) and len(seen) == 2
     assert not asked   # no second opinion on a plan sent back for its brief
-    assert any("with no brief yet" in e["text"] for e in plan["activity"] if e["type"] == "activity")
+    assert any(e["text"] == "Preparing the questions" for e in plan["activity"] if e["type"] == "activity")   # Task 38: plain words in Studio
 
 
 def test_a_briefed_big_job_gets_the_studios_notes_once_and_keeps_its_concept(client, monkeypatch):
@@ -270,7 +270,9 @@ def test_the_check_fails_open_and_is_off_when_switched_off(client, monkeypatch):
 def test_the_content_check_mode_is_a_choice_of_three_words(client):
     db = client.app.state.db
     shown = guardrails.shown(db)
-    assert shown["choices"] == {"content_check_mode": "warn", "creative_auto_review": "on"} and shown["options"]["content_check_mode"] == ["off", "warn", "block"]
+    assert shown["choices"] == {"content_check_mode": "warn", "creative_auto_review": "on", "agent_tool_search": "default",
+                                "shot_reference_check": "on"} \
+        and shown["options"]["content_check_mode"] == ["off", "warn", "block"]   # (agent_tool_search: Task 58A)
     for wrong in ({"content_check_mode": "loud"}, {"nope": "warn"}):
         try:
             guardrails.save(db, {"choices": wrong})
@@ -464,7 +466,7 @@ def test_the_automatic_review_is_never_charged_to_the_user_and_can_be_switched_o
     # switched off in the console's Guardrails: no review at all
     guardrails.save(client.app.state.db, {"choices": {"creative_auto_review": "off"}})
     plan = client.post("/api/agent/plan", json={"instruction": "an ad for my cafe", "project_id": project}).json()
-    assert len(asked) == 1 and any("automatic review is switched off" in e["text"] for e in plan["activity"] if e["type"] == "activity")
+    assert len(asked) == 1 and any(e["text"] == "Skipped the automatic review" for e in plan["activity"] if e["type"] == "activity")   # Task 38
 
 
 def test_the_second_opinion_tool_the_agent_asks_for_is_still_charged(client, monkeypatch):

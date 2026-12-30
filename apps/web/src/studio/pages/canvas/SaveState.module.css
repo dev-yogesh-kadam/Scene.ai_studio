@@ -1,0 +1,29 @@
+/* The one save state of the canvas (SaveState.tsx): small and quiet, above the note at the bottom left. Nothing shows
+   while all is saved. */
+.state {
+  position: absolute;
+  left: 290px;
+  bottom: 62px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(520px, calc(100% - 320px));
+  padding: 6px 8px 6px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--text-2, var(--text));
+}
+.saving {
+  padding-right: 14px;
+}
+.failing {
+  color: var(--bad);
+}
+@media (max-width: 720px) {
+  .state {
+    left: 16px;
+    bottom: 64px;
+    max-width: calc(100% - 32px);
+  }
+}

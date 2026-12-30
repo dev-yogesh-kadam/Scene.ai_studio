@@ -5,7 +5,7 @@ import time
 
 from fastapi import Depends, HTTPException, Request
 
-from .. import claude, staff
+from .. import claude, orgs, staff
 from ..db import act_for, act_for_everyone, offload
 from ..security import LIMITS, client_address, token_hash
 
@@ -14,35 +14,82 @@ COOKIE = "scene_session"
 # each session also records which site it is for, and neither opens the other.
 CONSOLE_COOKIE = "scene_console"
 SEEN_EVERY = 300   # seconds: how often a session's last use is written down
+# Set by migration 0053 (seconds since 1970): for the first idle_minutes after it, a Studio page loaded before it (one
+# with no activity ping) still counts as used when it sends a change (a request other than GET), so nobody typing in a
+# tab opened before the go-live is cut off two hours later. After that window, only the ping counts.
+GRACE_KEY = "idle_signout_from"
 
 
-def user_for_token(db, token, console=False):
+def idle_words(minutes):
+    """"2 hours" or "90 minutes": how long away signs someone out, in words."""
+    if minutes % 60 == 0:
+        return "{} hour{}".format(minutes // 60, "" if minutes == 60 else "s")
+    return "{} minute{}".format(minutes, "" if minutes == 1 else "s")
+
+
+def _in_grace(db, idle_minutes, now):
+    try:
+        since = float(db.setting(GRACE_KEY, "0") or 0)
+    except (TypeError, ValueError):
+        return False
+    return 0 < since <= now < since + idle_minutes * 60
+
+
+def session_user(db, token, console=False, idle_minutes=None, acts=False):
+    """(the signed-in user or None, whether the session just ended for being idle). A Studio session (not the console's,
+    not an admin's "view as") whose `active` (written only at sign-in and by the page's activity ping, auth.activity)
+    is older than `idle_minutes` is deleted here (Task 36): background requests write `seen`, never `active`, so only
+    a person at the keyboard keeps it. 0 turns the idle sign-out off. The 30 days of `expires` stay the outer limit.
+    `idle_minutes` is the studio's setting (config.idle_minutes): a Studio caller must pass it. `acts`: the request
+    changes something (not a GET), which counts as use only in the go-live window (GRACE_KEY)."""
+    if not console and idle_minutes is None:
+        raise TypeError("session_user: pass the studio's idle_minutes (settings.idle_minutes)")
     if not token:
-        return None
+        return None, False
     hashed, now = token_hash(token), time.time()
     user = db.one(
         "SELECT u.id, u.email, u.name, u.role, u.credits, u.created, u.mfa_enabled, s.seen AS session_seen, "
+        "s.active AS session_active, s.created AS session_created, s.view_as AS session_view_as, "
         "v.name AS viewer FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN users v ON v.id = s.view_as "
         "WHERE s.token_hash = ? AND s.expires > ? AND s.console = ? AND u.disabled = 0",
         (hashed, now, int(console)))
-    if user:
-        if (user.pop("session_seen") or 0) < now - SEEN_EVERY:   # when it was last used, written now and then, not every time
-            db.run("UPDATE sessions SET seen = ? WHERE token_hash = ?", (now, hashed))
-        viewer = user.pop("viewer")
-        if viewer:   # an admin looking at the studio as this user (api/admin.view_as): read only
-            user["viewing"] = {"by": viewer}
-    return user
+    if not user:
+        return None, False
+    active, created, view_as = user.pop("session_active"), user.pop("session_created"), user.pop("session_view_as")
+    if not console and view_as is None and idle_minutes > 0:
+        left = (active or created) + idle_minutes * 60 - now
+        if left <= 0:
+            db.run("DELETE FROM sessions WHERE token_hash = ?", (hashed,))
+            return None, True
+        if acts and now - (active or created) > 60 and _in_grace(db, idle_minutes, now):
+            db.run("UPDATE sessions SET active = ? WHERE token_hash = ?", (now, hashed))
+            left = idle_minutes * 60
+        user["idle_left"] = int(left)   # seconds until it ends unless the person comes back (the page's timer starts there)
+    if (user.pop("session_seen") or 0) < now - SEEN_EVERY:   # when it was last used, written now and then, not every time
+        db.run("UPDATE sessions SET seen = ? WHERE token_hash = ?", (now, hashed))
+    viewer = user.pop("viewer")
+    if viewer:   # an admin looking at the studio as this user (api/admin.view_as): read only
+        user["viewing"] = {"by": viewer}
+    return user, False
+
+
+def user_for_token(db, token, console=False, idle_minutes=None):
+    """The signed-in user of a session's token, or None (session_user)."""
+    return session_user(db, token, console, idle_minutes)[0]
 
 
 async def current_user(request: Request):
     """The signed-in user. From here on the request's statements see only that user's rows (row-level security).
     Async on purpose: a dependency run in a thread could not pass that on to the request."""
-    user = await offload(user_for_token, request.app.state.db, request.cookies.get(COOKIE))
+    idle = request.app.state.settings.idle_minutes
+    user, away = await offload(session_user, request.app.state.db, request.cookies.get(COOKIE), False, idle,
+                               request.method not in ("GET", "HEAD", "OPTIONS"))
     if user is None:
-        raise HTTPException(401, "Please sign in.")
+        raise HTTPException(401, "You were signed out after {} away.".format(idle_words(idle)) if away else "Please sign in.")
     if user.get("viewing") and request.method not in ("GET", "HEAD", "OPTIONS"):
         raise HTTPException(403, "This is a read-only view of {}'s studio: nothing can be changed or made.".format(user["name"]))
     act_for(user["id"])
+    orgs.VIEWING.set(user["id"] if user.get("viewing") else None)   # viewing as someone: no Studio admin rights (orgs.py)
     claude.CALLER.set({"id": user["id"], "role": user["role"]})   # whose Claude subscription a call may run on
     return user
 

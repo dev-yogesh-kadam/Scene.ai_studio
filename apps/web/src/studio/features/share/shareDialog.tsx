@@ -2,6 +2,13 @@
 // remove who is in it. Opened from the project's page and from its canvas. The server decides what each role may do
 // (sharing.py); this only offers what the user's own role lets them change. Anyone in the project may copy the link: it
 // opens only for people in the project.
+//
+// In an organization's project only people in the organization are added (Task 33, part 4). Anyone else comes back
+// with "{name or email} is not in {organization}..." and one button: Add to organization (its Owner, a Manager, a
+// Studio admin: into the organization and this project at once, by the organization's Add people route), Make invite
+// link (the same, for an email with no account: the invite carries this project and role), or, for a Creator, Ask to
+// invite (the Owner and Managers are told). People added from outside before keep their place and are marked so,
+// with the same button. The others in the same window are added at once.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -15,6 +22,7 @@ import css1 from '../../../common/components/Shared3.module.css';
 import css2 from '../../../common/components/Shared4.module.css';
 import css3 from './shareDialog.module.css';
 import { CSV_MOST, CSV_TEMPLATE, readPeopleCsv, type CsvProblem } from './peopleCsv';
+import { LinkRow, inviteLink } from '../team/inviteDialog';
 const css = classesOf(css0, css1, css2, css3);
 
 const EMAIL = /[^\s,;<>()"']+@[^\s,;<>()"']+\.[^\s,;<>()"']+/g;
@@ -24,7 +32,8 @@ const looksLikeEmail = (text: string) => /^[^\s,;<>()"']+@[^\s,;<>()"']+\.[^\s,;
 
 type Role = { id: string; label: string; about?: string };
 // `stored`: the role given in the project, when the organization's rules make it another (`role`); `guest`: not in the
-// organization (a viewer at most); `org`: its Owner or an Admin, who opens every project of it (not removable here).
+// organization (a viewer at most); `org`: its Owner, who opens every project of it (not removable here); `org_role`:
+// their role in the organization (a Viewer there only looks, whatever is given here).
 type Member = {
   user_id: number;
   name: string;
@@ -33,9 +42,32 @@ type Member = {
   stored?: string;
   guest?: boolean;
   org?: string;
+  org_role?: string;
 };
-type Info = { members: Member[]; roles: Role[]; role: string | null; in_org?: boolean; org_open?: string | null };
+// `may_people`: whether I add and remove people here (Task 32: a Creator only in projects they made); `org`: the
+// project's organization, my role there and the roles I may give someone not in it yet.
+type Info = {
+  members: Member[];
+  roles: Role[];
+  role: string | null;
+  in_org?: boolean;
+  org_open?: string | null;
+  may_people?: boolean;
+  org?: Org | null;
+  asked?: string[]; // emails a request to invite waits for (Ask to invite)
+};
+type Org = { ref: string; name: string; role: string | null; give: string[] };
 type Pending = { email: string; role: string };
+type Problem = {
+  email: string;
+  problem: string;
+  role?: string;
+  name?: string;
+  no_account?: boolean;
+  not_in_org?: boolean;
+  asked?: boolean;
+};
+const ORG_ROLE_LABEL: Record<string, string> = { manager: 'Manager', member: 'Creator', viewer: 'Viewer' };
 
 /** Resolves true when anyone was added, changed or removed, so the page can show the new list. `link`: the address of
  *  the canvas that is open (links.ts, shareLink), offered to copy at the top. */
@@ -51,7 +83,7 @@ export function shareDialog({
   projectName: string;
   me: number;
   link?: string;
-  admin?: boolean; // an admin can invite someone with no account here (Invite to Studio)
+  admin?: boolean; // an admin can invite someone with no account here (to the project's organization, Task 35)
   publicUrl?: string;
 }) {
   return openDialog<boolean>(
@@ -111,7 +143,9 @@ function Share({
     return () => dialog?.removeEventListener('click', beside);
   }, [projectId, close, link]);
 
-  const mayManage = info.role != null && RANK[info.role] >= RANK.manager;
+  const mayManage = info.may_people ?? (info.role != null && RANK[info.role] >= RANK.manager);
+  const [outside, setOutside] = useState<Problem[]>([]); // not in the organization: one button each (Task 33)
+  const [notes, setNotes] = useState<string[]>([]); // "They are a Viewer in ..., so they can only look here."
   const givable = info.roles.filter((r) => r.id !== 'manager' || info.role === 'owner'); // only the owner makes managers
   const looker = !!info.role && !mayManage; // only seeing who is in it: nothing to add (shown until that is known)
 
@@ -185,32 +219,53 @@ function Share({
       const found = await api<{
         members: Member[];
         added: unknown[];
-        problems: { email: string; problem: string; no_account?: boolean }[];
-      }>(`/api/projects/${projectId}/members`, { method: 'POST', json: { people } });
+        problems: Problem[];
+        viewers?: { email: string; note: string }[];
+      }>(`/api/projects/${projectId}/members`, {
+        method: 'POST',
+        json: { people },
+      });
       setInfo((i) => ({ ...i, members: found.members }));
+      setNotes((found.viewers ?? []).map((v) => `${v.email}: ${v.note}`));
       if (found.added.length) setChanged(true);
-      setPending(people.filter((p) => found.problems.some((x) => x.email === p.email))); // what could not be added stays
+      const away = found.problems.filter((x) => x.not_in_org);
+      setOutside((list) => [...list.filter((o) => !away.some((x) => x.email === o.email)), ...away]);
+      // what could not be added stays in the box; someone outside the organization moves to their own row below
+      setPending(people.filter((p) => found.problems.some((x) => x.email === p.email && !x.not_in_org)));
       setError(
         <>
-          {found.problems.map((x) =>
-            x.no_account ? (
-              <NoAccount
-                key={x.email}
-                email={x.email}
-                admin={admin}
-                onInvite={() => {
-                  const role = people.find((p) => p.email === x.email)?.role ?? 'viewer';
-                  void import('../team/inviteDialog').then(({ inviteDialog }) =>
-                    inviteDialog({ publicUrl, email: x.email, projectId, role }).then((made) => {
-                      if (made) setPending((list) => list.filter((p) => p.email !== x.email));
-                    }),
-                  );
-                }}
-              />
-            ) : (
-              <div key={x.email}>{`${x.email}: ${x.problem}`}</div>
-            ),
-          )}
+          {found.problems
+            .filter((x) => !x.not_in_org)
+            .map((x) =>
+              x.no_account ? (
+                <NoAccount
+                  key={x.email}
+                  email={x.email}
+                  admin={admin}
+                  org={info.org ?? null}
+                  onInvite={() => {
+                    const role = people.find((p) => p.email === x.email)?.role ?? 'viewer';
+                    const org = info.org;
+                    if (!org) return;
+                    // Task 35 (fix 17): the organization's invite, not a Studio invite (those are the console's now)
+                    void import('../team/inviteDialog').then(({ orgInviteDialog }) =>
+                      orgInviteDialog({
+                        orgRef: org.ref,
+                        orgName: org.name,
+                        publicUrl,
+                        email: x.email,
+                        projectId,
+                        role,
+                      }).then((made) => {
+                        if (made) setPending((list) => list.filter((p) => p.email !== x.email));
+                      }),
+                    );
+                  }}
+                />
+              ) : (
+                <div key={x.email}>{`${x.email}: ${x.problem}`}</div>
+              ),
+            )}
         </>,
       );
     } catch (e) {
@@ -288,6 +343,8 @@ function Share({
         <Requests
           projectId={projectId}
           givable={givable}
+          org={info.org}
+          publicUrl={publicUrl}
           onDecided={(members) => {
             setInfo((i) => ({ ...i, members }));
             setChanged(true);
@@ -401,12 +458,41 @@ function Share({
         <p className={css('share-note muted small')}>
           {'Selected people get added to the whole project '}
           <b>{projectName}</b>
-          {', all its modules included. They need an account here.'}
-          {info.in_org &&
-            " People outside the project's organization are guests: Viewers at most, whatever role you pick, and they never spend its credits."}
+          {info.in_org && info.org
+            ? `, all its modules included. Only people in ${info.org.name} can open it.`
+            : ', all its modules included. They need an account here.'}
         </p>
       </div>
       <div className="error notice">{error}</div>
+      {info.org && outside.length > 0 && (
+        <div className={css('share-outside')} data-testid="not-in-org">
+          {outside.map((x) => (
+            <div key={x.email} className={css('share-noaccount')} role="status">
+              <span>{x.problem}</span>
+              <Outsider
+                projectId={projectId}
+                org={info.org!}
+                email={x.email}
+                role={x.role ?? 'creator'}
+                noAccount={!!x.no_account}
+                asked={!!x.asked || !!info.asked?.includes(x.email)}
+                publicUrl={publicUrl}
+                onJoined={(members) => {
+                  setInfo((i) => ({ ...i, members }));
+                  setChanged(true);
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {notes.length > 0 && (
+        <div className="notice small" role="status">
+          {notes.map((n) => (
+            <div key={n}>{n}</div>
+          ))}
+        </div>
+      )}
       <div className={css('dialog-buttons')}>
         <button className="btn" type="button" onClick={() => close(changed)}>
           Cancel
@@ -426,7 +512,7 @@ function Share({
           <select
             aria-label="Open to everyone in the organization"
             value={info.org_open ?? ''}
-            disabled={!mayManage}
+            disabled={info.role !== 'owner'} // the project's owner only (Task 32)
             onChange={(e) =>
               void api<{ org_open: string | null; members: Member[] }>(`/api/projects/${projectId}/org-open`, {
                 method: 'PUT',
@@ -444,6 +530,11 @@ function Share({
             <option value="viewer">Yes, as Viewers</option>
             <option value="creator">Yes, as Creators</option>
           </select>
+          <span className="muted small">
+            {' '}
+            Off unless the project&apos;s owner turns it on. It counts as adding everyone in the organization: they all
+            see it (a Viewer only looks, a Manager manages it).
+          </span>
         </label>
       )}
       <h3 className={css('share-sub')}>In this project</h3>
@@ -454,7 +545,14 @@ function Share({
             mayManage && !m.org && m.role !== 'owner' && !self && (info.role === 'owner' || m.role !== 'manager');
           const label =
             (info.roles.find((r) => r.id === m.role) || { label: 'Owner' }).label +
-            (m.guest ? ' · guest' : m.org ? ` · organization ${m.org}` : '');
+            (m.guest ? ' · guest' : m.org ? ' · organization Owner' : '');
+          const onlyLooks =
+            m.org_role === 'viewer' && !!m.stored && m.stored !== 'viewer' && info.org
+              ? `They are a Viewer in ${info.org.name}, so they can only look here.`
+              : '';
+          // added from outside before Task 33: they keep their place, but their Studio doesn't show the project
+          const away =
+            m.guest && info.org ? `Not in ${info.org.name}: they can't see this project in their Studio` : '';
           return (
             <Fragment key={m.user_id}>
               <div className={css('share-row member')}>
@@ -464,6 +562,27 @@ function Share({
                 <span className={css('grow share-who')}>
                   <b>{m.name + (self ? ' (you)' : '')}</b>
                   <span className="muted small">{m.email}</span>
+                  {onlyLooks && <span className="muted small">{onlyLooks}</span>}
+                  {away && (
+                    <span className="muted small" data-testid="guest-mark">
+                      {away}
+                    </span>
+                  )}
+                  {away && mayManage && info.org && (
+                    <Outsider
+                      projectId={projectId}
+                      org={info.org}
+                      email={m.email}
+                      role={m.stored ?? 'viewer'}
+                      noAccount={false}
+                      asked={!!info.asked?.includes(m.email)}
+                      publicUrl={publicUrl}
+                      onJoined={(members) => {
+                        setInfo((i) => ({ ...i, members }));
+                        setChanged(true);
+                      }}
+                    />
+                  )}
                 </span>
                 {canChange ? (
                   roleSelect(m.stored ?? m.role, (role) => void change(m, role))
@@ -577,23 +696,30 @@ type AccessRequest = {
   module_name: string | null;
   item_id?: number | null;
   item_name?: string | null;
+  not_in_org?: boolean; // in an organization's project, not in it (Task 33): added to it first, never approved straight
 };
 
 /** Requests for access sent from the project's links, for its owner and managers: who asks, their note, when their
  *  account was made, a role (Viewer to start with) and Approve or Decline. A request to watch one video says which,
  *  and is approved for "This video only" (the default) or "The whole project as Viewer". Emails aren't checked by the
  *  studio, so it says so. Kept current by the live connection (access_requests). `itemId`: only the requests for that
- *  video (its Share dialog). */
+ *  video (its Share dialog). Someone not in the project's organization (`not_in_org`, Task 33) is approved to the
+ *  whole project only by Add to organization (or a Creator's Ask to invite): that puts them in both, and the server
+ *  approves their request. */
 export function Requests({
   projectId,
   givable,
   onDecided,
   itemId,
+  org,
+  publicUrl,
 }: {
   projectId: number;
   givable: Role[];
   onDecided: (members: Member[]) => void;
   itemId?: number;
+  org?: Org | null;
+  publicUrl?: string;
 }) {
   const client = useQueryClient();
   const key = ['access-requests', projectId];
@@ -606,6 +732,9 @@ export function Requests({
   const [busy, setBusy] = useState(0);
   const [error, setError] = useState('');
   const list = (found.data?.requests ?? []).filter((r) => itemId == null || r.item_id === itemId);
+  // the whole project for someone outside its organization: Add to organization first (one video stays Approve)
+  const outside = (r: AccessRequest) =>
+    !!r.not_in_org && !!org && (!r.item_id || (scopes[r.id] || 'item') === 'project');
   if (!list.length) return null;
 
   const decide = async (r: AccessRequest, decision: 'approve' | 'decline') => {
@@ -644,6 +773,7 @@ export function Requests({
               <span className={css('share-request-note')}>{`wants to watch ${r.item_name ?? 'a video'}`}</span>
             ) : null}
             {r.note && <span className={css('share-request-note')}>{r.note}</span>}
+            {outside(r) && <span className="muted small">{`${r.name} is not in ${org!.name}.`}</span>}
           </div>
           <div className={css('share-request-actions')}>
             {r.item_id ? (
@@ -670,14 +800,31 @@ export function Requests({
                 ))}
               </select>
             )}
-            <button
-              className="btn small primary"
-              type="button"
-              disabled={busy === r.id}
-              onClick={() => void decide(r, 'approve')}
-            >
-              Approve
-            </button>
+            {outside(r) ? (
+              <Outsider
+                projectId={projectId}
+                org={org!}
+                email={r.email}
+                role={r.item_id ? 'viewer' : roles[r.id] || 'viewer'}
+                noAccount={false}
+                asked={false}
+                publicUrl={publicUrl}
+                onJoined={(members) => {
+                  void found.refetch();
+                  void client.invalidateQueries({ queryKey: ['members'] });
+                  onDecided(members);
+                }}
+              />
+            ) : (
+              <button
+                className="btn small primary"
+                type="button"
+                disabled={busy === r.id}
+                onClick={() => void decide(r, 'approve')}
+              >
+                Approve
+              </button>
+            )}
             <button
               className="btn small"
               type="button"
@@ -698,9 +845,145 @@ export function Requests({
   );
 }
 
-/** Someone added by an email with no account here: an admin can invite them; anyone else is told what to do, by
- *  whether new accounts are open. */
-function NoAccount({ email, admin, onInvite }: { email: string; admin: boolean; onInvite: () => void }) {
+/** The one button for someone not in the project's organization (Task 33, part 4): Add to organization with a role
+ *  there (whoever may add people to it), Make invite link when they have no account (the invite carries this project
+ *  and `role`), or Ask to invite for a Creator. The server checks each again. */
+function Outsider({
+  projectId,
+  org,
+  email,
+  role,
+  noAccount,
+  asked: askedBefore,
+  publicUrl,
+  onJoined,
+}: {
+  projectId: number;
+  org: Org;
+  email: string;
+  role: string;
+  noAccount: boolean;
+  asked: boolean;
+  publicUrl?: string;
+  onJoined: (members: Member[]) => void;
+}) {
+  const mayAddToOrg = org.give.length > 0;
+  const first =
+    role === 'viewer' && org.give.includes('viewer') ? 'viewer' : org.give.includes('member') ? 'member' : org.give[0];
+  const [orgRole, setOrgRole] = useState(first ?? 'member');
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState('');
+  const [error, setError] = useState('');
+  const [invite, setInvite] = useState<{ token: string; days: number } | null>(null);
+  const [asked, setAsked] = useState(askedBefore);
+
+  const join = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const done = await api<{
+        results: {
+          email: string;
+          result: string;
+          token?: string;
+          problem?: string;
+          project?: { added: boolean; problem: string | null };
+        }[];
+        days: number;
+      }>(`/api/orgs/${org.ref}/people`, {
+        method: 'POST',
+        json: { people: [{ email, role: orgRole }], project_id: projectId, project_role: role },
+      });
+      const r = done.results[0];
+      if (r?.result === 'no_account' && r.token) {
+        setInvite({ token: r.token, days: done.days });
+        setSaid(`Invite made: send this link. It adds them to ${org.name} and this project.`);
+      } else if (r?.result === 'problem') setError(r.problem ?? 'Not added.');
+      else if (r?.project && !r.project.added) setError(r.project.problem ?? 'Not added to the project.');
+      else {
+        setSaid(`Added to ${org.name} as ${ORG_ROLE_LABEL[orgRole] ?? orgRole}, and to this project.`);
+        const found = await api<{ members: Member[] }>(`/api/projects/${projectId}/members`);
+        onJoined(found.members);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+
+  const askToInvite = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/projects/${projectId}/invite-asks`, { method: 'POST', json: { email, role } });
+      setAsked(true);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+
+  if (said)
+    return (
+      <span className={css('share-outsider')}>
+        <span className="small" role="status">
+          {said}
+        </span>
+        {invite && <LinkRow invite={{ email }} link={inviteLink(invite.token, publicUrl)} days={invite.days} />}
+      </span>
+    );
+  return (
+    <span className={css('share-outsider')}>
+      {mayAddToOrg ? (
+        <>
+          <select
+            className={css('small share-role')}
+            aria-label={`Role in ${org.name} for ${email}`}
+            value={orgRole}
+            onChange={(e) => setOrgRole(e.target.value)}
+          >
+            {org.give.map((r) => (
+              <option key={r} value={r}>
+                {ORG_ROLE_LABEL[r] ?? r}
+              </option>
+            ))}
+          </select>
+          <button className="btn small primary" type="button" disabled={busy} onClick={() => void join()}>
+            {noAccount ? 'Make invite link' : 'Add to organization'}
+          </button>
+        </>
+      ) : asked ? (
+        <span className="small" role="status">
+          {`Asked: the Owner and Managers of ${org.name} see your request.`}
+        </span>
+      ) : (
+        <button className="btn small" type="button" disabled={busy} onClick={() => void askToInvite()}>
+          Ask to invite
+        </button>
+      )}
+      {error && (
+        <span className="error small" role="alert">
+          {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Someone added by an email with no account here: an admin can invite them to the project's organization (an older
+ *  project has none: Studio invites are made in the admin console's Users); anyone else is told what to do, by whether
+ *  new accounts are open. */
+function NoAccount({
+  email,
+  admin,
+  org,
+  onInvite,
+}: {
+  email: string;
+  admin: boolean;
+  org: { ref: string; name: string } | null;
+  onInvite: () => void;
+}) {
   const state = useQuery({
     queryKey: ['auth-state'],
     queryFn: () => api<{ signup_open: boolean }>('/api/auth/state'),
@@ -710,13 +993,15 @@ function NoAccount({ email, admin, onInvite }: { email: string; admin: boolean; 
   return (
     <div className={css('share-noaccount')}>
       <b>{email}</b>
-      {admin ? (
+      {admin && org ? (
         <>
           <span>{' has no account yet. '}</span>
           <button className="btn small" type="button" onClick={onInvite}>
-            Invite to Studio
+            {'Invite to ' + org.name}
           </button>
         </>
+      ) : admin ? (
+        <span>{": they don't have an account yet. Make a Studio invite for them in the admin console's Users."}</span>
       ) : (
         <span>
           {state && !state.signup_open

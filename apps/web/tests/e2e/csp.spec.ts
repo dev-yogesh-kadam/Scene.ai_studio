@@ -34,9 +34,13 @@ test('the studio: every page, the landing and its scenes, the canvas and its pan
   await visit(page, `/project/${seeded.ref}`);
   await visit(page, `/analytics/${seeded.ref}`);
   await visit(page, `/canvas/${seeded.ref}`);
-  const panel = page.getByRole('complementary', { name: 'Make something' });
+  // the panel's tabs are a strip beside it (toolbar "Panel"); the tab already showing is not pressed again (that
+  // closes the panel)
+  const strip = page.getByRole('toolbar', { name: 'Panel' });
   for (const tab of ['Quick actions', 'Agent', 'NeuralCore']) {
-    await panel.getByRole('button', { name: tab, exact: true }).click();
+    const button = strip.getByRole('button', { name: tab, exact: true });
+    if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
     await page.waitForTimeout(400);
   }
   expect(problems).toEqual([]);

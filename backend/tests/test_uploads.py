@@ -83,9 +83,9 @@ def test_the_agent_reads_a_document_and_keeps_the_script(client, monkeypatch):
 def long_skill(tmp_path, monkeypatch):
     from scene import skills
     (tmp_path / "pocket-motion-seedance-v2.md").write_text(
-        "---\nname: pocket-motion-seedance-v2\nlabel: Pocket Motion\n---\n\nAudio and script are mandatory.\n" + "A rule of the run. " * 2500,
+        "---\nname: pocket-motion-seedance-v2\nowner: Scene.ai Studio\nlabel: Pocket Motion\n---\n\nAudio and script are mandatory.\n" + "A rule of the run. " * 2500,
         encoding="utf-8")
-    (tmp_path / "social-video.md").write_text("id: social-video\ntitle: A Reel\nwords: " + r"\b(vlog|camera)\b" + "\n---\nShort and vertical.\n",
+    (tmp_path / "social-video.md").write_text("id: social-video\nowner: Scene.ai Studio\ntitle: A Reel\nwords: " + r"\b(vlog|camera)\b" + "\n---\nShort and vertical.\n",
                                               encoding="utf-8")
     shipped = skills.load
     monkeypatch.setattr(skills, "load", lambda folder=None: shipped(tmp_path))
@@ -207,7 +207,7 @@ def test_a_run_keeps_the_skill_the_user_picked_and_its_files(client, monkeypatch
     register(client)
     from scene import runs, skills
     (tmp_path / "pocket-motion-seedance-v2.md").write_text(
-        "---\nname: pocket-motion-seedance-v2\nlabel: Pocket Motion\nwords: " + r"\b(episode)\b" + "\n---\n\n" + "A rule of the run. " * 2500,
+        "---\nname: pocket-motion-seedance-v2\nowner: Scene.ai Studio\nlabel: Pocket Motion\nwords: " + r"\b(episode)\b" + "\n---\n\n" + "A rule of the run. " * 2500,
         encoding="utf-8")
     shipped = skills.load
     monkeypatch.setattr(skills, "load", lambda folder=None: shipped(tmp_path))

@@ -8,12 +8,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api } from '../../../common/api';
+import { approvedInIt } from '../../../common/media/approval';
 import { ask, tell } from '../../../common/components/Dialog';
 import { Icon } from '../../../common/components/Icon/Icon';
 import { Spill } from '../../../common/components/Spill';
 import { Still } from '../../../common/components/Still';
 import { ago, initials, tabTitle } from '../../../common/format';
 import { projectDialog } from '../../features/projects/projectDialog';
+import { movedToBin } from '../../features/trash/undoNote';
 import { RequestBadge } from '../../features/share/RequestBadge';
 import { shareDialog } from '../../features/share/shareDialog';
 import { useCrumbs } from '../../layout/crumbs';
@@ -55,6 +57,7 @@ type Module = {
   name: string;
   main?: boolean;
   items: number;
+  approved?: number; // approved items in it, its modules' too for the project (Task 57)
   created: number;
   updated?: number;
   cover_id?: number | null;
@@ -313,7 +316,7 @@ export default function ProjectPage() {
                     title: `Delete "${p.name}"?`,
                     danger: true,
                     confirm: 'Delete project',
-                    message: `Its main canvas${modules ? `, its ${modules} other ${modules === 1 ? 'module' : 'modules'}` : ''}, its ${p.items} items, its Assets and its NeuralCore are deleted with it, for good. This can't be undone.`,
+                    message: `Its main canvas${modules ? `, its ${modules} other ${modules === 1 ? 'module' : 'modules'}` : ''}, its ${p.items} items, its Assets and its NeuralCore go with it.${approvedInIt(p.approved)} You can restore it for 30 days from Recently deleted on All projects.`,
                   }).then(
                     (sure) =>
                       sure &&
@@ -322,6 +325,10 @@ export default function ProjectPage() {
                         () => {
                           void navigate('/projects');
                           client.removeQueries({ queryKey: ['library', 'project', id] });
+                          movedToBin({
+                            projects: [p.id],
+                            done: () => void client.invalidateQueries({ queryKey: ['projects'] }),
+                          });
                         },
                         (e: Error) => {
                           setDeleting(false);
@@ -490,12 +497,12 @@ export default function ProjectPage() {
                                       title: `Delete "${m.name}"?`,
                                       danger: true,
                                       confirm: 'Delete module',
-                                      message: `Its ${m.items} ${m.items === 1 ? 'item is' : 'items are'} deleted with it, for good, with its canvas and agent tabs. This can't be undone.`,
+                                      message: `Its ${m.items} ${m.items === 1 ? 'item goes' : 'items go'} with it, with its canvas and agent tabs.${approvedInIt(m.approved)} You can restore it for 30 days from Recently deleted on All projects.`,
                                     }).then(
                                       (sure) =>
                                         sure &&
                                         void api('/api/projects/' + m.id, { method: 'DELETE' }).then(
-                                          reload,
+                                          () => (reload(), movedToBin({ projects: [m.id], done: reload })),
                                           (e: Error) => tell(e.message),
                                         ),
                                     ),

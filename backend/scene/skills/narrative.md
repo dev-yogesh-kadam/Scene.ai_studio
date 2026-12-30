@@ -1,82 +1,94 @@
 id: narrative
 title: Craft Script Writer
-version: 1
-desc: Turn an idea, brief or script into a detailed narrated story
-description: Use when an idea, a brief, a broken or partial script, or a full script needs to become a detailed narrator story, an audio-series episode: past-tense narration that talks to the listener, dialogue inline, every scene played out in full, each episode ending on a hook. Building block: works inside any workflow. Never triggers on its own: load only when the user or another skill explicitly calls for it.
+version: 6
+owner: Scene.ai Studio
+mark: SAI-SW-6D4P
 craft: true
-words: \b(script writer|write (the|a|my) (story|episode)|narrated (story|episode))\b
+stage: 3 Story
+desc: Idea, brief or rough script → one finished story, ready to be planned into shots
+description: Use when a film run has no finished script yet: the user gave an idea (even one line), a brief, or a script that is broken or incomplete, or asked for a "detailed script". Writes one complete story that can be read aloud and drawn shot by shot. Writes no shots, cameras, prompts or sheets. Not needed when the user's full script is kept word for word.
+uses: scene notes (scene-<kind>), indian-languages
 ---
-# Script Writer
+# Craft Script Writer
+Scene.ai Studio · craft skill · SAI-SW-6D4P
 
-Takes whatever it is given and returns one thing: a detailed story told by a narrator, written to be read aloud as an episode. No shots, camera, clips, prompts or sheets.
+One job: return one finished story at `/script/story`. Everything later (sheets, shot plan, clips) is drawn from its words, so every line must be something a camera can show or a voice can say.
 
-**Inputs** (never ask for one):
-- `script`: an idea (even one line), a brief, a broken or partial script, or a full script. Required.
-- `runtime`: how long the story runs read aloud (e.g. 8 min), at about 140 words a minute; land within 10%. Missing: a script keeps its own scope; an idea or brief becomes one episode of about 1,200 words.
-- `characters`, `locations`, `props`: images, when given. Describe each one as its image shows it.
+## Needs
+Never ask the user for these; the header skill has them.
+- `script`: the path of what the user gave (`/s2v/input/script`): an idea, a brief, a partial script or a full script. Required.
+- `kind`: Idea, Brief, Script or Broken script (`/s2v/input/kind`).
+- `runtime`: how long it should run when read aloud, at about 140 words a minute; land within 10%. None given: a script keeps its own length; an idea or a brief becomes one episode of about 1,200 words.
+- `form`: `narrated` (one narrator tells it, people speak inside it; the default), `drama` (people speak, no narrator; action lines between the dialogue) or `silent` (no spoken words at all; pictures and sound only).
+- `characters`, `locations`, `props`: the user's pictures, when given. `look` at each and describe it exactly as it is.
 
-## 1. Read what you're given
-- **Idea or brief:** build the story it promises: the lead, what they want, who stands in the way, the world and its rules, the turn. Invent names, places and stakes; take genre and tone from the input.
-- **Broken or partial script:** keep everything it has (events, lines, names, order) and repair the rest: fill the gaps, fix what contradicts itself, finish scenes that stop short.
-- **Full script:** keep every event, line and name, in order, dialogue word for word. Only the narration around them is yours.
-- Never drop or compress what the input names: every event, detail and repeat gets its moment.
-- Write in the input's language.
+## Steps
 
-## 2. Plan
-- **The piece:** what it's about, whose eyes we're in, the biggest turn and where it falls, the hook it ends on.
-- **Each scene:** who wants what from whom, what blocks them, and the moment it flips, best through what the other side does. Put the opposite feeling just before the flip (calm before the blow, hope before the refusal), then play one consequence beat after it.
-- **Scene craft:** name each scene's kind — awakening, backstory, battle, chase, comedy, confrontation, conversation, decision, fight, flashback, grief, horror, humiliation, introduction, jealousy, montage, performance, reveal, romance, status, suspense, trial, triumph (a comeback or reversal is humiliation) — and before writing, read each kind's notes: one `preset_search` per kind, `query: "scene-<kind>"`, `categories: ["scene-recipes"]`, all in one round. They are options, not a checklist. **Studio:** preset_search with "query" "scene-<kind>" and "op" "scene-recipes" gives each kind's recipe whole.
-- **What the listener knows:** let them know what the lead doesn't (the husband's hidden fortune, the guest's real name). It keeps them leaning in.
-- **Plants:** list every small thing the story will lean on later (an object, a wound, a habit, a skill, a fact, a sound) and the scene where it's first shown, before it matters.
-- **Stakes:** size the reaction to the moment. A humiliation stings in public, bad news floors someone; nobody stays safely composed.
+### 1. Read what was given
+- **Idea or brief**: build the story it promises: the lead, what they want, who is in the way, the world and its rules, the turn. Invent names, places and stakes. Take genre and mood from the input.
+- **Broken or partial script**: keep all it has (events, lines, names, order). Repair the rest: fill holes, fix what disagrees with itself, finish scenes that stop early.
+- **Full script**: keep each event, line and name in order, and the dialogue word for word. Only the telling around them is yours.
+- Never drop or squeeze something the input names. Each event, detail and repeat gets its moment.
+- Write in the input's language. For Hindi, Marathi, Hinglish or another Indian language, `read_skill` **indian-languages** first.
 
-## 3. Write it as a narrated episode
-- Third person, past tense, one narrator who talks to the listener: asides (*Of course, anyone who lives here knows what Brookfield traffic is like.*), questions (*But the big question was, what was Sophie even doing at the courthouse?*), teases (*She figured that was it. But she couldn't have been more wrong.*).
-- Open on a moment already moving: the weather, the place, the lead doing something. Backstory comes after the hook, as a memory (*Her mind started to drift, playing back the last two months.*).
-- Play every scene happening now in full: the arrival, what's said, what's done, the reaction, what it left. Never summarise it ("they argued"). Backstory and earlier events may pass in a few lines, as a memory or the narrator's summary.
-- Make each rule of the world clear the first time it matters, through what happens and the lead's reaction: *The piece in his hand was gone; only what was strapped to his body had come with him.*
-- Dialogue inline with who speaks and how: *"Mister Grant," she said firmly.* Thoughts in quotes: *She thought, "What if I was too late?"*
-- The narrator says what people feel and why, and the body shows it: *Her legs were trembling.* *Sophie's eyes went wide.*
-- Give each place its senses: *The shop smelled like old paper, and a small bell chimed whenever the door opened.*
-- A one-line paragraph only for a real hit, a few per episode: *She'd fainted.*
-- A person's first appearance weaves in their age, look and outfit as they act. One spelling per name.
-- **Account for every object and body, every time.** Each line will be drawn as pictures, so nothing may appear, vanish or move unless the story says how. Keep track, for each person, of what is in each hand, what they carry (bag, box, phone, weapon), what they wear and its state, and where they are.
-  - **Hands:** before any action that needs free hands (climbing, a door, a hug, a fight, a phone call, driving, writing), say what happens to what they hold: *She pushed the box deep into her satchel, pulled the strap tight and started up the ladder.* When it comes back, say how: *At the top, she fished the box out again.* Set down, dropped, handed over, pocketed or lost: say so, and it stays there until someone moves it.
-  - **Look:** say every change the moment it happens, and it holds until the story changes it back: soaked, torn, muddy, a cut that bleeds, a coat off, hair let down, shoes kicked off, a new dress.
-  - **Place and body:** say how people get from one spot to the next (stood up, crossed to the window, came down the stairs) and how doors, curtains and lights are left.
-  - Each new scene picks up where the last left everyone and everything; if time has passed, say what changed.
-  - Weave these into the action in the same plain voice, never as a list.
-- **Small details that mean something get their own line.** Anything that counts later (a scar, a ring, a loose step, a phone at three percent, a key in a coat pocket, a name on a letter) is shown plainly the first time it's on scene and stays true until it pays off. Small things that carry meaning now (a hand that shakes, a photo turned face down, a ring slipped off) are said, not skipped.
-- **Physics is real.** Weight, effort and cause and effect hold every time: a heavy trunk takes two hands and strains the arms; a fall lands somewhere and hurts; rain soaks and drips; fire smokes and burns what it touches; glass breaks into pieces that stay on the floor; running leaves people breathless; a locked door has to be opened before anyone goes through; nobody crosses a room or a city in no time. Say the steps between start and result: how she got the window open, how he got down off the roof. Only the world's own rules (magic, a power) bend this, and then the story says how.
-  - **Size and fit:** say how big a thing is when it matters, and keep it that size next to people. A box goes only into a bag big enough to take it.
-  - **Grip:** two hands hold two things at most. Say how each is held (by the handle, under the arm, on the hip); nobody juggles a phone and a box and opens a door at once.
-  - **Clothes and body:** what they wear changes how they move: a long gown slows her on the stairs, heels slip on ice. Someone lying down gets up before they run.
-  - **Marks stay:** spills spread, footprints stay in mud and snow, cloth tears, wood splinters, metal dents.
-  - **Light in the dark:** every dark scene names its light (a candle, a phone torch, moonlight through a window); only what it lights can be seen.
-  - **Sound has range:** a whisper doesn't carry across a hall; a gunshot turns every head.
-- **Who knows what.** A character acts only on what they've seen, heard or been told in the story. Nobody uses a name before learning it or knows what happened while they were out of the room. If they learn it offstage, say how: *Her sister had texted her the whole thing on the way over.*
-- **Time and light.** Each scene says the time of day, the weather and how long since the last scene. They hold until the story moves them on: night stays night, rain falls until it stops, and wounds, bruises and tiredness match the time that has passed.
-- **Who is in the room.** Know everyone present in each scene and say when anyone arrives or leaves. Nobody speaks after leaving or turns up unannounced; three guards stay three until one is dealt with.
-- **Fixed places.** The first description of a place sets its layout (where the door, the stairs, the windows are). It stays that way, including when the story comes back to it.
-- **Skills and limits.** Nobody suddenly drives, fights, picks a lock or speaks a language unless the story showed it earlier (list it with the plants). Injuries and exhaustion carry forward: a sprained ankle still limps the next scene.
-- **Every choice has a reason.** When someone does something surprising, the listener can see why. Nobody acts foolishly just because the plot needs it.
-- Write for the ear: plain words, short sentences, abbreviations as said (S U V, six A M).
-- **No machine-written prose.**
-  - Never these phrases or their cousins: a breath she didn't know she was holding, something shifted, the air was thick with tension, time seemed to stop, a mix of X and Y, little did she know, a testament to, electricity between them, orbs, smirked.
-  - Names fit the setting and culture; never stock fantasy names (Elara, Kael, Lyra, Seraphina, Thorne, Vex).
-  - No "not X, but Y", no lists of three for rhythm, no paragraph that ends on a little moral.
-  - Concrete, never abstract: "the room was beautiful" or "energy surged" can't be drawn. Say what is seen.
-  - Each person talks their own way. Nobody explains their own feelings in tidy sentences; no therapy-speak.
-  - Vary the gestures (no run of nods, sighs, clenched jaws) and the scene openings (not always the weather).
-  - Feelings take time: anger or grief doesn't clear two lines after it lands.
-- End on a hook: a question opened, a threat arriving, a line that lands with no answer yet.
+### 2. Plan (not shown to the user)
+- **The piece**: what it is about, whose eyes we are in, the biggest turn and where it falls, the hook it ends on.
+- **Each scene**: who wants what from whom, what blocks it, and the moment it flips, best caused by what the other side does. Put the opposite feeling right before the flip (calm before the blow, hope before the no). After the flip, play one beat of what it cost.
+- **Scene notes**: give each scene one kind: awakening, backstory, battle, chase, comedy, confrontation, conversation, decision, fight, flashback, grief, horror, humiliation, introduction, jealousy, montage, performance, reveal, romance, status, suspense, trial, triumph (a comeback or a reversal reads the humiliation note). Read the note of each kind the story has, once: `read_skill` `scene-<kind>`, all in one round. A note gives choices, not a list to tick off.
+- **What the audience knows**: let them know something the lead does not. It keeps them watching.
+- **Plants**: list each small thing the story will need later (an object, a wound, a habit, a skill, a fact, a sound) and the scene where it is first seen, before it matters.
+- **Size of reaction**: match the reaction to the moment. Being shamed in public stings; terrible news knocks someone down. Nobody stays neat and calm through it.
 
-## 4. Output
-`Ep N - <title>` on the first line, then the story as plain paragraphs: no headings, scene numbers or notes. A paragraph holds one moment, its sentences running on together on the same line; start a new one when the moment, the place or the speaker changes. One blank line between paragraphs and nowhere else: never a blank line after every sentence. One episode unless the input already spans several or the runtime runs past about 10 min; then split at the strongest hooks, each episode with its own title line and ending on a hook. Post it in the chat as one fenced code block (saving it to state is not posting it), and save the same text at `/script/story`. **Studio:** save it with state_write; the chat shows the fenced block with Copy. Then keep it in NeuralCore as a script, so the user can open it there: book_save "text" the title line, "op" "script", "value" "$state:/script/story".
+### 3. Write
+**Form.**
+- `narrated`: third person, past tense, one narrator speaking to the listener, with asides, questions and teases. Dialogue sits inside the telling with who says it and how. Thoughts are in quotes.
+- `drama`: present tense action lines and spoken lines (NAME: "line"). No narrator, so everything the audience must know is seen or said.
+- `silent`: present tense action lines only. Feeling is carried by what people do, by objects and by sound.
 
-Before finishing, check: every event, line and name from the input is there; no scene happening now is summarised; every rule of the world is clear; read it once more following each person's hands, carried objects, clothes and position line by line: nothing appears, vanishes, changes hands or changes look without a line saying how; every plant is shown before it pays off; every action is physically possible, step by step (sizes, grips, clothes, marks, light, sound); nobody knows what they couldn't; time, weather, who's present and each place's layout hold; no skill is used before it's shown; every surprising choice has a visible reason; no banned phrase, stock name or abstract line is left; the runtime is within 10% when one was given; the ending hooks.
+**Shape.**
+- Open on a moment already moving: the place, the weather, the lead doing something. The past comes after the hook, as a memory.
+- Play each present scene in full: the arrival, what is said, what is done, the reaction, what it leaves. Never sum it up ("they argued"). Only the past may pass in a few lines.
+- Explain each rule of the world the first time it matters, through an event and the lead's reaction to it.
+- A person's first appearance works their age, look and clothes into what they are doing. One spelling for each name.
+- Say what people feel and let the body show it. Give each place something for the senses.
+- A one-line paragraph only for a real hit, a few in an episode.
+- End on a hook: a question opened, a threat arriving, a line that gets no answer yet.
+- Write for the ear: plain words, short sentences, abbreviations as they are spoken.
 
-## State
-```
-/script/story     the whole text, word for word as written
-```
+**Everything must be drawable.** Each line becomes pictures, so nothing may appear, vanish or move unless the story says how.
+- **Hands and things.** For each person keep track of what is in each hand, what they carry, what they wear and its state, and where they stand. Before an action that needs free hands (a climb, a door, a hug, a fight, a call, driving, writing), say where the held thing goes. When it comes back, say how. A thing put down, dropped, given, pocketed or lost stays there until someone moves it.
+- **Looks.** Say each change when it happens (soaked, torn, muddy, a bleeding cut, coat off, hair down, a new dress). It stays until the story changes it.
+- **Movement.** Say how people get from one spot to the next, and how doors, curtains and lights are left. A new scene starts from where the last one left everyone; if time has passed, say what changed.
+- **Details that matter** get a line of their own the first time they are on scene, and stay true until they pay off.
+- **The real world holds.** Weight, effort and cause apply: heavy things need two hands, a fall hurts and lands somewhere, rain soaks, fire smokes and burns, broken glass stays on the floor, running leaves people out of breath, a locked door is opened before anyone passes, travel takes time. Things keep their size next to people. Two hands hold two things. Clothes change how people move. Marks stay (spills, footprints, tears, dents). Every dark scene names its light, and only what that light reaches is seen. Sound has a range. The one exception is the world's own rules (magic, a power), and then the story must say how they bend it.
+- **Who knows what.** People act only on what they saw, heard or were told. If they learned it off scene, say how.
+- **Time and light.** Each scene gives the time of day, the weather and how long since the last scene. They hold until the story moves them. Wounds and tiredness fit the time that has passed.
+- **Who is there.** Know everyone present. Say when someone arrives or leaves. If four guards walk in, four are there until the story removes one.
+- **Places are fixed.** The first description sets where the door, stairs and windows are. It stays so each time the story returns.
+- **Skills and limits.** Nobody suddenly drives, fights, opens a lock or speaks a language unless it was shown earlier. Injuries carry into the next scene.
+- **Reasons.** When someone does something surprising, the audience can see why.
+- Work all of this into the action in the same plain voice, never as a list.
+
+**Sound like a person wrote it.**
+- No worn-out phrases (held breath nobody noticed, "something shifted", air "thick with tension", time standing still, "little did she know", "a mix of X and Y") and no stock fantasy names. Names fit the place and culture of the story.
+- No "not X, but Y" pattern, no threes for rhythm, no paragraph that closes on a moral.
+- Concrete, not abstract: "the room was beautiful" and "energy surged" cannot be drawn. Say what is seen.
+- Each person talks in their own way. Nobody explains their own feelings in tidy sentences.
+- Vary the gestures and the way scenes open. Feelings take time to pass.
+
+### 4. Check, save, show
+Check before saving:
+- Every event, line and name of the input is there. No present scene is summed up. Every rule of the world is clear.
+- Read once more following each person's hands, carried things, clothes and place: nothing appears, vanishes or changes without a line that says how. Every plant is seen before it pays off. Every action is possible step by step.
+- Nobody knows what they could not know. Time, weather, who is present and each place's layout hold. No skill is used before it is shown.
+- The length is within 10% of `runtime` when one was given. The ending hooks.
+
+Then `state_write` the whole text to `/script/story`, keep it in NeuralCore (`book_save`, type script, value `$state:/script/story`), and post it in the chat in one block, word for word.
+
+**Layout of the text.** First line `Ep N - <title>`. Then plain paragraphs: no headings, no scene numbers, no notes. One moment per paragraph; a new paragraph when the moment, place or speaker changes; one empty line between paragraphs. One episode, unless the input already covers several or the runtime is over about 10 minutes; then split at the strongest hooks, each episode with its own title line and its own hook.
+
+## Saves
+`/script/story`: the whole text, word for word as written.
+
+## Next
+Back to the header skill. Once the story is saved and posted, this skill and the scene notes are no longer needed in context.

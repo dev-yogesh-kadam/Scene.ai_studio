@@ -2,7 +2,8 @@
 
 POST   /api/skills/mine/preview           a file read as a skill, nothing kept (multipart "file")
 POST   /api/skills/mine                   keep it: multipart "file" and the "title", "desc", "slug" left or changed
-PATCH  /api/skills/mine/{row}             {"title"?, "desc"?, "slug"?}
+POST   /api/skills/mine/new               a skill written on the page (New skill): {"title", "desc", "text", "slug"?}
+PATCH  /api/skills/mine/{row}             {"title"?, "desc"?, "slug"?, "text"?}
 POST   /api/skills/mine/{row}/file        replace its text with a new file (multipart "file")
 GET    /api/skills/mine/{row}/download    the skill as a .md file
 DELETE /api/skills/mine/{row}
@@ -80,12 +81,26 @@ async def upload_skill(request: Request, user: dict = Depends(current_user)):
     return {"skill": user_skills.shown(row)}
 
 
-@router.patch("/mine/{row_id}")
+@router.post("/mine/new", dependencies=[costly("skill_upload")])
+async def write_skill(request: Request, user: dict = Depends(current_user)):
+    """Keep a skill written on the Skills page (New skill): its name, "Use when" description and steps. Text only,
+    the owner's alone, usable at once; a Studio skill's mark or text is refused (user_skills.studio_copy)."""
+    body = await json_object(request)
+    fields = {k: body.get(k) for k in ("title", "desc", "text", "slug") if isinstance(body.get(k), str)}
+    try:
+        parsed = user_skills.written(fields)
+        row = await offload(user_skills.create, request.app.state.db, user["id"], parsed, {})
+    except user_skills.UploadError as error:
+        raise HTTPException(400, str(error))
+    return {"skill": user_skills.shown(row)}
+
+
+@router.patch("/mine/{row_id}", dependencies=[limited("skill_edit", 120, 3600)])
 async def edit_skill(row_id: int, request: Request, user: dict = Depends(current_user)):
     body = await json_object(request)
     try:
         row, withdrawn = await offload(user_skills.change, request.app.state.db, user["id"], row_id,
-                                       {k: body.get(k) for k in ("title", "desc", "slug") if isinstance(body.get(k), str)})
+                                       {k: body.get(k) for k in ("title", "desc", "slug", "text") if isinstance(body.get(k), str)})
     except LookupError:
         raise HTTPException(404, "No such skill.")
     except user_skills.UploadError as error:

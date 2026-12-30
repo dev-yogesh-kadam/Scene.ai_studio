@@ -66,7 +66,7 @@ const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
  *  marks now, `theirs` the newest kept ones. What this page changed (moved, put back, added) goes on top of theirs:
  *  this save is the later one, so for one object both changed, this page's wins. Everything else is theirs. For a
  *  text or a drawing someone else deleted, this page's change is dropped: a deleted object never comes back. */
-export function mergeMarks(base: Marks, mine: Marks, theirs: Marks): Marks {
+export function mergeMarks(base: Marks, mine: Marks, theirs: Marks, { editsWin = false } = {}): Marks {
   const free = { ...theirs.free };
   for (const key of new Set([...Object.keys(base.free), ...Object.keys(mine.free)])) {
     if (same(mine.free[key], base.free[key])) continue;
@@ -77,12 +77,17 @@ export function mergeMarks(base: Marks, mine: Marks, theirs: Marks): Marks {
   for (const key of new Set([...Object.keys(base.items), ...Object.keys(mine.items)])) {
     if (same(mine.items[key], base.items[key])) continue;
     if (mine.items[key] === undefined) delete items[key];
-    else if (key in base.items && !(key in theirs.items))
+    else if (key in base.items && !(key in theirs.items) && !editsWin)
       continue; // they deleted it: it stays deleted
     else items[key] = mine.items[key];
   }
   return { free, items };
 }
+
+/** Marks kept in this browser put back on the board (reliableSave's putBack): the copy is the older side, so the
+ *  board's later changes win, and an object the copy deleted that the board changed since is kept, with that edit. */
+export const putBackMarks = (copyBase: Marks, board: Marks, copyNow: Marks) =>
+  mergeMarks(copyBase, board, copyNow, { editsWin: true });
 
 /** The same marks, whatever order their keys came in. */
 export function sameMarks(a: Marks, b: Marks) {

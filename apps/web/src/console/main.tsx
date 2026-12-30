@@ -16,6 +16,10 @@ import '../common/landing/Landing3.module.css';
 import '../common/landing/Landing4.module.css';
 import '../common/landing/Landing8.module.css';
 import { App } from './App';
+import { onPreloadError } from './preloadError';
+
+// A section's file of an older build: the page reloads once, if the person opened it (preloadError.ts)
+window.addEventListener('vite:preloadError', onPreloadError);
 
 createRoot(document.getElementById('app')!).render(
   <StrictMode>

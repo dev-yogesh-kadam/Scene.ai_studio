@@ -10,10 +10,10 @@ import type { AgentChat } from './chat';
 import { Fold } from './Fold';
 import { PlanStep } from './PlanStep';
 import { makeAgain, redoOpen, unfinished } from './RedoCard';
-import { allMade, checking } from './checks';
 import { AnimateBar, readyToAnimate } from './Storyboard';
-import { CHECK_RESULTS, eligible, flagged, planCount } from './shots';
+import { eligible, planCount } from './shots';
 import { Results } from './Takes';
+import { StopSummary } from './StopSummary';
 import type { Run } from './types';
 import s from './Plan.module.css';
 import { classesOf } from '../../../common/cx';
@@ -23,18 +23,6 @@ const css = classesOf(css0, css1);
 
 /** The newest plan that waits for approval: its bar goes in the dock. */
 export const docked = (chat: AgentChat) => [...chat.runs].reverse().find((r) => r.state === 'proposed') || null;
-
-/** They are asked about once, for the newest turn, when every shot of its plan is made and checked. */
-export const retakeOpen = (chat: AgentChat, run: Run | undefined) =>
-  CHECK_RESULTS &&
-  !!run &&
-  chat.runs[chat.runs.length - 1] === run &&
-  run.state === 'approved' &&
-  !chat.pending &&
-  !run.queuedAnswer &&
-  allMade(chat, run) &&
-  !checking(chat, run) &&
-  flagged(run).length > 0;
 
 function ApproveBar({ chat, run }: { chat: AgentChat; run: Run }) {
   const short = run.total > chat.credits;
@@ -53,6 +41,7 @@ function ApproveBar({ chat, run }: { chat: AgentChat; run: Run }) {
             : 'Or say what to change…'
         }
         aria-label="What to change in this plan"
+        data-keep-typed=""
         value={note}
         onChange={(e) => chat.patch(run.ui, { note: e.target.value })}
         onKeyDown={(e) => {
@@ -187,15 +176,11 @@ export function PlanView({ chat, run }: { chat: AgentChat; run: Run }) {
       </div>
     );
   }
-  const waiting = retakeOpen(chat, run) ? flagged(run).length : 0;
   return (
     <div className={s['agent-plan']}>
       <Results chat={chat} run={run} />
+      <StopSummary chat={chat} run={run} />
       {readyToAnimate(chat, run) && !chat.working && <AnimateBar chat={chat} run={run} />}
-      {/* what the check found is in the dock above the message box; the conversation only says it waits */}
-      {waiting > 0 && (
-        <Waiting words={`Waiting for your choice · ${waiting} ${waiting === 1 ? 'shot' : 'shots'} could be closer`} />
-      )}
       {/* an approved plan with steps still to carry out (it was interrupted, or a step failed): they are offered again
           for approval in the dock; once that card is put away (Not now), Resume here */}
       {redoOpen(chat, run) && <Waiting words="Waiting for your approval · the steps not made" />}

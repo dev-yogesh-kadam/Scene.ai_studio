@@ -36,8 +36,9 @@ class Refused(Exception):
     """A paid call refused before anything was sent: its words say why."""
 
 
-def problem(db, org_id, user_id, need_balance=True):
-    """Why a paid call for this organization and person may not be sent, or None."""
+def problem(db, org_id, user_id, need_balance=True, making=True):
+    """Why a paid call for this organization and person may not be sent, or None. A Studio admin needn't be in it
+    (orgs.studio_admin); a Viewer starts nothing (`making`: new work; a job already charged, job_problem, finishes)."""
     if not org_id:
         return NO_PAYER
     with as_everyone():
@@ -48,8 +49,11 @@ def problem(db, org_id, user_id, need_balance=True):
         return GONE
     if row["switched_off"]:
         return OFF.format(row["name"])
-    if row["role"] is None:
+    from . import orgs
+    if row["role"] is None and not orgs.studio_admin(db, user_id):
         return LEFT
+    if making and row["role"] is not None and not orgs.may_make(row["role"]) and not orgs.studio_admin(db, user_id):
+        return orgs.VIEW_ONLY.format(row["name"])
     if need_balance and int(row["credits"]) <= 0:
         return EMPTY.format(row["name"])
     return None
@@ -58,7 +62,10 @@ def problem(db, org_id, user_id, need_balance=True):
 def limit_problem(credits, org_id, user_id, prepaid=False):
     """Why a Claude call for this person may not run now by their own limits in the organization, or None: at 0 left of
     today's or this month's limit (inside work already charged, a job's captions or review: only when over it). These
-    side calls are not charged (yet: the user decides); they only respect the limits."""
+    side calls are not charged (yet: the user decides); they only respect the limits. A Studio admin has none (Task 32)."""
+    from . import orgs
+    if orgs.studio_admin(credits.db, user_id):
+        return None
     found = credits.standing(org_id, user_id)
     if found is None:
         return GONE
@@ -90,7 +97,8 @@ def job_problem(db, job):
     if not row["org_id"]:
         # paid from the person's old credits before this change: that work finishes (file 8); nothing new is charged so
         return None if row["credits_reserved"] and row["credits_reserved"] > 0 else NO_PAYER
-    return problem(db, row["org_id"], row["user_id"], need_balance=False)   # charged at its queueing
+    # charged at its queueing; someone made a Viewer since: their job already charged finishes (Task 32)
+    return problem(db, row["org_id"], row["user_id"], need_balance=False, making=False)
 
 
 def _json(text):
@@ -111,7 +119,7 @@ def install(state):
             return
         if payer is None or not getattr(payer, "org_id", None):
             raise claude.Failed(NO_PAYER)
-        found = await offload(problem, state.db, payer.org_id, payer.user_id, not payer.prepaid)
+        found = await offload(problem, state.db, payer.org_id, payer.user_id, not payer.prepaid, not payer.prepaid)
         if not found:
             found = await offload(limit_problem, state.credits, payer.org_id, payer.user_id, payer.prepaid)
         if found:

@@ -18,6 +18,8 @@ def explain(error):
         return ""
     if error.startswith(("The provider: ", "Can't make the final cut yet")):   # written for people (jobs._finish, plans)
         return error
+    if error.startswith("This model isn't available in ") or " model available. Ask the Studio admin." in error:
+        return error   # an organization's model choice (model_rules.py, Task 31): already in words for people
     low = error.lower()
     for words, meaning in PLAIN_ERRORS:
         if words in low:

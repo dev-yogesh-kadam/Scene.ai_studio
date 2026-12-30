@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import { axe } from './axe';
-import { seedCanvas, type Seeded } from './seed';
+import { clickEmptyCanvas, seedCanvas, type Seeded } from './seed';
 import { done, makeImage, signIn } from './signin';
 import { watch } from './watch';
 
@@ -60,12 +60,16 @@ test('the canvas keyboard: ? lists the keys, Delete asks and then deletes the se
   await page.goto(`/canvas/${seeded.ref}`);
   await expect(page.locator('[data-picture]')).toHaveCount(5, { timeout: 15_000 });
 
+  // the agent's message box has the cursor as the canvas opens (keys there are typed): a click on the canvas first,
+  // as a person does
+  await clickEmptyCanvas(page);
   await page.keyboard.press('?');
   const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByText('Delete the selected frames (asks first)')).toBeVisible();
+  await expect(sheet.getByText('Delete (asks first for library items)')).toBeVisible(); // the sheet's words since Task 12
   expect(await axe(page, 'the keyboard sheet')).toEqual([]);
-  await sheet.getByRole('button', { name: 'Done' }).click();
+  await sheet.getByRole('button', { name: 'Close' }).click(); // the dialog's close button since Task 26 (one dialog layout)
+  await expect(sheet).toBeHidden();
 
   await page.getByTitle('Key test', { exact: true }).first().click();
   await page.keyboard.press('Delete');

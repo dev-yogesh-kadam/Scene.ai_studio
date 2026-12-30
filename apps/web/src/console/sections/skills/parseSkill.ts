@@ -3,7 +3,24 @@
 // of a key wins (name, label, description and user_description stand in for id, title and desc). A plain Markdown file
 // with no header works too: its name is the id, its first "# heading" the title, and all of it the steps.
 
-export type Skill = { id: string; title: string; desc: string; version: string; words: string; text: string };
+// Task 37A: a Studio skill's "Use when" description, its stage in a film run, the skills it may load ("uses") and its
+// watermark ("mark") come from its header; "kind" (from the server) says whether users see it ("skill") or only the
+// agent ("craft", "note", "guide").
+export type Skill = {
+  id: string;
+  title: string;
+  desc: string;
+  version: string;
+  words: string;
+  text: string;
+  description?: string;
+  stage?: string;
+  uses?: string;
+  mark?: string;
+  owner?: string;
+  kind?: 'skill' | 'craft' | 'note' | 'guide';
+  hidden?: boolean;
+};
 
 export function parseSkill(source: string, filename: string): Skill {
   let text = String(source)
@@ -74,5 +91,10 @@ export function parseSkill(source: string, filename: string): Skill {
     version: meta.version || '1',
     words,
     text,
+    description: meta.description || '',
+    stage: meta.stage || '',
+    uses: meta.uses || '',
+    mark: meta.mark || '',
+    owner: meta.owner || '',
   };
 }

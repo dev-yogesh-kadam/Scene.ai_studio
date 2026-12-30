@@ -121,7 +121,7 @@ def test_a_hosted_model_looks_checks_and_then_finishes(client, monkeypatch):
     said = [e["text"] for e in plan["activity"] if e["type"] == "activity"]
     assert any(t.startswith("Looked in NeuralCore for “meera”: 1 found") for t in said)
     assert any(t.startswith("Checked 1 step, 1 left out") for t in said)
-    assert any("A step could not run" in t for t in said)
+    assert any(t == "Fixing a step that could not run" for t in said)   # Task 38: plain words in Studio
     # the model was told what each tool found, and the hint when its finishing answer was wrong
     told = [m["content"] for m in seen[-1] if m["role"] == "user"]
     assert any("Meera" in t and "red scarf" in t for t in told)
@@ -150,7 +150,7 @@ def test_the_assemble_step_is_planned_after_the_shots_and_waits_for_them(client,
     assert [s["name"] for s in steps] == ["Dog in the park", "Dog sleeps", "The film"]
     assert final["assemble"]["steps"] == [0, 1] and final["assemble"]["clips"] == [] and final["credits"] == 0
     assert final["assemble"]["title"]["heading"] == "Rex" and final["assemble"]["end"]["heading"] == "The end"
-    assert final["assemble"]["shape"] == "portrait" and "2 shots · title card · end card" == final["facts"]
+    assert final["assemble"]["shape"] == "portrait" and "2 shots · title card · ending: built-in card" == final["facts"]   # Task 59: the route is said
     # nothing to put together: left out with the reason
     model(monkeypatch, client, {"thought": "", "reply": "Cut.", "steps": [cut]})
     plan = client.post("/api/agent/plan", json={"instruction": "make the final cut"}).json()
@@ -229,14 +229,14 @@ def test_the_review_looks_close_at_the_sharpest_change(tmp_path):
 def test_a_skill_with_a_header_from_another_tool_is_read(tmp_path):
     from scene import skills
     (tmp_path / "pm.md").write_text(
-        "id: pm\ntitle: pm\nversion: 1\nwords: \n---\n---\nname: pm\ncommand: true\ndescription: 'Use when the user says \"pocket motion v2\" or \"run pocket motion\".'\n---\n\n"
+        "id: pm\nowner: Scene.ai Studio\ntitle: pm\nversion: 1\nwords: \n---\n---\nname: pm\ncommand: true\ndescription: 'Use when the user says \"pocket motion v2\" or \"run pocket motion\".'\n---\n\n"
         "---\nname: pm\nlabel: Pocket Motion\nuser_description: Audio and script to a film\n---\n\n# Pocket\n\nStep one.\n", encoding="utf-8")
     (tmp_path / "plain.md").write_text("# A plain note\n\nDo it.\n", encoding="utf-8")
     found = {s["id"]: s for s in skills.load(tmp_path)}
     pm = found["pm"]
     assert pm["title"] == "Pocket Motion" and pm["desc"] == "Audio and script to a film" and pm["text"].startswith("# Pocket")
     assert pm["words"].search("please run Pocket   Motion V2 now") and not pm["words"].search("a film")
-    assert found["plain"]["text"].startswith("# A plain note")
+    assert "plain" not in found   # Task 37A: a file without the owner line is not a Studio skill
     # a skill longer than the model's room is never cut: it comes as its opening and a list of its parts
     long = dict(pm, text="Rules first.\n\n## 1 - Inputs\n" + "x" * 100 + "\n\n## 2 - Render\nCut it.")
     given = skills.guide([long], limit=60)
@@ -248,7 +248,7 @@ def test_a_named_skill_is_checked_before_the_agent_plans(client, monkeypatch, tm
     from scene import skills
     register(client)
     (tmp_path / "pocket-motion-seedance-v2.md").write_text(
-        "---\nname: pocket-motion-seedance-v2\nlabel: Pocket Motion\n---\n\nAudio and script are mandatory: ask for both first.\n", encoding="utf-8")
+        "---\nname: pocket-motion-seedance-v2\nowner: Scene.ai Studio\nlabel: Pocket Motion\n---\n\nAudio and script are mandatory: ask for both first.\n", encoding="utf-8")
     shipped = skills.load
     monkeypatch.setattr(skills, "load", lambda folder=None: shipped(tmp_path))
     asked = model(monkeypatch, client, {"thought": "", "reply": "planned", "steps": [STEP]})
@@ -277,7 +277,7 @@ def test_a_skill_is_named_anywhere_in_the_message(client, monkeypatch, tmp_path)
     from scene import skills
     register(client)
     (tmp_path / "pocket-motion-seedance-v2.md").write_text(
-        "---\nname: pocket-motion-seedance-v2\nlabel: Pocket Motion\n---\n\nAudio and script are mandatory.\n", encoding="utf-8")
+        "---\nname: pocket-motion-seedance-v2\nowner: Scene.ai Studio\nlabel: Pocket Motion\n---\n\nAudio and script are mandatory.\n", encoding="utf-8")
     shipped = skills.load
     monkeypatch.setattr(skills, "load", lambda folder=None: shipped(tmp_path))
     sent = []

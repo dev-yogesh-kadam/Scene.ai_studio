@@ -24,7 +24,9 @@ AREAS = {
     "internals": "Agent internals",
 }
 ADMIN_ONLY = {"roles", "settings", "maintenance", "endpoints", "claude-connection", "providers", "sessions",
-              "guardrails", "organizations", "site-media", "render-machine"}   # never given to another role
+              "guardrails", "organizations", "site-media", "render-machine",
+              "team", "skill-quality"}   # never given to another role ("team": Studio invite links, Task 35; only admins had
+              # them before. "skill-quality": Task 37E, the Agent section's Skills tab)
 
 BASE = {"overview", "search", "projects", "assets"}
 BUILT_IN = {
@@ -49,12 +51,16 @@ BUILT_IN = {
 # The fields of a user a role that may change Users may change, by what else it may change.
 FIELDS_FOR = {"users": {"note", "disabled", "sign-out"}, "credits": set()}
 
-# The console's sections and the area each one reads.
-SECTIONS = {"overview": "overview", "jobs": "jobs", "system": "system", "sessions": "sessions", "users": "users",
-            "organizations": "organizations", "credits": "credits",
-            "library": "library", "projects": "projects", "moderation": "moderation", "pricing": "pricing",
-            "economics": "economics", "workflows": "workflows", "agent": "agent", "skills": "skills", "showcase": "showcase",
-            "sitemedia": "site-media", "audit": "audit", "roles": "roles", "endpoints": "endpoints", "settings": "settings"}
+# The console's sections (its menu, in order) and the areas each one reads. A role sees a section when it reads any of
+# them, and inside it only the parts of the areas it reads (Task 35A: Credits is the Organizations section's Credit log
+# tab, Sessions the Agent section's Sessions tab, the Home page the Site media section's Home tab; Library and Projects
+# left the menu, and their areas stay for what still uses them: a user's items, moderation, the overview). So a staff
+# role reads exactly the areas it read before: only the menu item they sit under changed.
+SECTIONS = {"overview": ("overview",), "jobs": ("jobs",), "system": ("system",), "users": ("users",),
+            "organizations": ("organizations", "credits"), "moderation": ("moderation",), "pricing": ("pricing",),
+            "economics": ("economics",), "workflows": ("workflows",), "agent": ("agent", "sessions"), "skills": ("skills",),
+            "sitemedia": ("site-media", "showcase"), "endpoints": ("endpoints",), "roles": ("roles",), "audit": ("audit",),
+            "settings": ("settings",)}
 
 _roles = {}   # role id -> {"label", "about", "read", "write", "fields", "built_in"}, without "admin"
 
@@ -171,7 +177,15 @@ def sections(role):
     if role == "admin":
         return list(SECTIONS)
     found = _roles.get(role, {"read": set()})
-    return [s for s, area in SECTIONS.items() if area in found["read"]]
+    return [s for s, areas in SECTIONS.items() if any(a in found["read"] for a in areas)]
+
+
+def reads(role):
+    """Every area `role` may read, for the console's page to show only those parts of a section (never more than the
+    server allows: each request is checked again by may())."""
+    if role == "admin":
+        return sorted(set(AREAS) | ADMIN_ONLY)
+    return sorted(_roles.get(role, {}).get("read", ()))
 
 
 def user_fields_problem(role, body):

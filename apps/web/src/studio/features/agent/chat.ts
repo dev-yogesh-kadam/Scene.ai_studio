@@ -2,7 +2,7 @@
 // it. The turns are the objects kept on the board and are changed in place, as they always were; every change says so
 // (`changed`), and the components draw from here (useConversation). Nothing here touches the page.
 
-import { agentAccount, compactDirection, setAgentPreferences, type ClaudeAccountChoice } from '@scene/shared/api/agent';
+import { agentAccount, compactDirection, type ClaudeAccountChoice } from '@scene/shared/api/agent';
 import { ApiError } from '@scene/shared/api/client';
 import { putBoard } from '@scene/shared/api/canvas';
 import type { IconName } from '../../../common/components/Icon/Icon';
@@ -23,7 +23,7 @@ export const PERMISSIONS: { id: string; icon: IconName; label: string; about: st
     id: 'all',
     icon: 'forward',
     label: 'Allow all',
-    about: 'Never asks. Plans run at once; a failed shot is made again up to 3 times, then the best take goes on.',
+    about: 'Never asks. Plans run at once.',
   },
   { id: 'videos', icon: 'handvideo', label: 'Ask before videos', about: 'Runs images and audio. Asks before videos.' },
   { id: 'always', icon: 'hand', label: 'Always ask', about: 'Asks before every generation.' },
@@ -69,11 +69,13 @@ export class AgentChat {
   pending: Pending | null = null; // the message being answered
   working = false; // an approved plan is being carried out
   halted = false; // Stop generation was pressed: the plan being carried out goes no further
+  stopping = false; // the Stop is on its way to the studio: the button says "Stopping…" and can't be pressed again
+  // the last Stop did not reach the studio (or was refused): said under that turn, with Try again (stop.ts)
+  stopFailed: { run: Run | null; text: string; targets: { plans: number[]; jobs: string[] } } | null = null;
   boarding = false; // a storyboard or an animation is being planned
   collecting = false;
   collectAgain = false; // a job finished while results were being collected: collect once more after
   collectRetry: ReturnType<typeof setTimeout> | null = null; // a finished job whose item was not in the library yet
-  reservedCredits = 0; // promised to auto-retakes queued in this burst of reviews, not yet off the balance
   jobs: Job[] = [];
   credits = 0;
   plans = new Map<number, ServerPlan>();
@@ -227,6 +229,11 @@ export class AgentChat {
     return this.saving;
   }
 
+  /** The save on its way, if one is (Task 36: waited for before an idle sign-out leaves the page). */
+  settled(): Promise<unknown> {
+    return this.saving ?? Promise.resolve(true);
+  }
+
   private async saveOnce(): Promise<boolean> {
     this.env.onSaved({ spent: spentBy(this.runs, this.jobs), updated: Date.now() });
     const drop = Math.max(0, this.runs.length - KEPT);
@@ -348,18 +355,7 @@ export class AgentChat {
     if (id === 'all' || id === 'videos' || id === 'always') userPrefs.setAgent({ permission: id });
     this.changed();
   }
-  /** A failed shot is made again once by itself (off unless the user turned it on). */
-  get retryOnce() {
-    return userPrefs.agent().retry_once;
-  }
-  async setRetryOnce(on: boolean) {
-    try {
-      userPrefs.saved(await setAgentPreferences({ retry_once: on }));
-    } catch (e) {
-      this.say((e as Error).message);
-    }
-    this.changed();
-  }
+
   toggleExplain() {
     userPrefs.setAgent({ explain: { [this.env.session || 'main']: !this.explain } });
     this.say(

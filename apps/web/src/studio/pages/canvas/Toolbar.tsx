@@ -16,7 +16,8 @@ import { createPortal } from 'react-dom';
 import type { ProjectRow } from '@scene/shared/types/api';
 import { api } from '../../../common/api';
 import { Icon } from '../../../common/components/Icon/Icon';
-import { s as pop } from '../../../common/components/Popover';
+import { popover, s as pop } from '../../../common/components/Popover';
+import { FILTERS, type Filter } from '../../../common/media/approval';
 import { cx } from '../../../common/cx';
 import { initials } from '../../../common/format';
 import { TOPBAR_SLOT } from '../../layout/topbarSlot';
@@ -106,14 +107,16 @@ function People({ project, link }: { project: ProjectRow; link: string }) {
   const members = useQuery({
     queryKey: key,
     queryFn: () =>
-      api<{ members: Member[]; role: string | null; requests?: number }>(`/api/projects/${project.id}/members`),
+      api<{ members: Member[]; role: string | null; requests?: number; may_people?: boolean }>(
+        `/api/projects/${project.id}/members`,
+      ),
     staleTime: 30_000,
   }).data;
   const here =
     useQuery<Here[]>({ queryKey: ['presence', project.id], queryFn: () => [], enabled: false, staleTime: Infinity })
       .data ?? [];
   const myRole = members?.role ?? project.role;
-  const mayAdd = MANAGES.includes(myRole);
+  const mayAdd = members?.may_people ?? MANAGES.includes(myRole); // the server says (Task 32: a Creator only in what they made)
   const me = here.find((p) => p.user_id === user.id) ?? {
     user_id: user.id,
     name: user.name,
@@ -297,7 +300,7 @@ export function ZoomBar({
       <button
         type="button"
         className={cx(s['zoom-btn'], s['zoom-level'])}
-        title="Zoom to 100% (0)"
+        title="Zoom to 100% (Shift + 0)"
         onClick={() => camera.zoomTo(1)}
       >
         {zoom + '%'}
@@ -312,7 +315,7 @@ export function ZoomBar({
         +
       </button>
       <i className={s['zoom-sep']} aria-hidden="true" />
-      <button type="button" className={cx(s['zoom-btn'], s['zoom-fit'])} title="Fit everything (1)" onClick={onFit}>
+      <button type="button" className={cx(s['zoom-btn'], s['zoom-fit'])} title="Fit everything (Shift + 1)" onClick={onFit}>
         Fit
       </button>
     </div>
@@ -328,6 +331,9 @@ export function Tools({
   onFiles,
   onLibrary,
   onReport,
+  onVersions,
+  filter = 'all',
+  onFilter,
 }: {
   readOnly?: boolean; // a viewer's canvas: no Brush, Text, upload or library (Move and Pan still)
   tool: Tool; // the tool in use (Pan while Space is held)
@@ -337,6 +343,9 @@ export function Tools({
   onFiles: (files: File[]) => void;
   onLibrary: () => void;
   onReport?: () => void; // Report bug; none in an admin's read-only view of the studio
+  filter?: Filter; // which state is shown at full strength (Task 57); the others are dimmed, nothing moves
+  onFilter?: (filter: Filter) => void;
+  onVersions?: () => void; // Earlier versions (Task 40B): a project's Owner, Manager or Creator only
 }) {
   return (
     <div
@@ -409,6 +418,52 @@ export function Tools({
             <Icon name="grid" />
           </button>
         </>
+      )}
+      {onFilter && (
+        <>
+          <i className={s['tool-sep']} aria-hidden="true" />
+          <button
+            type="button"
+            className={cx(s['tool-btn'], filter !== 'all' && s.on)}
+            aria-label={'Show: ' + (FILTERS.find(([f]) => f === filter)?.[1] ?? 'All')}
+            aria-haspopup="menu"
+            data-tip={'Show: ' + (FILTERS.find(([f]) => f === filter)?.[1] ?? 'All')}
+            onClick={(e) =>
+              popover(e.currentTarget, (close) =>
+                FILTERS.map(([value, label], i) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={filter === value}
+                    autoFocus={i === 0}
+                    className={pop['pop-item']}
+                    onClick={() => {
+                      close();
+                      onFilter(value);
+                    }}
+                  >
+                    <Icon name={filter === value ? 'check' : 'eye'} />
+                    <span className="grow">{label}</span>
+                  </button>
+                )),
+              )
+            }
+          >
+            <Icon name="sliders" />
+          </button>
+        </>
+      )}
+      {!readOnly && onVersions && (
+        <button
+          type="button"
+          className={s['tool-btn']}
+          aria-label="Earlier versions"
+          data-tip="Earlier versions"
+          onClick={onVersions}
+        >
+          <Icon name="clock" />
+        </button>
       )}
       {onReport && (
         <>

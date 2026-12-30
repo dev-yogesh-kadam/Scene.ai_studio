@@ -481,8 +481,10 @@ class Credits:
 
     def payer_for(self, user, project_id):
         """Who pays for work started by `user` in this project or module: its organization, the person who starts it.
-        Refused (409 OLDER) in an older project or none, refused when the organization is deleted or switched off, or
-        when the person is no longer in it. The caller has checked the person's role in the project."""
+        Refused (409 OLDER) in an older project or none, refused when the organization is deleted or switched off, when
+        the person is no longer in it, or is a Viewer there (orgs.VIEW_ONLY: a Viewer spends nothing). A Studio admin
+        is the one exception to "in it": their work there is paid by that organization (orgs.studio_admin). The caller
+        has checked the person's role in the project."""
         from . import orgs, sharing
         top, _ = sharing.top_of(self.db, project_id) if project_id else (None, None)
         if not top or not top.get("org_id"):
@@ -493,8 +495,11 @@ class Credits:
             raise HTTPException(409, "This project's organization was deleted.")
         if org["switched_off"]:
             raise HTTPException(403, SWITCHED_OFF.format(org["name"]))
-        if orgs.role_of(self.db, org["id"], user["id"]) is None:
+        role = orgs.acting_role(self.db, org["id"], user["id"])
+        if role is None:
             raise HTTPException(403, orgs.LEFT)
+        if not orgs.may_make(role):
+            raise HTTPException(403, orgs.VIEW_ONLY.format(org["name"]))
         return Payer(org["id"], user["id"], project_id, org["name"], top_id=top["id"])
 
     def saved_payer(self, org_id, user_id, project_id=None, prepaid=False):
@@ -532,6 +537,20 @@ class Credits:
                 (day, tomorrow, org_id, user_id, month, later))
         return max(0, int(row["day"] or 0)), max(0, int(row["month"] or 0))
 
+    def used_by_person(self, org_id, now=None):
+        """`used` for everyone in an organization at once, in one query (Manage team, Task 35): {user id: (today, this
+        month)}. Someone who used nothing this month is not in it (0, 0)."""
+        day, tomorrow, month, later = self.periods(now)
+        with as_everyone():
+            rows = self.db.all(
+                "SELECT user_id, COALESCE(-SUM(amount) FILTER (WHERE COALESCE(charged_at, created) >= to_timestamp(?) "
+                "AND COALESCE(charged_at, created) < to_timestamp(?)), 0) AS day, "
+                "COALESCE(-SUM(amount), 0) AS month FROM credit_events WHERE org_id = ? AND reason IN ('generation', 'agent', 'refund') "
+                "AND COALESCE(charged_at, created) >= to_timestamp(?) AND COALESCE(charged_at, created) < to_timestamp(?) "
+                "GROUP BY user_id",
+                (day, tomorrow, org_id, month, later))
+        return {r["user_id"]: (max(0, int(r["day"] or 0)), max(0, int(r["month"] or 0))) for r in rows}
+
     def limits_of(self, org, member, now=None, raised=True):
         """(daily limit, monthly limit) of a member (their organization_members row, with role) in `org` (its row): None
         for no limit, 0 a real limit. The Owner has none; a person's own ('own' or 'none') before their role's. With
@@ -543,8 +562,9 @@ class Credits:
         at = None
         for period in ("day", "month"):
             rule = member.get(period + "_rule") or "role"
+            from . import orgs   # a Manager follows the Managers' limits (the columns the Admins had), a Creator the Creators'
             limit = (None if rule == "none" else member[period + "_limit"] if rule == "own"
-                     else org.get("{}_{}".format("admin" if member["role"] == "admin" else "member", period)))
+                     else org.get("{}_{}".format(orgs.limit_role(member["role"]), period)))
             until = member.get(period + "_raise_until")
             if raised and limit is not None and until and member.get(period + "_raise"):
                 at = (clock() if now is None else now) if at is None else at
@@ -561,11 +581,13 @@ class Credits:
             member = self.db.one("SELECT * FROM organization_members WHERE org_id = ? AND user_id = ?", (org_id, user_id))
         if org is None:
             return None
-        day_limit, month_limit = self.limits_of(org, member, now) if member else (None, None)
+        from . import orgs
+        free = orgs.studio_admin(self.db, user_id)   # a Studio admin: no limit shown, none stops them (Task 32)
+        day_limit, month_limit = self.limits_of(org, member, now) if member and not free else (None, None)
         used_today, used_month = self.used(org_id, user_id, now)
         _, tomorrow, _, later = self.periods(now)
         left = lambda limit, used: None if limit is None else max(0, limit - used)   # noqa: E731
-        base = self.limits_of(org, member, now, raised=False) if member else (None, None)
+        base = self.limits_of(org, member, now, raised=False) if member and not free else (None, None)
         raises = [0 if a is None or b is None else a - b for a, b in zip((day_limit, month_limit), base)]
         return {"balance": int(org["credits"]), "day_limit": day_limit, "month_limit": month_limit, "used_today": used_today,
                 # what of each limit is a raise allowed until the day or month ends (Task 6): 0 when none
@@ -586,20 +608,35 @@ class Credits:
                                "WHERE m.user_id = ? AND o.deleted IS NULL ORDER BY o.id", (user_id,))
         found = {}
         for row in rows:
-            standing = self.standing(row["id"], user_id, now)
-            if standing is not None:
-                found[row["ref"]] = dict(standing, name=row["name"], role=row["role"])
-                if row["role"] in ("owner", "admin"):   # the low balance warning (Task 6), for those who can ask for more
-                    from . import org_usage
-                    found[row["ref"]]["low"] = org_usage.low_balance(self.db, row["id"])
+            self._shown_standing(found, row, user_id, now)
         return found
+
+    def standing_in(self, user_id, org_id, now=None):
+        """Task 47: of `standings`, only this one organization ({ref: {...}}), for a live message about a change there;
+        {} when the person is not (or no longer) in it, or it is deleted. Their own use only, never another member's."""
+        with as_everyone():
+            row = self.db.one("SELECT o.id, o.ref, o.name, m.role FROM organization_members m JOIN organizations o ON o.id = m.org_id "
+                              "WHERE m.user_id = ? AND o.id = ? AND o.deleted IS NULL", (user_id, org_id))
+        found = {}
+        if row is not None:
+            self._shown_standing(found, row, user_id, now)
+        return found
+
+    def _shown_standing(self, found, row, user_id, now):
+        """One organization's entry of `standings` ({"id", "ref", "name", "role"} of the membership row) put in `found`."""
+        standing = self.standing(row["id"], user_id, now)
+        if standing is not None:
+            found[row["ref"]] = dict(standing, name=row["name"], role=row["role"])
+            if row["role"] == "owner":   # the low balance warning (Task 6), for the one who can ask for more
+                from . import org_usage
+                found[row["ref"]]["low"] = org_usage.low_balance(self.db, row["id"])
 
     def _lock(self, payer, checked=True):
         """Inside the charge's transaction: the rows it reads, locked in one order for every charge, so two at once wait
         for each other and never deadlock: the member, then the module and its project (module_limits.lock, Task 14),
         then the organization. Returns (organization, member or None, {"module", "top"}). `checked`: the organization
-        must be open and switched on, and the person still in it (a charge for work done already, charge_up_to, asks
-        neither)."""
+        must be open and switched on, and the person still in it and not a Viewer (a Studio admin needn't be in it) (a
+        charge for work done already, charge_up_to, asks none of these)."""
         from . import module_limits
         member = self.db.one("SELECT * FROM organization_members WHERE org_id = ? AND user_id = ? FOR UPDATE",
                              (payer.org_id, payer.user_id))
@@ -615,8 +652,10 @@ class Credits:
                 raise HTTPException(409, "This project's organization was deleted.")
             if org["switched_off"]:
                 raise HTTPException(403, SWITCHED_OFF.format(org["name"]))
-            if member is None:
+            if member is None and not orgs.studio_admin(self.db, payer.user_id):
                 raise HTTPException(403, orgs.LEFT)
+            if member is not None and not orgs.may_make(member["role"]) and not orgs.studio_admin(self.db, payer.user_id):
+                raise HTTPException(403, orgs.VIEW_ONLY.format(org["name"]))
         return org, member, scope
 
     def hold(self, payer):
@@ -653,10 +692,13 @@ class Credits:
     def _fits(self, payer, org, member, amount, now, limits=True, scope=None):
         """Raises when `amount` does not fit: the person's day, then their month (OverCap, 429; with `limits`), then the
         module's and the project's limits (OverCap; always, for everybody: Task 14), then the balance (NoCredits, 402),
-        each in its own plain words."""
+        each in its own plain words. A Studio admin passes every limit of a person, project or module (only the balance
+        holds: orgs.studio_admin)."""
         if amount <= 0:
             return
-        if limits:
+        from . import orgs
+        free = orgs.studio_admin(self.db, payer.user_id)
+        if limits and not free:
             day_limit, month_limit = self.limits_of(org, member, now)
             if day_limit is not None or month_limit is not None:
                 used_today, used_month = self.used(org["id"], payer.user_id, now)
@@ -671,7 +713,8 @@ class Credits:
                         left=_n(left), org=org["name"], need=_n(amount), on=_day_name(later, self.db.time_zone)),
                         {"period": "month", "org": org.get("ref"), "need": int(amount), "left": left})
         from . import module_limits
-        module_limits.fits(self.db, org, scope, amount)
+        if not free:
+            module_limits.fits(self.db, org, scope, amount)
         if org["credits"] < amount:
             raise NoCredits(EMPTY.format(org=org["name"], left=_n(org["credits"]), need=_n(amount),
                                          ask=ASK_ADMIN if member and member["role"] == "owner" else ASK_OWNER))

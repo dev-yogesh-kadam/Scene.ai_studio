@@ -75,3 +75,21 @@ def set_credits(db, amount, user_id=None):
         else:
             db.run("UPDATE organizations SET credits = ? WHERE id IN (SELECT org_id FROM organization_members WHERE user_id = ?)",
                    (amount, user_id))
+
+
+def add_guest(client, project_id, person, role="viewer"):
+    """Put someone in a project's people list straight in the database, as people from outside its organization were
+    added before Task 33 (part 4): since then sharing.add adds only people in the organization, and those added before
+    keep their place (a guest, a viewer at most)."""
+    email = person["email"] if isinstance(person, dict) else person
+    with as_everyone():
+        client.app.state.db.run("INSERT INTO project_members (project_id, user_id, role, created) VALUES (?, ?, ?, ?) "
+                                "ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+                                (project_id, user_id(client, email), role, time.time()))
+
+
+def delete_for_good(client, project_id):
+    """Delete a project or module as before Task 55: deleting moves it to Recently deleted (trash.py), and Delete now
+    there removes it for good, which is what these older tests check. Returns Delete now's answer ({"items_deleted"})."""
+    assert client.delete("/api/projects/{}".format(project_id)).status_code == 200
+    return client.delete("/api/trash/projects/{}".format(project_id))

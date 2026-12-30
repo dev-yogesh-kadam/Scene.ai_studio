@@ -5,18 +5,21 @@ done (jobs.JobManager.finished, see install) its result is checked in the backgr
 rest of its batch is still being made (the panel asks about what the checks found once every shot is checked, so a
 batch is still dealt with together; it no longer waits for the last shot before the first is looked at):
 
-- a picture or a clip is reviewed by the agent's model (review.review_item), against the references the step used
-  ("review_refs") and the project's always-on entries, and a shot that goes on from another against that shot;
+- a picture or a clip is reviewed by the agent's model (review.review_item) only when it can be compared (Task 50,
+  shot_check.comparable): it used a NeuralCore character, outfit, product/prop or location (an always-on entry counts),
+  or it continues another shot. It is compared with those references and the last frame of that shot. The console's
+  Guardrails switch "Check shots against their references" (shot_check.SWITCH, on by default) turns it off. Nothing
+  waits on it: a check that fails or takes longer than CHECK_SECONDS changes nothing and says nothing;
 - a sound (music, a voice track) is measured (review.review_sound): its length against what was asked, its loudness,
   its silences.
 
 The verdict is kept with the item (generations.review), where the agent panel, NeuralCore and the agent's next plan
 read it. An agent panel that asks for the same check meanwhile waits for this one (once): it is made once. Reviews are not charged (as on the panel); measuring costs nothing.
 
-"Retry a failed shot once by itself" (retry_on; each user's own, off unless they turn it on): a picture or a clip that
-fails its review is made again once, at once, with the review's fixed prompt and a new seed, charged like any render.
-The retake is take 2 of the same shot; when it fails too, nothing more is tried: its verdict says so ("twice"), and the
-agent tells the user what the model cannot do and offers another way, as its rules say for a second failure.
+The automatic check never makes anything again (Task 50): a failed shot gets a note under it in the chat, and is made
+again only when the user presses "Make again" (its priced retake). "Retry a failed shot once by itself" (retry_on, a
+switch hidden since November) is no longer read here, whatever is saved; retake_now is what such a retake was. A
+failed take 2 is marked "twice", so the agent tells the user what the model cannot do and offers another way.
 """
 
 import asyncio
@@ -26,10 +29,13 @@ from . import review
 from .db import as_everyone, offload
 
 WAIT = 3               # seconds after a job is done before the background looks at its result (its item is filed)
-# Whether a picture or a clip the agent made is checked by its model. Off since 2026-11-12, by the user's choice (a made
-# shot is done; the agent panel checks nothing either: apps/web .../agent/shots.ts CHECK_RESULTS). A sound is still
-# measured: it costs nothing and takes a moment.
-REVIEW_PICTURES = False
+CHECK_SECONDS = 240    # the longest a background check of a picture or a clip may take; past it, it is dropped
+# The kinds the background check looks at. Pictures only, by the user's choice (30 December, option a): a clip's check
+# (2 of 4 right clips called a clear problem in the check set) stays off until Tasks 51/52; the agent's own "review"
+# tool still checks a clip when asked.
+CHECKED = ("image",)
+AT_ONCE = 2            # background checks of pictures and clips at the same time, so they never crowd the agent's turns
+_turns = {}            # the semaphore for AT_ONCE, one for each event loop (tests run several)
 RETRY_KEY = "agent_retry_once.{}"   # a user's "Retry a failed shot once by itself", in the settings table
 REVIEWED = ("image", "video", "audio")
 running = {}           # item id -> the task reviewing it now, so the panel and the background never review it twice at once
@@ -81,48 +87,9 @@ async def once(item_id, work):
     return await asyncio.shield(task)
 
 
-def references_of(state, user_id, settings, item):
-    """[(name, path)] of the pictures a shot was made with: the step's "review_refs" ({"id"} or {"asset"}), else the
-    project's always-on entries."""
-    from . import kit
-    found = []
-    for use in settings.get("review_refs") or [] if isinstance(settings.get("review_refs"), list) else []:
-        if not isinstance(use, dict):
-            continue
-        if isinstance(use.get("asset"), int) and use["asset"]:
-            row = state.db.one("SELECT name, kind, filename FROM assets WHERE id = ? AND user_id = ?", (use["asset"], user_id))
-            path = row and state.assets_dir / str(user_id) / row["filename"]
-        elif isinstance(use.get("id"), int):
-            row = state.db.one("SELECT name, kind, filename FROM generations WHERE id = ? AND user_id = ?", (use["id"], user_id))
-            path = row and state.outputs.folder(user_id) / row["filename"]
-        else:
-            continue
-        if row and row["kind"] in ("image", "video") and path.is_file():
-            found.append((row["name"], path))
-    if not found and item.get("project_id"):
-        for e in kit.always(state.db, user_id, item["project_id"]):
-            path = state.assets_dir / str(user_id) / e["filename"]
-            if e["kind"] in ("image", "video") and e["made_from"] != item["id"] and path.is_file():
-                found.append((e["name"], path))
-    return found
-
-
-def previous_of(state, user_id, settings):
-    """(path, kind) of the shot a clip goes on from (its "parent", a clip of the same user), for the review to check the
-    two follow each other; None for any other."""
-    parent = settings.get("parent")
-    if not isinstance(parent, int):
-        return None
-    row = state.db.one("SELECT kind, filename FROM generations WHERE id = ? AND user_id = ?", (parent, user_id))
-    if not row or row["kind"] != "video":
-        return None
-    path = state.outputs.folder(user_id) / row["filename"]
-    return (path, row["kind"]) if path.is_file() else None
-
-
 async def after(state, job, wait=None):
-    """Check the result of one finished job the agent planned, unless it is checked already; retake it once when the
-    user allows it and it failed. Returns the verdict, or None when there was nothing to check."""
+    """Check the result of one finished job the agent planned, unless it is checked already or can't be compared.
+    Never makes it again. Returns the verdict, or None when there was nothing to check."""
     await asyncio.sleep(WAIT if wait is None else wait)
     user_id = job["user_id"]
     # Claude's review runs for the job's saved payer, whose job was charged (payer.py: no balance asked again); a job
@@ -139,11 +106,17 @@ async def after(state, job, wait=None):
         if item["kind"] == "audio":
             asked = job.get("seconds_requested")
             return await once(item["id"], _sound(state, user_id, item, asked if isinstance(asked, (int, float)) and asked > 0 else None))
-        if not REVIEW_PICTURES:
+        from . import guardrails, shot_check
+        module = item["project_id"] or 0
+        if await offload(guardrails.choice, state.db, shot_check.SWITCH) == "off":
             return None
-        verdict = await once(item["id"], _picture(state, user_id, item, settings))
-        if verdict and not verdict["passed"]:
-            verdict = await failed(state, user_id, item, settings, verdict)
+        if item["kind"] not in CHECKED:
+            return None   # a clip: held for Tasks 51/52
+        if not await offload(shot_check.comparable, state, user_id, module, item):
+            return None   # nothing to compare it with: not checked (the user's choice, 29 December)
+        verdict = await once(item["id"], _picture(state, user_id, module, item))
+        if verdict and not verdict["passed"] and take_of(settings) >= 2:   # a second failure: the agent offers another way
+            verdict = await offload(keep, state, user_id, item, dict(verdict, twice=True))
         return verdict
 
 
@@ -152,11 +125,24 @@ async def _sound(state, user_id, item, asked):
     return keep(state, user_id, item, dict(verdict, by="auto"))
 
 
-async def _picture(state, user_id, item, settings):
-    references = await offload(references_of, state, user_id, settings, item)
-    previous = await offload(previous_of, state, user_id, settings)
-    verdict = await review.review_item(state, user_id, item, "", references, previous)
-    return await offload(keep, state, user_id, item, dict(verdict, by="auto"))
+async def _picture(state, user_id, module, item):
+    """The background's check of a picture or a clip (shot_check.check), AT_ONCE at a time, within CHECK_SECONDS."""
+    from . import shot_check
+    loop = asyncio.get_running_loop()
+    turns = _turns.get(loop)
+    if turns is None:
+        _turns.clear()   # a loop gone (a test's): its semaphore with it
+        turns = _turns[loop] = asyncio.Semaphore(AT_ONCE)
+
+    async def in_turn():   # the wait for a free turn counts in the time limit: a check never waits for long
+        async with turns:
+            return await shot_check.review_now(state, user_id, module, item)
+    verdict = await asyncio.wait_for(in_turn(), CHECK_SECONDS)
+    verdict = await offload(keep, state, user_id, item, dict(verdict, by="auto"))
+    notify = getattr(state, "notify", None)
+    if notify is not None:   # the open agent panel reads the verdict now (a clear problem shows a note under the shot)
+        notify(user_id, library_changed=True)
+    return verdict
 
 
 def keep(state, user_id, item, verdict):
@@ -169,19 +155,9 @@ def take_of(settings):
     return shot.get("take") if isinstance(shot.get("take"), int) else 1
 
 
-async def failed(state, user_id, item, settings, verdict):
-    """A shot that failed its review in the background: a second failure is marked so; a first is made again once when
-    the user allows it (retry_on). Returns the verdict kept with the item, which says what was done."""
-    if take_of(settings) >= 2:
-        return await offload(keep, state, user_id, item, dict(verdict, twice=True))
-    if not await offload(retry_on, state.db, user_id):
-        return verdict
-    queued = await retake_now(state, user_id, item, verdict)
-    return await offload(keep, state, user_id, item, dict(verdict, **queued))
-
-
 async def retake_now(state, user_id, item, verdict):
-    """Queue the retake of a failed item at once, charged like any render. Returns {"retake_job", "retake_credits"}, or
+    """Queue the retake of a failed item at once, charged like any render. The automatic check no longer calls it
+    (Task 50: nothing is made again without the user's click). Returns {"retake_job", "retake_credits"}, or
     {"retake_not_made": why}."""
     from fastapi import HTTPException
     from .api.studio import price
@@ -195,8 +171,13 @@ async def retake_now(state, user_id, item, verdict):
             return {"retake_not_made": "you can no longer make things in this project"}
     planned = await _retake(state, {"id": user_id}, item, verdict, None)
     if planned is None:
-        return {"retake_not_made": "the review gave no new prompt, or the workflow is gone"}
+        from .api.workspace import _retake_refused
+        return {"retake_not_made": await _retake_refused(state, item) or "the review gave no new prompt, or the workflow is gone"}
     settings = dict(planned["settings"], prompt=planned["prompt"], auto_retake=True)
+    from . import approval   # Task 57B: an automatic fix never makes an approved shot again (no one said yes to it)
+    hit = await offload(approval.remake_hit, state.db, item["project_id"], settings, settings.get("workflow"))
+    if hit is not None:
+        return {"retake_not_made": approval.refused_words(hit)}
     try:
         wf = await state.catalog.load(settings["workflow"])
         schema = workflows.describe(wf)
@@ -210,5 +191,5 @@ async def retake_now(state, user_id, item, verdict):
                                 payer=payer, note="Retake")
     except (HTTPException, workflows.WorkflowError, ValueError, KeyError) as error:
         return {"retake_not_made": str(getattr(error, "detail", None) or error)}
-    state.notify(user_id)
+    state.notify(user_id, job=job_id)   # Task 47: that one job (jobs.add told the whole list already)
     return {"retake_job": job_id, "retake_credits": quote["credits"]}

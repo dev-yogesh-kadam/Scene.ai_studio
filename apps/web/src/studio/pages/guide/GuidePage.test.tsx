@@ -85,3 +85,18 @@ test('about 12 examples, each with a small picture made here that is served as a
   expect(MOTION_EXAMPLES.filter((e) => /[ऀ-ॿ]/.test(e.ask)).length).toBeGreaterThanOrEqual(3);
   expect(new Set(keys).size).toBe(keys.length);
 });
+
+test('the Guide explains states, locking and Compare (Task 57)', () => {
+  globalThis.IntersectionObserver ??= class {
+    observe() {}
+    disconnect() {}
+  } as unknown as typeof IntersectionObserver;
+  render(
+    <MemoryRouter initialEntries={['/guide']}>
+      <GuidePage />
+    </MemoryRouter>,
+  );
+  expect(screen.getAllByText('Reviewing and approving').length).toBeGreaterThan(0);
+  expect(screen.getByText(/Approved means locked/)).toBeTruthy();
+  expect(screen.getByText(/select two pictures or two videos and choose Compare/)).toBeTruthy();
+});

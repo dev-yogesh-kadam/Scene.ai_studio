@@ -42,8 +42,10 @@ const skills = () => import('./pages/skills/SkillsPage');
 const settings = () => import('./pages/settings/SettingsPage');
 const guide = () => import('./pages/guide/GuidePage');
 const join = () => import('./pages/join/JoinPage');
-const team = () => import('./pages/team/TeamPage');
+// The organization's pages (Task 35): Organization settings, Manage team (was Studio accounts' address) and Analytics
+const team = () => import('./pages/organization/ManageTeamPage');
 const organization = () => import('./pages/organization/OrganizationPage');
+const orgAnalytics = () => import('./pages/organization/OrgAnalyticsPage');
 const plan = () => import('./pages/plan/PlanPage');
 // The settings pages' one side menu (Organization, Account), around each of them; fetched with the first one opened.
 const settingsMenu = () => import('./pages/settings/SettingsMenu');
@@ -86,6 +88,7 @@ export const routes: RouteObject[] = [
           { index: true, ...page(settings) },
           { path: 'team', ...page(team) },
           { path: 'organization', ...page(organization) },
+          { path: 'analytics', ...page(orgAnalytics) },
           { path: 'plan', ...page(plan) },
         ],
       },

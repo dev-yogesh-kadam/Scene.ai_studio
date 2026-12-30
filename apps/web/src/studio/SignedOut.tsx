@@ -3,7 +3,7 @@
 // (a canvas someone sent), signing in or creating an account comes back to that same address.
 
 import { useQuery } from '@tanstack/react-query';
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import type { AuthInfo, Me } from '@scene/shared/types/api';
 import { api } from '../common/api';
@@ -14,6 +14,7 @@ import { LandingPage, SignInBelow } from './pages/landing/LandingPage';
 import { LANDING } from './pages';
 import { here } from './place';
 import { isVideoPage, returnAddress } from './links';
+import { awayOf } from './idle';
 
 const JoinSignedOut = lazy(() => import('./pages/join/JoinPage').then((found) => ({ default: found.JoinSignedOut })));
 
@@ -34,10 +35,23 @@ export function SignedOut({ onSignedIn }: { onSignedIn: (user: Me) => void }) {
   // The studio is shown once the move has happened: a page loads its file first, and the sign-in address, still
   // current until then, is not one of the studio's (it would send the user to Home without the prompt).
   // At a link, the address it names (only a place inside the studio: links.ts).
-  const back = returnAddress(location.pathname, location.search);
+  // Signed out after being away (Task 36): /signin?away=120&next=<the page>, which signing in goes back to.
+  const away = at === '/signin' ? awayOf(location.search) : { note: '', next: null };
+  const back = returnAddress(location.pathname, location.search) ?? (away.note ? away.next : null);
+  // Back from being away, the studio is drawn only once the address is the page's: a page whose file is still loading
+  // would otherwise leave /signin current a moment longer, which sends a signed-in studio to Home.
+  const [arriving, setArriving] = useState<{ user: Me; path: string } | null>(null);
+  useEffect(() => {
+    if (arriving && at === here(arriving.path)) onSignedIn(arriving.user);
+  }, [arriving, at, onSignedIn]);
   const signedIn = (user: Me) => {
     const prompt = promptOf(location.search);
     const to = back ?? (prompt ? withPrompt('/home', prompt) : LANDING);
+    if (away.note && back) {
+      setArriving({ user, path: back.split('?')[0] });
+      void navigate(back, { replace: true });
+      return;
+    }
     void Promise.resolve(navigate(to, { replace: true })).then(() => onSignedIn(user));
   };
   if (state.isPending) return null; // drawn once the studio says whether new accounts are open
@@ -51,6 +65,9 @@ export function SignedOut({ onSignedIn }: { onSignedIn: (user: Me) => void }) {
         />
       </Suspense>
     );
+  }
+  if (away.note && !shown.first_run) {
+    return <AuthPage info={shown} start="login" onSignedIn={signedIn} sub={away.note} />;
   }
   if (back && !shown.first_run) {
     // A shared link: an account first, then the same address (where someone with no access is told so).

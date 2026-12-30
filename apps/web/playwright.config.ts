@@ -1,5 +1,6 @@
 // End-to-end tests (Playwright, Chromium only) against a studio of their own: the React build served by this working
-// tree's backend, a new database, and the fake v1 provider. Build first: `npm run e2e` does both.
+// tree's backend, a new database, and the tests' fake model provider (backend/tests/fake_studio.py). Build first:
+// `npm run e2e` does both.
 
 import { defineConfig } from '@playwright/test';
 

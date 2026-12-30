@@ -69,26 +69,23 @@ async function shots(page: Page, name: string, draw: () => Promise<void>) {
   expect(problems).toEqual([]);
 }
 
-/** An organization with an Owner, an Admin and a Member, a project open to its members, credits, and one module. */
+/** An organization with an Owner and a Member, a project open to its members, credits, and one module. Task 32: only
+ *  the Owner sets credit limits and decides requests (the organization's Admin role is gone), so `admin` is the Owner. */
 async function team(browser: Browser, title: string) {
   const owner = await person(browser, 'Asha Owner');
-  const admin = await person(browser, 'Kiran Admin');
   const member = await person(browser, 'Meera Member');
   const org = (await (await owner.page.request.post('/api/orgs', { data: { name: title } })).json()) as { ref: string };
   const project = (await (
     await owner.page.request.post('/api/projects', { data: { name: 'Season two', org: org.ref } })
   ).json()) as Place;
-  for (const [who, role] of [
-    [admin, 'admin'],
-    [member, 'member'],
-  ] as const)
+  for (const [who, role] of [[member, 'member']] as const)
     runSql(
       'INSERT INTO organization_members (org_id, user_id, role, joined) SELECT id, %s, %s, now() FROM organizations WHERE ref = %s',
       [who.id, role, org.ref],
     );
   runSql("UPDATE projects SET org_open = 'creator' WHERE id = %s", [project.id]);
   await addCredits(browser, org.ref, 5000);
-  return { owner, admin, member, org, project };
+  return { owner, admin: owner, member, org, project };
 }
 
 test.beforeAll(() => mkdirSync(SHOTS, { recursive: true }));
@@ -144,11 +141,11 @@ test('an Admin sets a module limit, a Member is stopped, asks, the Admin raises 
   await ask.getByLabel('How many credits more').fill(creditsInput(price));
   await ask.getByLabel('Note (optional)').fill('The finale needs one more title.');
   await ask.getByRole('button', { name: 'Ask', exact: true }).click();
-  await expect(ask.getByText(/The Owner and Admins of Monsoon Films see your request/)).toBeVisible();
+  await expect(ask.getByText(/The Owner of Monsoon Films sees your request/)).toBeVisible();
   await ask.getByRole('button', { name: 'Done' }).click();
 
   // the Admin sees it in the organization's settings, live, and sets a new limit for the module
-  await admin.page.goto('/settings/organization');
+  await admin.page.goto('/settings/team');
   const request = admin.page.getByTestId('limit-request');
   await expect(request).toContainText('Meera Member');
   await expect(request).toContainText(`asks for ${n(price)} more credits for Episode 202`);

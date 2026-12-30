@@ -19,6 +19,11 @@ type Waiting = { drafts: Draft[]; can_publish: boolean };
 type Requests = { requests: Uploaded[]; can_publish: boolean };
 type Opened = { skill: Skill | null; imported?: boolean; ids?: string[] };
 const clip = (s: string) => (s && s.length > 48 ? s.slice(0, 48) + '…' : s || '');
+const kindOf: Record<string, string> = {
+  craft: 'Craft · agent only',
+  note: 'Scene note · agent only',
+  guide: 'Guide · agent only',
+};
 
 export default function Skills() {
   const { refresh } = useConsole();
@@ -83,20 +88,30 @@ export default function Skills() {
               </div>
               <p className="muted small" style={{ margin: '-6px 0 16px' }}>
                 Recipes the agent follows for a kind of work. Saved as files on the server; a change takes effect on the
-                next message, no restart needed. Users call one by typing /id or from the skills box.
+                next message, no restart needed. Users call a skill by typing /id or from the skills box; a craft skill,
+                a scene note or a guide is the agent’s only.
               </p>
               <Table
-                head={['Skill', 'Command', 'Version', 'Trigger words', '']}
+                head={['Skill', 'Command', 'Version', 'Stage and uses', '']}
                 rows={list.map((s) => [
                   <div key="t">
                     <b>{s.title}</b>
                     {s.desc && <div className="muted small">{s.desc}</div>}
                   </div>,
-                  <code key="c">{'/' + s.id}</code>,
+                  s.hidden ? (
+                    <span key="c" className="small muted">
+                      {kindOf[s.kind ?? ''] ?? 'Agent only'}
+                      <br />
+                      <code>{s.id}</code>
+                    </span>
+                  ) : (
+                    <code key="c">{'/' + s.id}</code>
+                  ),
                   'v' + s.version,
-                  <code key="w" className="small muted">
-                    {clip(s.words)}
-                  </code>,
+                  <div key="w" className="small muted">
+                    {s.stage || '—'}
+                    {s.uses && <div title={s.uses}>{'uses ' + clip(s.uses)}</div>}
+                  </div>,
                   <div key="a" className={css('skill-row-actions')}>
                     <button className="btn small" onClick={() => setOpened({ skill: s })}>
                       Edit
@@ -115,8 +130,8 @@ export default function Skills() {
                   <h2 style={{ flex: 1 }}>{`Drafts waiting (${waiting.drafts.length})`}</h2>
                 </div>
                 <p className="muted small" style={{ margin: '-6px 0 16px' }}>
-                  Skills the agent drafted in a chat when someone asked “make this a skill”. The agent uses one only
-                  once an admin publishes it.
+                  Skills the agent drafted in a chat before Task 37C. Since then “make this a skill” makes the user's
+                  own skill at once (Uploads); these old drafts wait here until an admin publishes or discards them.
                 </p>
                 <Table
                   head={['Draft', 'Drafted by', '']}

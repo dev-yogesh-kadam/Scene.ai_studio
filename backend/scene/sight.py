@@ -75,18 +75,42 @@ def moments(times, length):
     return sorted(dict.fromkeys(found))[:MOST_TIMES]
 
 
-async def of_video(path, label, times=None, count=VIDEO_FRAMES):
+ENDING_SECONDS = 3.0   # Task 59: a cut that says no ending_at (made before) ends on its last 3 seconds
+ENDING_IN = 0.2        # ...looked at this far past ending_at (where the ending is fully in, after its crossfade)
+
+
+def cut_moments(length, ending_at=None, count=VIDEO_FRAMES):
+    """Task 59: the moments a finished cut is looked at: three of its ending (just after ending_at, its middle, 0.3 s
+    before the end), the rest spread over the film before it; `count` in all, the ending's first when there is room for
+    no more. Returns (moments, where the ending starts)."""
+    if length <= 0 or count <= 0:
+        return [], 0.0
+    given = isinstance(ending_at, (int, float)) and not isinstance(ending_at, bool) and 0 < ending_at < length
+    start = ending_at if given else max(0.0, length - ENDING_SECONDS)
+    end = max(start, length - 0.3)
+    ending = sorted(dict.fromkeys([round(min(start + ENDING_IN, end), 2), round((start + length) / 2, 2), round(end, 2)]))[:count]
+    before = spread(start, count - len(ending)) if start > 0 and count > len(ending) else []
+    return sorted(dict.fromkeys(before + ending)), round(start, 2)
+
+
+async def of_video(path, label, times=None, count=VIDEO_FRAMES, ending_at=False):
     """Frames of a video at `times` (seconds), or `count` spread over it: [{"data", "note"}]. A moment with no frame
-    is left out."""
+    is left out. ending_at (Task 59): a finished cut, its ending from that second (None: its last 3 s): three frames
+    of the ending, marked "ending", and the rest over the film before it."""
     length = (await media.probe(path))["seconds"] or 0
-    wanted = moments(times, length) or spread(length, count)
+    ending_from = None
+    if ending_at is not False and not moments(times, length):
+        wanted, ending_from = cut_moments(length, ending_at, count)
+    else:
+        wanted = moments(times, length) or spread(length, count)
     pictures = []
     with tempfile.TemporaryDirectory() as folder:
         for number, at in enumerate(wanted):
             found = await media.frame_at(path, at, Path(folder) / "f{}.png".format(number), width=4096)
             if found:
                 data, width, height = await asyncio.to_thread(_jpeg, found)
-                pictures.append({"data": data, "note": "{} at {:g} s of {:g} s, {}×{}".format(label, at, round(length, 2), width, height)})
+                pictures.append({"data": data, "note": "{} at {:g} s of {:g} s, {}×{}{}".format(
+                    label, at, round(length, 2), width, height, ", ending" if ending_from is not None and at >= ending_from else "")})
     return pictures
 
 

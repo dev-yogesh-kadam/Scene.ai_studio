@@ -99,7 +99,7 @@ def test_charges_that_fit_together_both_pass(database, slow_used):
     assert credits.used(who.org_id, who.user_id)[0] == 120
 
 
-def test_what_was_already_used_and_the_owner_are_not_capped_but_a_studio_admin_is(database):
+def test_what_was_already_used_the_owner_and_a_studio_admin_are_not_capped(database):
     db = database
     credits = credits_of(db)
     who = an_org(db, member_day=50)
@@ -110,9 +110,10 @@ def test_what_was_already_used_and_the_owner_are_not_capped_but_a_studio_admin_i
     assert credits.charge_up_to(who, 30, "agent") == 30                     # tokens already used: taken anyway
     owner = an_org(db, member_day=10, role="owner")
     assert credits.charge(owner, 500, "generation")
-    studio_admin = an_org(db, member_day=10, user_role="admin")             # Task 5: no freedom from limits inside
-    with pytest.raises(OverCap):
-        credits.charge(studio_admin, 11, "generation")
+    studio_admin = an_org(db, member_day=10, user_role="admin")             # Task 32: no limit stops a Studio admin
+    assert credits.charge(studio_admin, 11, "generation")
+    with pytest.raises(NoCredits):                                          # the balance still does
+        credits.charge(studio_admin, 5000, "generation")
     # a plan's step: checked at approval, so past the daily limit, but never more than is left of what was reserved
     plan = db.run("INSERT INTO agent_plans (user_id, steps, progress, state, created, reserved_left, org_id) "
                   "VALUES (?, '[]', '[]', 'running', 0, 10, ?)", (who.user_id, who.org_id))

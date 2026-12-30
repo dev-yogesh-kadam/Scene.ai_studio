@@ -190,6 +190,8 @@ def message(report, settings, files_note=""):
         who += " ({})".format(escape(d["name"]))
     head = [who + " · " + number(report["id"]), ""]
     top = ["*Title:* " + escape(report["title"]), "*Type:* " + escape(report["type"])]
+    if d.get("agent"):   # Task 33: offered by the agent in a chat, sent with the person's click
+        top.append("*Reported with the agent*")
     rest = []
     ping = d.get("ping")
     rest.append("*Ping:* " + ("P50: {p50} ms, P90: {p90} ms, P99: {p99} ms".format(**ping) if ping else "not measured"))

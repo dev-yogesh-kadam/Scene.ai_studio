@@ -1,0 +1,25 @@
+{
+  "name": "ad-match-wipe",
+  "type": "hyperframes:component",
+  "title": "Match Wipe",
+  "description": "Transition: one straight edge travels across the frame, turning a few degrees as it goes and carrying a thin accent line, revealing the to shot as it pushes in and lands still. Slots: from, to (each a shot or a picture).",
+  "tags": ["ad", "transition", "wipe", "edge", "match cut", "push", "slots"],
+  "duration": 2.5,
+  "license": "The studio's own (Task 61).",
+  "families": ["transition"],
+  "fits": ["any"],
+  "needs": ["a video plate"],
+  "seconds": [1, 4],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "direction", "type": "enum", "label": "Which way the edge travels", "default": "left", "options": ["left", "right", "up", "down"]},
+    {"id": "angle", "type": "number", "label": "Tilt of the edge (degrees)", "default": 8, "min": -30, "max": 30},
+    {"id": "accent", "type": "color", "label": "Colour of the line on the edge", "default": "#f2c14e"},
+    {"id": "line", "type": "boolean", "label": "Thin line on the edge", "default": true},
+    {"id": "at", "type": "number", "label": "When the wipe starts (s)", "default": 0.3, "min": 0, "max": 3},
+    {"id": "seconds", "type": "number", "label": "How long the wipe takes (s)", "default": 0.9, "min": 0.4, "max": 2}
+  ],
+  "files": [
+    {"path": "ad-match-wipe.html", "target": "compositions/ad/ad-match-wipe.html", "type": "hyperframes:composition"}
+  ]
+}

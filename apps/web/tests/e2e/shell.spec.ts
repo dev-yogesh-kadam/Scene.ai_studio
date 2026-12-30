@@ -621,20 +621,24 @@ test('Task 29: no Usage in the account menu; Organization settings still shows u
       await page.goto(where);
       await page.getByRole('button', { name: 'Your account' }).click();
       const menu = page.getByRole('menu', { name: 'Account' });
-      await expect(menu.getByRole('menuitem', { name: 'Organization settings' })).toBeVisible({ timeout: 15_000 });
+      // Changed on purpose in Task 35 (fix 18): Organization settings is the Owner's; Plan and credits is everyone's
+      await expect(menu.getByRole('menuitem', { name: 'Plan and credits' })).toBeVisible({ timeout: 15_000 });
+      await expect(menu.getByRole('menuitem', { name: 'Organization settings' })).toHaveCount(who === owner ? 1 : 0);
       await expect(menu.getByRole('menuitem', { name: 'Usage' })).toHaveCount(0);
       await expect(menu.getByText('Usage', { exact: true })).toHaveCount(0);
       await page.keyboard.press('Escape');
     }
   }
-  // the Owner's Organization settings still has usage by project, at its own address
+  // Changed on purpose in Task 35 (fix 3): usage by project is the Owner's Analytics page; its old address opens it
   await owner.page.goto('/settings/organization#usage');
-  await expect(owner.page.getByTestId('org-usage').getByRole('heading', { name: 'Usage' })).toBeVisible();
-  // the settings side menu: the same entries as before
+  await expect(owner.page).toHaveURL(/\/settings\/analytics$/);
+  await expect(owner.page.getByTestId('org-analytics').getByRole('heading', { name: 'Spend' })).toBeVisible();
+  // the settings side menu: the Owner's four pages (Task 35)
   const side = owner.page.getByRole('navigation', { name: 'Settings' });
   await expect(side.getByRole('group', { name: 'Organization' }).getByRole('link')).toHaveText([
     'Organization settings',
     'Manage team',
+    'Analytics',
     'Plan and credits',
   ]);
   for (const who of [owner, admin, member]) await who.page.context().close();
@@ -649,11 +653,12 @@ test('Task 29 Fix 8: "Admin console" and "Studio accounts" are for a Studio admi
     await expect(menu.getByRole('menuitem', { name: 'Settings', exact: true })).toBeVisible();
     return menu;
   };
-  // the Studio admin: both links, Administration in Settings, and /admin goes to the console
+  // the Studio admin: Admin console, Administration in Settings, and /admin goes to the console. Changed on purpose in
+  // Task 35 (fix 17): Studio accounts left Studio for the console's Users, for everyone
   await signIn(page, 'admin');
   let menu = await menuOf();
   await expect(menu.getByRole('menuitem', { name: 'Admin console' })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'Studio accounts' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Studio accounts' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('link', { name: 'Open admin console' })).toBeVisible();
 

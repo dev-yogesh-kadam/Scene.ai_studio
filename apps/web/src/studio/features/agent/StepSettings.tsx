@@ -12,6 +12,7 @@ import { CreditMark, Icon, type IconName } from '../../../common/components/Icon
 import { shownCredits } from '../../../common/format';
 import { popover, s as pop } from '../../../common/components/Popover';
 import { cx } from '../../../common/cx';
+import { openLocked } from '../jobs/LockedModel';
 import { changeOf, changeStep, forAllWords, ratioOf, ratiosOf, applyToAll, type CardKey } from './cardChanges';
 import type { AgentChat } from './chat';
 import { modelName, secs } from './shots';
@@ -125,11 +126,13 @@ function ModelMenu({
   pick,
   close,
   children,
+  project,
 }: {
   step: Step;
   pick: (id: string) => void;
   close: () => void;
   children: ReactNode;
+  project: number | null;
 }) {
   const [found, setFound] = useState<Record<string, { credits?: number | null; why?: string }> | null>(null);
   const [failed, setFailed] = useState(false);
@@ -145,7 +148,33 @@ function ModelMenu({
   return (
     <MenuKeys>
       <div className={pop['pop-title']}>All models</div>
-      {(step.menu?.workflows || []).map((w) => {
+      {[
+        ...(step.menu?.workflows || []).filter((w) => !w.locked),
+        ...(step.menu?.workflows || []).filter((w) => w.locked), // Task 34: the locked ones last
+      ].map((w) => {
+        if (w.locked)
+          return (
+            <button
+              key={w.id}
+              type="button"
+              role="menuitemradio"
+              className={cx(pop['pop-item'], s['model-off'], s['model-locked'])}
+              aria-checked={false}
+              title="Needs purchased credits"
+              data-locked=""
+              onClick={() => {
+                close();
+                // locked when the card was made; no longer locked now: chosen as any model (the server decides)
+                void openLocked(w.title, null, project).then((shown) => !shown && pick(w.id));
+              }}
+            >
+              <Icon name={w.kind === 'image' ? 'image' : w.kind === 'audio' ? 'audio' : 'video'} />
+              <span>
+                <b>{w.title}</b>
+              </span>
+              <Icon name="lock" />
+            </button>
+          );
         const on = w.id === step.settings?.workflow;
         const now = found?.[w.id];
         const why = now ? now.why : w.why;
@@ -253,7 +282,8 @@ export function Settings({ chat, run, step }: { chat: AgentChat; run: Run; step:
 
   const pills: ReactNode[] = [];
   // The model: each priced for this step as it is now, or greyed with why it can't make it.
-  const models = menu.workflows;
+  const models = menu.workflows.filter((w) => !w.locked); // a locked model is no choice (Task 34)
+  const listed = menu.workflows;
   pills.push(
     <Pill
       key="model"
@@ -261,7 +291,7 @@ export function Settings({ chat, run, step }: { chat: AgentChat; run: Run; step:
       label={modelName(step)}
       glyph="bars"
       open={
-        can && models.length > 1
+        can && (models.length > 1 || listed.length > models.length)
           ? (b) =>
               popover(
                 b,
@@ -273,6 +303,7 @@ export function Settings({ chat, run, step }: { chat: AgentChat; run: Run; step:
                       change('workflow', id);
                     }}
                     close={close}
+                    project={chat.env.project() || null}
                   >
                     {forAllItem('workflow', close)}
                   </ModelMenu>

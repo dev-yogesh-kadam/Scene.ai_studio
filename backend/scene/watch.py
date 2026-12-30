@@ -60,9 +60,10 @@ def may_watch(db, user, row):
 
 
 def _project_opens(db, project_id):
-    """Whether the item's project still opens: not in a deleted organization (whose projects and links stop)."""
-    top, _ = sharing.top_of(db, project_id)
-    if top is None:
+    """Whether the item's project still opens: not in a deleted organization (whose projects and links stop), nor in
+    Recently deleted (trash.py)."""
+    top, here = sharing.top_of(db, project_id)
+    if top is None or sharing.is_deleted(here, top):
         return False
     if not top.get("org_id"):
         return True

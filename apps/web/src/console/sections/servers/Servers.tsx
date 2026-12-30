@@ -2,16 +2,22 @@
 // Claude among them, and which provider the agent uses), and Langfuse, which is sent every call of the agent's models.
 // Each can be added, switched off or removed while the studio runs. See backend/scene/api/providers.py, providers/,
 // endpoints.py and langfuse_trace.py.
+// Task 35A fix 13: the section is "APIs & servers". Its list is What makes what on top, then one short card for each
+// provider (OpenRouter, ElevenLabs, each ComfyUI server and any other), the agent's Claude, the ComfyUI address, the
+// render machine and Langfuse: name, dot, one line, Switch off. Each opens a page of its own at /endpoints/<id>
+// (/endpoints/claude, /comfyui, /render, /langfuse) with all it had before. Keys are never sent: a label and last 4.
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { api } from '../../../common/api';
 import { Field } from '../../../common/components/AuthForm';
 import { useConsole, useSection } from '../shared/context';
-import { Loaded, failed, sure } from '../shared/ui';
+import { BackTo, Loaded, failed, sure } from '../shared/ui';
 import { classesOf } from '../../../common/cx';
 import { type ConnectionData } from './ClaudeConnection';
-import { ProvidersPart } from './Providers';
-import { RenderMachine } from './RenderMachine';
+import { ClaudeAccounts } from './ClaudeAccounts';
+import { ProviderPage, ProviderTile, ProvidersPart } from './Providers';
+import { RENDER_MACHINE, RenderMachine, type RenderMachineData } from './RenderMachine';
 import { type ProvidersData } from './providerWords';
 import css0 from '../../../common/components/Shared.module.css';
 import css1 from '../../../common/components/Shared2.module.css';
@@ -37,7 +43,14 @@ type Endpoint = {
   has_key?: boolean;
 };
 type Row = Partial<Endpoint> & { kind: string };
-type Data = { kinds: Record<string, string>; endpoints: Endpoint[]; claude: ConnectionData; providers: ProvidersData };
+type Data = {
+  kinds: Record<string, string>;
+  endpoints: Endpoint[];
+  claude: ConnectionData;
+  providers: ProvidersData;
+  comfy: { url: string };
+  render: RenderMachineData | null;
+};
 // The kinds of `endpoints` shown here (Langfuse is the only one).
 const LISTED = new Set(['langfuse']);
 
@@ -266,64 +279,192 @@ function ComfyConnection({ initial }: { initial: string }) {
   );
 }
 
+/** Langfuse's servers (the kinds of `endpoints` listed here), each with Edit, Switch off and Remove, and Add. */
+function LangfusePart({ d }: { d: Data }) {
+  const [adding, setAdding] = useState<string | null>(null);
+  return (
+    <>
+      {Object.entries(d.kinds)
+        .filter(([kind]) => LISTED.has(kind))
+        .map(([kind, label]) => (
+          <div key={kind}>
+            <div className={css('card-head')} style={{ marginTop: 18 }}>
+              <h2>{label}</h2>
+              <button className="btn small primary" onClick={() => setAdding(kind)}>
+                Add
+              </button>
+            </div>
+            <p className="muted small">{ABOUT[kind]}</p>
+            {adding === kind && <Form kinds={d.kinds} row={{ kind, active: 1 }} close={() => setAdding(null)} />}
+            {d.endpoints
+              .filter((e) => e.kind === kind)
+              .map((e) => (
+                <Line key={e.id} e={e} kinds={d.kinds} />
+              ))}
+            {d.endpoints.some((e) => e.kind === kind) ? null : <p className="muted small">None yet.</p>}
+          </div>
+        ))}
+    </>
+  );
+}
+
+const switchButton = (on: boolean, change: () => Promise<unknown>) => (
+  <button className="btn small" onClick={() => void change().catch(failed)}>
+    {on ? 'Switch off' : 'Switch on'}
+  </button>
+);
+
+/** The cards after the providers': the agent's Claude, the ComfyUI address, the render machine and Langfuse. */
+function OtherTiles({ d, refresh }: { d: Data; refresh: () => Promise<void> }) {
+  const langfuse = d.endpoints.filter((e) => LISTED.has(e.kind));
+  const claude = d.claude.status;
+  const r = d.render;
+  return (
+    <>
+      <ProviderTile
+        to="/endpoints/claude"
+        title="Anthropic · Claude"
+        testid="tile-claude"
+        dot={claude?.online ? 'online' : claude ? 'offline' : ''}
+        line={
+          claude?.online === false && claude.detail ? claude.detail : "The agent's Claude: its subscriptions and keys"
+        }
+      />
+      <ProviderTile
+        to="/endpoints/comfyui"
+        title="ComfyUI address"
+        testid="tile-comfyui"
+        dot={d.comfy.url ? 'online' : ''}
+        line={d.comfy.url ? 'A GPU computer on the LAN: ' + d.comfy.url : 'No address yet'}
+      />
+      <ProviderTile
+        to="/endpoints/render"
+        title={r?.name || 'Render machine'}
+        testid="tile-render"
+        dot={r?.on ? 'online' : ''}
+        line={!r || !r.url ? 'Not added yet' : `${r.on ? 'On' : 'Off'} · ${r.url}`}
+        action={
+          r && r.url
+            ? switchButton(r.on, () => api(RENDER_MACHINE, { method: 'PUT', json: { on: !r.on } }).then(refresh))
+            : null
+        }
+      />
+      <ProviderTile
+        to="/endpoints/langfuse"
+        title="Langfuse"
+        testid="tile-langfuse"
+        dot={langfuse.some((e) => e.active && e.online) ? 'online' : langfuse.some((e) => e.active) ? 'offline' : ''}
+        line={
+          langfuse.length
+            ? `${langfuse.length} server${langfuse.length === 1 ? '' : 's'} · ${langfuse.filter((e) => e.active).length} in use`
+            : 'None yet'
+        }
+        action={
+          langfuse.length === 1
+            ? switchButton(!!langfuse[0].active, () =>
+                api('/api/admin/endpoints/' + langfuse[0].id, {
+                  method: 'PUT',
+                  json: { active: !langfuse[0].active },
+                }).then(refresh),
+              )
+            : null
+        }
+      />
+    </>
+  );
+}
+
+/** One provider's page, or Claude's, the ComfyUI address's, the render machine's or Langfuse's. */
+function Page({ id, d, refresh }: { id: string; d: Data; refresh: () => Promise<void> }) {
+  const provider = /^\d+$/.test(id) ? d.providers.providers.find((p) => String(p.id) === id) : undefined;
+  const title =
+    id === 'claude'
+      ? 'Anthropic · Claude'
+      : id === 'comfyui'
+        ? 'ComfyUI address'
+        : id === 'render'
+          ? d.render?.name || 'Render machine'
+          : id === 'langfuse'
+            ? 'Langfuse'
+            : provider?.name;
+  useEffect(() => {
+    if (!title) return;
+    document.title = `${title} · APIs & servers · Admin console`;
+    return () => {
+      document.title = 'APIs & servers · Admin console';
+    };
+  }, [title]);
+  return (
+    <div data-testid="provider-page">
+      <div className="row" style={{ marginBottom: 12 }}>
+        <BackTo path="/endpoints" label="APIs & servers" />
+      </div>
+      {id === 'claude' ? (
+        <ClaudeAccounts />
+      ) : id === 'comfyui' ? (
+        <ComfyConnection initial={d.comfy.url} />
+      ) : id === 'render' ? (
+        <RenderMachine />
+      ) : id === 'langfuse' ? (
+        <LangfusePart d={d} />
+      ) : provider ? (
+        <ProviderPage data={d.providers} provider={provider} refresh={refresh} />
+      ) : (
+        <div className={css('card')}>
+          <p style={{ margin: 0 }}>No such provider.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Servers() {
   const fresh = useRef(false); // Check again: every server is asked now, not what was found a few seconds ago
   const { refresh } = useConsole();
-  const [adding, setAdding] = useState<string | null>(null); // a new one is added in its own group
+  const location = useLocation();
+  const id = location.pathname.split('/')[2] || '';
   const query = useSection('endpoints', [], async () => {
     const again = fresh.current ? '?fresh=1' : '';
     fresh.current = false;
-    const [servers, claude, providers, comfy] = await Promise.all([
-      api<Omit<Data, 'claude' | 'providers'>>('/api/admin/endpoints' + again),
+    const [servers, claude, providers, comfy, render] = await Promise.all([
+      api<Omit<Data, 'claude' | 'providers' | 'comfy' | 'render'>>('/api/admin/endpoints' + again),
       api<ConnectionData>('/api/admin/claude-connection' + again),
       api<ProvidersData>('/api/admin/providers'),
       api<{ url: string }>(COMFY),
+      api<RenderMachineData>(RENDER_MACHINE).catch(() => null),
     ]);
-    return { ...servers, claude, providers, comfy };
+    return { ...servers, claude, providers, comfy, render };
   });
   return (
     <Loaded query={query}>
-      {(d) => (
-        <>
-          <div className="row">
-            <p className="muted" style={{ flex: 1 }}>
-              Manage connections and provider keys without restarting Studio.
-            </p>
-            <button
-              className="btn small"
-              onClick={() => {
-                fresh.current = true;
-                void refresh();
-              }}
-            >
-              Check again
-            </button>
-          </div>
-          <ComfyConnection initial={d.comfy.url} />
-          <RenderMachine />
-          <ProvidersPart data={d.providers} claude={d.claude.status} refresh={refresh} />
-          {Object.entries(d.kinds)
-            .filter(([kind]) => LISTED.has(kind))
-            .map(([kind, label]) => (
-              <div key={kind}>
-                <div className={css('card-head')} style={{ marginTop: 18 }}>
-                  <h2>{label}</h2>
-                  <button className="btn small primary" onClick={() => setAdding(kind)}>
-                    Add
-                  </button>
-                </div>
-                <p className="muted small">{ABOUT[kind]}</p>
-                {adding === kind && <Form kinds={d.kinds} row={{ kind, active: 1 }} close={() => setAdding(null)} />}
-                {d.endpoints
-                  .filter((e) => e.kind === kind)
-                  .map((e) => (
-                    <Line key={e.id} e={e} kinds={d.kinds} />
-                  ))}
-                {d.endpoints.some((e) => e.kind === kind) ? null : <p className="muted small">None yet.</p>}
-              </div>
-            ))}
-        </>
-      )}
+      {(d) =>
+        id ? (
+          <Page key={id} id={id} d={d} refresh={refresh} />
+        ) : (
+          <>
+            <div className="row">
+              <p className="muted" style={{ flex: 1 }}>
+                Manage connections and provider keys without restarting Studio.
+              </p>
+              <button
+                className="btn small"
+                onClick={() => {
+                  fresh.current = true;
+                  void refresh();
+                }}
+              >
+                Check again
+              </button>
+            </div>
+            <ProvidersPart
+              data={d.providers}
+              claude={d.claude.status}
+              refresh={refresh}
+              extra={<OtherTiles d={d} refresh={refresh} />}
+            />
+          </>
+        )
+      }
     </Loaded>
   );
 }

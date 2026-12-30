@@ -44,13 +44,14 @@ def test_preferences_follow_the_user_not_the_browser(client):
     assert client.post("/api/auth/login", json={"email": ADMIN["email"], "password": ADMIN["password"]}).status_code == 200
     assert client.get("/api/agent/preferences").json()["permission"] == "all"
     assert client.get("/api/preferences").json() == {"workflows": {"image": "image/flux"}, "kind": "image", "project": 4,
-                                                     "skills": ["script-to-video"], "seen": [], "hover_play": True}
+                                                     "skills": ["script-to-video"], "seen": [], "hover_play": True,
+                                                     "library_size": "normal"}
 
 
 def test_studio_preferences_are_checked(client):
     register(client)
     assert client.get("/api/preferences").json() == {"workflows": {}, "kind": None, "project": None, "skills": [], "seen": [],
-                                                     "hover_play": True}
+                                                     "hover_play": True, "library_size": "normal"}
     client.put("/api/preferences", json={"seen": ["canvas-tip"]})
     assert client.put("/api/preferences", json={"seen": ["canvas-tip", "other"]}).json()["seen"] == ["canvas-tip", "other"]
     assert client.put("/api/preferences", json={"project": "four"}).status_code == 400
@@ -84,3 +85,15 @@ def test_playing_frames_on_hover_is_on_until_turned_off_and_is_only_on_or_off(cl
         assert client.put("/api/preferences", json={"hover_play": wrong}).status_code == 400
     assert client.get("/api/preferences").json()["hover_play"] is False   # unchanged
     assert client.put("/api/preferences", json={"hover_play": True}).json()["hover_play"] is True
+
+
+def test_the_library_card_size_is_kept_and_is_one_of_three(client):
+    register(client)
+    assert client.get("/api/preferences").json()["library_size"] == "normal"
+    assert client.put("/api/preferences", json={"library_size": "compact"}).json()["library_size"] == "compact"
+    assert client.get("/api/preferences").json()["library_size"] == "compact"
+    for wrong in ("huge", "", None, 2, ["large"]):
+        assert client.put("/api/preferences", json={"library_size": wrong}).status_code == 400
+    assert client.get("/api/preferences").json()["library_size"] == "compact"   # unchanged
+    assert client.put("/api/preferences", json={"library_size": "large"}).json()["library_size"] == "large"
+    assert client.put("/api/preferences", json={"hover_play": False}).json()["library_size"] == "large"   # kept

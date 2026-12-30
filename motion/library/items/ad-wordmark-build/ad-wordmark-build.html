@@ -1,0 +1,180 @@
+<!doctype html>
+<!--
+  Wordmark Build (the studio's own ad piece, Task 61): a wordmark built from its own letters. Each letter first rises
+  as its own outline inside its own box, then a filled copy of the same letter rises inside that outline (a clip from
+  the bottom), letter by letter; then an optional line rises under the name in a mask. An optional logo picture stands
+  above the name and arrives by a wipe from the bottom (never a fade).
+
+  Slots: "plate" (a picture or a clip of the film, full bleed; the default is a plain studio ground) and "logo" (a logo
+  picture with a see-through ground; empty by default, then only the name is built).
+  Variables: see data-composition-variables. Timing: IN = at (+0.35 s with a logo) + (letters - 1) x stagger + 0.95 s
+  (+0.45 s with a line), then a still HOLD; the letters' stagger is capped so they all start within 1.6 s; when the
+  mount is shorter than IN, the whole move shrinks to fit. Seek-safe: one paused timeline tweens every style directly.
+
+  Mount contract: a mountable sub-composition. #root fills the host box (container-type: size), sizes are cq units, so
+  one page works at 16:9, 9:16 and 1:1; the timeline is registered under the literal "ad-wordmark-build".
+-->
+<html
+  lang="en"
+  data-composition-id="ad-wordmark-build"
+  data-composition-duration="4"
+  data-composition-variables='[
+    {"id":"name","type":"string","label":"The name (the wordmark)","default":"AUREL"},
+    {"id":"line","type":"string","label":"Line under the name (blank hides it)","default":"Made in small batches"},
+    {"id":"font","type":"enum","label":"Typeface","default":"Fraunces","options":["Fraunces","Playfair Display","DM Serif Display","Bebas Neue","Montserrat","Syne"]},
+    {"id":"ink","type":"color","label":"Colour of the letters","default":"#f3ede2"},
+    {"id":"accent","type":"color","label":"Colour of the outline","default":"#c8a36a"},
+    {"id":"ground","type":"color","label":"Ground when there is no plate","default":"#1e2a2c"},
+    {"id":"case","type":"enum","label":"Letter case","default":"upper","options":["as typed","upper"]},
+    {"id":"stagger","type":"number","label":"Time between letters (s)","default":0.09,"min":0.02,"max":0.3},
+    {"id":"at","type":"number","label":"When the build starts (s)","default":0.2,"min":0,"max":4}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Wordmark Build</title>
+  </head>
+  <body>
+    <template>
+      <div id="root" data-composition-id="ad-wordmark-build" data-duration="4" data-fps="30">
+        <style>
+          #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
+            --awb-ground: #1e2a2c; --awb-ink: #f3ede2; --awb-accent: #c8a36a; background: var(--awb-ground); }
+          #root *, #root *::before, #root *::after { box-sizing: border-box; }
+          .awb-fonts-1 { font-family: "Fraunces", serif; }
+          .awb-fonts-2 { font-family: "Playfair Display", serif; }
+          .awb-fonts-3 { font-family: "DM Serif Display", serif; }
+          .awb-fonts-4 { font-family: "Bebas Neue", sans-serif; }
+          .awb-fonts-5 { font-family: "Montserrat", sans-serif; }
+          .awb-fonts-6 { font-family: "Syne", sans-serif; }
+          .awb-frame, .awb-plate, .awb-scrim { position: absolute; inset: 0; }
+          .awb-frame { overflow: hidden; }
+          .awb-slot { position: absolute; inset: 0; }
+          .awb-slot > img, .awb-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .awb-default-plate { position: absolute; inset: 0;
+            background: radial-gradient(85% 70% at 50% 46%, color-mix(in srgb, var(--awb-ground) 86%, #fff) 0%, var(--awb-ground) 72%); }
+          .awb-scrim { display: none;
+            background: radial-gradient(75% 60% at 50% 50%, color-mix(in srgb, var(--awb-ground) 72%, transparent) 0%, color-mix(in srgb, var(--awb-ground) 30%, transparent) 70%, transparent 100%); }
+          .awb-lockup { position: absolute; left: 10cqw; right: 10cqw; top: 50%; transform: translateY(-50%);
+            display: flex; flex-direction: column; align-items: center; gap: 3.2cqmin; text-align: center; }
+          .awb-logo { position: relative; width: 36cqmin; height: 17cqmin; clip-path: inset(100% 0% 0% 0%); }
+          .awb-logo .awb-slot > img, .awb-logo .awb-slot > video { object-fit: contain; }
+          .awb-word { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 0.3em; max-width: 80cqw;
+            font-size: 16cqmin; font-weight: 500; line-height: 1.12; letter-spacing: 0.02em; color: var(--awb-ink); }
+          .awb-wd { display: inline-flex; white-space: nowrap; }
+          .awb-l { position: relative; display: inline-block; overflow: hidden; padding: 0.06em 0.02em 0.12em; }
+          .awb-o { position: relative; display: block; color: transparent;
+            -webkit-text-stroke: 0.022em var(--awb-accent); }
+          .awb-f { position: absolute; inset: 0; color: var(--awb-ink); -webkit-text-stroke: 0; clip-path: inset(100% 0% 0% 0%); }
+          .awb-linebox { overflow: hidden; max-width: 76cqw; padding: 0.05em 0 0.15em; }
+          .awb-line { display: block; font-size: 4.4cqmin; font-weight: 400; line-height: 1.3; letter-spacing: 0.08em; color: var(--awb-ink); }
+        </style>
+        <div class="awb-frame">
+          <div class="awb-plate">
+            <div class="awb-slot" data-slot="plate">
+              <div class="awb-default-plate"></div>
+            </div>
+          </div>
+          <div class="awb-scrim"></div>
+          <div class="awb-lockup">
+            <div class="awb-logo">
+              <div class="awb-slot" data-slot="logo"></div>
+            </div>
+            <div class="awb-word" role="img"></div>
+            <div class="awb-linebox"><span class="awb-line"></span></div>
+          </div>
+        </div>
+        <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+        <script>
+          (function () {
+            "use strict";
+            var ID = "ad-wordmark-build";
+            var root = document.getElementById("root");
+            var V = window.__hyperframes && window.__hyperframes.getVariables ? window.__hyperframes.getVariables() : {};
+            function num(v, d, lo, hi) { var n = Number(v); n = isFinite(n) && v !== "" && v !== null && v !== undefined ? n : d; return Math.max(lo, Math.min(hi, n)); }
+            function colour(v, d) { v = String(v == null ? "" : v).trim(); return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : d; }
+            function words(v, d, max) { v = v == null ? d : String(v).replace(/\s+/g, " ").trim(); return v.slice(0, max); }
+            function pick(v, list, d) { return list.indexOf(v) >= 0 ? v : d; }
+            function media(slot) { var el = slot ? slot.firstElementChild : null; while (el && !/^(IMG|VIDEO|SVG|svg)$/.test(el.tagName)) el = el.nextElementSibling; return el; }
+
+            var FONTS = ["Fraunces", "Playfair Display", "DM Serif Display", "Bebas Neue", "Montserrat", "Syne"];
+            var font = pick(V.font, FONTS, "Fraunces");
+            var upper = pick(V["case"], ["as typed", "upper"], "upper") === "upper";
+            var name = words(V.name, "AUREL", 40) || "AUREL";
+            if (upper) name = name.toUpperCase();
+            var line = words(V.line, "Made in small batches", 90);
+            var stagger = num(V.stagger, 0.09, 0.02, 0.3);
+            var at = num(V.at, 0.2, 0, 4);
+            root.style.setProperty("--awb-ground", colour(V.ground, "#1e2a2c"));
+            root.style.setProperty("--awb-ink", colour(V.ink, "#f3ede2"));
+            root.style.setProperty("--awb-accent", colour(V.accent, "#c8a36a"));
+            root.querySelector(".awb-lockup").style.fontFamily = '"' + font + '", ' + (/Bebas|Montserrat|Syne/.test(font) ? "sans-serif" : "serif");
+
+            // a picture or a clip on the plate gets a quiet scrim behind the words
+            if (media(root.querySelector('[data-slot="plate"]'))) root.querySelector(".awb-scrim").style.display = "block";
+            var logoBox = root.querySelector(".awb-logo");
+            var hasLogo = !!media(root.querySelector('[data-slot="logo"]'));
+            if (!hasLogo) logoBox.style.display = "none";
+
+            // the name: words keep together, letters each get a box (outline + its filled copy inside it).
+            // Scripts that join letters (Devanagari and the like) are built word by word instead.
+            var word = root.querySelector(".awb-word");
+            word.setAttribute("aria-label", name);
+            var joined = /[^\u0000-ɏḀ-ỿ\s]/.test(name);
+            var parts = name.split(" "), units = [], longest = 1;
+            for (var w = 0; w < parts.length; w++) {
+              if (!parts[w]) continue;
+              var wd = document.createElement("span");
+              wd.className = "awb-wd";
+              var chars = joined ? [parts[w]] : (Array.from ? Array.from(parts[w]) : parts[w].split(""));
+              longest = Math.max(longest, joined ? parts[w].length * 0.8 : chars.length);
+              for (var c = 0; c < chars.length; c++) {
+                var box = document.createElement("span"); box.className = "awb-l";
+                var o = document.createElement("span"); o.className = "awb-o"; o.textContent = chars[c];
+                var f = document.createElement("span"); f.className = "awb-f"; f.textContent = chars[c];
+                o.appendChild(f); box.appendChild(o); wd.appendChild(box);
+                units.push({ o: o, f: f });
+              }
+              word.appendChild(wd);
+            }
+            // the longest word fits in 80% of the width (letters are about 0.72 em wide)
+            word.style.fontSize = "min(16cqmin, " + (78 / (longest * 0.72)).toFixed(2) + "cqw)";
+
+            var lineBox = root.querySelector(".awb-linebox");
+            var lineEl = root.querySelector(".awb-line");
+            if (line) lineEl.textContent = line; else lineBox.style.display = "none";
+
+            var D = Math.max(0.5, parseFloat(root.getAttribute("data-duration")) || 4);
+            var n = units.length;
+            var st = n > 1 ? Math.min(stagger, 1.6 / (n - 1)) : 0;
+            var RISE = 0.55, FILL_AFTER = 0.35, FILL = 0.6, LINE = 0.6;
+            var t0 = at + (hasLogo ? 0.35 : 0);
+            var lettersEnd = t0 + (n - 1) * st + FILL_AFTER + FILL;
+            var lineAt = lettersEnd - 0.15;
+            var IN = line ? lineAt + LINE : lettersEnd;
+            if (hasLogo) IN = Math.max(IN, at + 0.7);
+            var k = D < IN ? D / IN : 1;   // a short mount: the whole move shrinks to fit, never cut
+            var END = IN * k;
+
+            var tl = gsap.timeline({ paused: true });
+            if (hasLogo) {
+              tl.fromTo(logoBox, { clipPath: "inset(100% 0% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.7 * k, ease: "power3.out", immediateRender: true }, at * k);
+            }
+            for (var i = 0; i < n; i++) {
+              var s = (t0 + i * st) * k;
+              // the outline rises inside its own box, then the fill rises inside the outline
+              tl.fromTo(units[i].o, { yPercent: 120 }, { yPercent: 0, duration: RISE * k, ease: "power3.out", immediateRender: true }, s);
+              tl.fromTo(units[i].f, { clipPath: "inset(100% 0% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: FILL * k, ease: "power2.out", immediateRender: true }, s + FILL_AFTER * k);
+            }
+            if (line) {
+              tl.fromTo(lineEl, { yPercent: 120 }, { yPercent: 0, duration: LINE * k, ease: "power3.out", immediateRender: true }, lineAt * k);
+            }
+            if (D > END) tl.to({}, { duration: D - END }, END);   // HOLD: still to the end
+            window.__timelines = window.__timelines || {};
+            window.__timelines[ID] = tl;
+          })();
+        </script>
+      </div>
+    </template>
+  </body>
+</html>

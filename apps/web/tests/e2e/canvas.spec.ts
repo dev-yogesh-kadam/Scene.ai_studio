@@ -1,6 +1,6 @@
 // The canvas and its panel in the React build: a frame for each result, and an agent plan approved there and carried
-// out by the server (docs/r1-plan-runner-design.md) with the fake v1 provider. No language model is asked: the plan is
-// one the agent left in the conversation, as it leaves every plan it makes.
+// out by the server (docs/r1-plan-runner-design.md) with the tests' fake model provider (backend/tests/fake_studio.py).
+// No language model is asked: the plan is one the agent left in the conversation, as it leaves every plan it makes.
 
 import { expect, test, type Page } from '@playwright/test';
 import { done, makeImage, signIn } from './signin';
@@ -11,7 +11,7 @@ async function project(page: Page, name: string) {
   return made as { id: number; ref: string };
 }
 
-async function imageStep(page: Page, name: string, prompt: string) {
+async function imageStep(page: Page, name: string, prompt: string, projectId: number) {
   const list = (await (await page.request.get('/api/workflows')).json()) as {
     workflows: { id: string; kind: string }[];
   };
@@ -20,15 +20,29 @@ async function imageStep(page: Page, name: string, prompt: string) {
     controls: { id: string; role?: string }[];
   };
   const promptId = schema.controls.find((c) => c.role === 'prompt')!.id;
-  return { name, kind: 'image', credits: 0, prompt, settings: { workflow, name, values: { [promptId]: prompt } } };
+  const settings = { workflow, name, values: { [promptId]: prompt } };
+  // the step's price as the studio quotes it, as the agent's plans carry it: a plan approved at a lower price than the
+  // studio's is asked about again, never charged above what the card showed (Task 41)
+  const quote = await page.request.post('/api/estimate', { data: { ...settings, project_id: projectId } });
+  expect(quote.ok(), await quote.text()).toBe(true);
+  const credits = ((await quote.json()) as { credits: number }).credits;
+  return { name, kind: 'image', credits, prompt, settings };
+}
+
+/** The balance of the signed-in person's own organization (since Task 5 credits are an organization's, not a
+ *  person's: /api/auth/me's credits stay 0). */
+async function balance(page: Page) {
+  const orgs = (await (await page.request.get('/api/orgs')).json()) as { orgs: { ref: string; role: string }[] };
+  const ref = orgs.orgs.find((o) => o.role === 'owner')!.ref;
+  return ((await (await page.request.get(`/api/orgs/${ref}/credits`)).json()) as { balance: number }).balance;
 }
 
 test('a plan approved on the canvas is made by the studio, with the page open or not', async ({ page }) => {
   const problems = watch(page);
   await signIn(page, 'admin');
   const place = await project(page, 'Canvas plan');
-  const step = await imageStep(page, 'Kite', 'A red kite over green hills');
-  const before = ((await (await page.request.get('/api/auth/me')).json()) as { credits: number }).credits;
+  const step = await imageStep(page, 'Kite', 'A red kite over green hills', place.id);
+  const before = await balance(page);
   const run = {
     instruction: 'A red kite',
     parts: [{ text: 'A red kite' }],
@@ -39,7 +53,7 @@ test('a plan approved on the canvas is made by the studio, with the page open or
     chips: {},
     memoryUsed: [],
     steps: [step],
-    total: 0,
+    total: step.credits,
     state: 'proposed',
     at: Date.now(),
     ui: {},
@@ -49,14 +63,22 @@ test('a plan approved on the canvas is made by the studio, with the page open or
     continues: false,
     context: null,
   };
-  const saved = await page.request.put(`/api/boards/agent?project=${place.id}`, {
-    data: { project: place.id, data: { runs: [run] } },
+  // the conversation of an agent tab (one board for the tabs, one for each tab's runs, as the page keeps them)
+  const put = (board: string, data: unknown) =>
+    page.request.put(`/api/boards/${board}?project=${place.id}`, { data: { project: place.id, data } });
+  const tabs = await put('agent', {
+    tabs: [{ id: 'tab1', name: 'Agent 1', created: 1, updated: 1, spent: null }],
+    open: ['tab1'],
+    active: 'tab1',
   });
+  expect(tabs.ok()).toBe(true);
+  const saved = await put('agent-tab1', { runs: [run] });
   expect(saved.ok()).toBe(true);
 
   await page.goto(`/canvas/${place.ref}`);
   await expect(page.getByRole('toolbar', { name: 'Canvas tools' })).toBeVisible();
-  await page.getByRole('button', { name: 'Agent' }).first().click();
+  const agentTab = page.getByRole('toolbar', { name: 'Panel' }).getByRole('button', { name: 'Agent', exact: true });
+  if ((await agentTab.getAttribute('aria-pressed')) !== 'true') await agentTab.click(); // pressed again it closes
   const generate = page.getByRole('button', { name: /^Generate/ });
   await expect(generate).toBeVisible();
   await generate.click();
@@ -73,8 +95,8 @@ test('a plan approved on the canvas is made by the studio, with the page open or
       { timeout: 30_000 },
     )
     .toBe('done:made');
-  const after = ((await (await page.request.get('/api/auth/me')).json()) as { credits: number }).credits;
-  expect(after).toBeLessThan(before); // the reservation paid for it
+  const after = await balance(page);
+  expect(after).toBeLessThan(before); // the reservation paid for it (from the organization's credits, Task 5)
 
   // The result is on the canvas, as a frame.
   await expect(page.getByTitle('Kite', { exact: true })).toBeVisible({ timeout: 15_000 });

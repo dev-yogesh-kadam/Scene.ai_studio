@@ -14,6 +14,10 @@ import { Still } from '../components/Still';
 import { flyFrom, pressedPicture, type Source } from './fly';
 import { openVideoShare } from '../../studio/features/share/openVideoShare';
 import { detailsOf, promptOf, type Item } from './item';
+import { useWholeItem } from './wholeItem';
+import { StatePanel } from './StatePanel';
+import { ReviewLine } from './ReviewLine';
+import { KINDS } from './approval';
 import { classesOf } from '../cx';
 import css0 from '../components/Shared.module.css';
 import css1 from '../components/Shared2.module.css';
@@ -149,8 +153,13 @@ function Viewer({
   };
 
   const url = `${base}/${shown.id}/file`;
-  const glow = shown.kind === 'audio' || shown.kind === 'model' ? '' : shown.kind === 'video' ? `${base}/${shown.id}/poster` : url;
-  const promptText = promptOf(shown);
+  const glow =
+    shown.kind === 'audio' || shown.kind === 'model' ? '' : shown.kind === 'video' ? `${base}/${shown.id}/poster` : url;
+  // a frame of the canvas is listed light (no prompt): the picture shows at once, the prompt and details when the
+  // whole item comes (wholeItem.ts); every take, and Back, ask for their own
+  const whole = useWholeItem(shown, base === '/api/library');
+  const full = whole.item;
+  const promptText = promptOf(full);
   // A source opened from "Made from" is only looked at: the item's own buttons (Re-run, Use this take, the thumbs)
   // never act on it, and Back returns to the item.
   const ownTake = shown.id === item.id || !!takes?.items.some((t) => t.id === shown.id);
@@ -170,7 +179,7 @@ function Viewer({
           },
         ]
       : []),
-    ...(base === '/api/library' && !owner && exportable(shown)
+    ...(base === '/api/library' && !owner && exportable(full)
       ? [
           {
             icon: 'download' as const,
@@ -260,6 +269,18 @@ function Viewer({
             <DialogHead title={shown.name} onClose={leave} />
           </div>
           <div className={css('viewer-scroll')}>
+            {whole.pending && (
+              <div className={css('viewer-section')} aria-busy="true" data-testid="viewer-prompt-loading">
+                <h3>Prompt</h3>
+                <p className={css('prose')}>…</p>
+              </div>
+            )}
+            {whole.failed && (
+              <div className={css('viewer-section')} role="status" data-testid="viewer-details-failed">
+                <h3>Prompt</h3>
+                <p className={css('prose')}>Could not load details. Close and open it again to try once more.</p>
+              </div>
+            )}
             {promptText && (
               <div className={css('viewer-section')}>
                 <div className={css('label-row')}>
@@ -269,13 +290,19 @@ function Viewer({
                 <p className={css('prose')}>{promptText}</p>
               </div>
             )}
+            {studio && ownTake && !!shown.project_id && KINDS.includes(shown.kind) && (
+              <div className={css('viewer-section')}>
+                <StatePanel item={shown} onChanged={onChanged} />
+              </div>
+            )}
             <div className={css('viewer-section')}>
               <h3>Details</h3>
               <dl className={css('facts')}>
-                {detailsOf(shown, { owner, madeBy: about?.made_by }).map(([k, v]) => (
+                {detailsOf(full, { owner, madeBy: about?.made_by }).map(([k, v]) => (
                   <Fact key={k} label={k} value={v} />
                 ))}
               </dl>
+              {studio && <ReviewLine raw={full.review} />}
             </div>
             {about && about.made_from.length > 0 && (
               <div className={css('viewer-section')}>

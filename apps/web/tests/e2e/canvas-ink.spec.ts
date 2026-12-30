@@ -8,7 +8,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO } from '../support/studio.mjs';
-import { cloneItem } from './db';
+import { addGuest, cloneItem } from './db';
 import { project } from './seed';
 import { signIn } from './signin';
 import { watch } from './watch';
@@ -148,17 +148,30 @@ async function shot(page: Page, name: string, theme: 'light' | 'dark') {
   await page.screenshot({ path: join(SHOTS, `${name}-${theme}.png`) });
 }
 
-test('the side bar: Move · Pan | Brush · Text | Upload · Library | Report bug; B and T switch', async ({ browser }) => {
+test('the side bar: Move · Pan | Brush · Text | Upload · Library | Show · Earlier versions | Report bug; B and T switch', async ({
+  browser,
+}) => {
   const page = await owner(browser);
   const place = await frames(page, 'Ink tools', ['A']);
   await open(page, place.ref, place.ids.A);
   const bar = page.getByRole('toolbar', { name: 'Canvas tools' });
   const names = await bar.locator('button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')));
-  expect(names).toEqual(['Move', 'Pan', 'Brush', 'Text', 'Upload an image, video or sound', 'Library', 'Report bug']);
+  expect(names).toEqual([
+    'Move',
+    'Pan',
+    'Brush',
+    'Text',
+    'Upload an image, video or sound',
+    'Library',
+    'Show: All', // the shots' state filter (Task 57)
+    'Earlier versions', // the canvas's saved versions (Task 40B): the project's Owner, Manager or Creator
+    'Report bug',
+  ]);
   const seps = await bar.evaluate((el) =>
     [...el.children].map((c) => (c.tagName === 'I' ? '|' : (c.getAttribute('aria-label') ?? ''))).join(','),
   );
   expect(seps).toContain('Pan,|,Brush,Text,|,Upload');
+  expect(seps).toContain('Library,|,Show: All,Earlier versions,|,Report bug');
   await expect(tool(page, 'Brush')).toHaveAttribute('data-tip', 'Brush (B)');
   await expect(tool(page, 'Text')).toHaveAttribute('data-tip', 'Text (T)');
   await page.keyboard.press('b');
@@ -471,10 +484,8 @@ test('a viewer sees texts and drawings, has no Brush or Text, B and T do nothing
     ).ok(),
   ).toBe(true);
   const viewer = await person(browser, 'Ink viewer');
-  const add = await ownerPage.request.post(`/api/projects/${place.id}/members`, {
-    data: { people: [{ email: viewer.email, role: 'viewer' }] },
-  });
-  expect(add.ok()).toBe(true);
+  // added from outside before Task 33 (part 4): a guest keeps the place; a project's Add now takes only its organization's people
+  addGuest(place.id, viewer.email, 'viewer');
   const page = viewer.page;
   const problems = watch(page);
   await open(page, place.ref, place.ids.A);
@@ -482,6 +493,7 @@ test('a viewer sees texts and drawings, has no Brush or Text, B and T do nothing
   await expect(page.locator('[data-ink="s1"]')).toHaveCount(1);
   await expect(tool(page, 'Brush')).toHaveCount(0);
   await expect(tool(page, 'Text')).toHaveCount(0);
+  await expect(tool(page, 'Earlier versions')).toHaveCount(0); // Task 40B: not a viewer's
   await page.keyboard.press('b');
   await page.keyboard.press('t');
   await expect(stage(page)).toHaveAttribute('data-tool', 'move');

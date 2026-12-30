@@ -411,4 +411,6 @@ export const ICONS_B = {
   switch: [['path', { d: 'M4.5 8.5h14M15 5l3.5 3.5L15 12M19.5 15.5h-14M9 12l-3.5 3.5L9 19' }]],
   // Opens somewhere else (in place of a typed ↗)
   open: [['path', { d: 'M8 16 16 8M9.5 8H16v6.5' }]],
+  // A padlock: a paid model the organization can't use until it buys credits (Task 34)
+  lock: [['path', { d: 'M7 11h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 17 20H7a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 7 11zM8.5 11V8a3.5 3.5 0 0 1 7 0v3' }]],
 } satisfies Record<string, IconPart[]>;

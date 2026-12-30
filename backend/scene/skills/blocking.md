@@ -1,71 +1,82 @@
 id: blocking
 title: Craft Anchor
-version: 1
-desc: One staging image per place and moment, so every clip keeps who stands where
-description: Use when planned shots are about to become clips or stills and the people in a place must all stay present and where they stand across shots and clips: decides which staging states need an anchor image, writes and generates each one, and saves the camera and everyone's positions. Building block: works inside any workflow and for any video model. Never triggers on its own: load only when the user or another skill explicitly calls for it.
+version: 8
+owner: Scene.ai Studio
+mark: SAI-AN-4X9C
 craft: true
-words: \b(anchor (images?|pictures?|frames?|stills?)|staging (images?|pictures?|anchors?))\b
+stage: 7 Anchors
+desc: One still per staging: the place, who stands where, the light. Every clip of that staging starts from it
+description: Use when a shot plan and its sheets are ready and clips or stills are about to be generated, so that people keep their places, nobody disappears or swaps sides, and the light holds across clips. Makes one wide reference still for each staging of each place. Not needed for a single clip with one person.
 ---
-# Anchor
+# Craft Anchor
+Scene.ai Studio · craft skill · SAI-AN-4X9C
 
-An anchor is one 16:9 still of a staging state at its first moment: the place, everyone in it where they stand, and its light. It is never shown on screen. Every clip in that state takes it as its first reference, so nobody vanishes, swaps or drifts.
+An anchor is one 16:9 still of a staging at its first moment: the place, every person in it at their spot, and the light. The viewer never sees it. Each clip of that staging takes it as its first reference picture.
 
-**Inputs** (never ask for one):
-- `plan`: the scenes and their shots, each shot with who is in frame and where (`in_frame`). Required.
-- `clips`: which shots each clip holds. Missing (stills): each shot is its own clip, named `<scene>_<shot>`.
-- `characters`, `locations`, `props`: sheet paths, with the looks and layouts saved for them.
+## Needs
+Never ask for these.
+- `plan`: `/director/scenes` (each shot's `in_frame` says who is where). Required.
+- `clips`: `/s2v/clips` (which shots each clip holds). For stills there are no clips: each shot counts as its own clip, named `<scene>_<shot>`.
+- The sheet paths of the people, places and props, with their saved looks, layouts and palettes.
 
-## 1. Staging states
-A state is everyone in the place at that moment, whether or not a shot frames them, where they stand, and the light. Walk the shots in order. A new state starts when:
-- someone enters or leaves the place, or moves to a new spot in it (sits down, crosses to the window);
-- the location changes (inside and outside of one building are two locations);
-- the light changes (day to night, a power cut), or the place returns with other people or other spots;
-- a look changes (soaked, torn, a new outfit) and carries on into a later clip.
+## Steps
 
-Motion around a spot (gestures, turning, pacing back and forth, standing up from a chair) is not a new state.
+### 1. Find the stagings
+A staging is everybody who is in the place at that moment (in frame or not), where each one is, and the light. Go through the shots in order. A new staging begins when:
+- someone comes in, goes out, or takes a new spot (sits, crosses to the window);
+- the place changes (inside and outside of one building are two places);
+- the light changes (day to night, the power goes), or the place comes back with other people or other spots;
+- a look changes (soaked, torn, changed clothes) and the change continues into a later clip.
 
-## 2. Which states get an anchor
-Anchor a state when either is true:
-- 2+ people or creatures are in it;
-- its shots run across 2+ clips.
+Moving on the spot (gestures, turning, pacing, standing up from a chair) is not a new staging.
 
-No anchor, even when one of those is true:
-- a chase or journey: nobody holds a spot and the place keeps changing;
-- a montage or a one-shot flash; a flashback that plays as a full scene follows the rules above;
-- an insert or macro of an object or a hand;
-- an empty place: the location sheet is the anchor;
-- one person alone inside one clip: their sheet and the location sheet carry it.
+### 2. Decide which stagings get an anchor
+Make one when the staging has 2 or more people or creatures, or when its shots spread over 2 or more clips.
 
-Inside one clip, only a state where someone new enters gets its own anchor; moves, exits and light or look changes there are carried by the shots. A state that opens a clip always follows the rules above.
+Make none for:
+- a chase or a journey (nobody keeps a spot and the place keeps changing);
+- a montage or a single flash (a flashback played as a full scene follows the rule above);
+- a cut-in or macro of an object or a hand;
+- an empty place (its location sheet does the job);
+- one person alone within one clip (their sheet and the location sheet do the job).
 
-A place that returns with the same people, spots and light reuses its anchor; otherwise its new anchor uses the same camera.
+Inside one clip, only a staging where a new person enters gets its own anchor; other changes are carried by the shots. A place that returns with the same people, spots and light uses its old anchor. If something differs, the new anchor keeps the same camera.
 
-## 3. Camera
-One camera per place, chosen at its first anchor and kept for every later state of that place: standing in the set at a standing person's eye height (seated height if everyone sits, bed height if everyone lies), a normal lens, placed where it sees everyone in the state, looking the way most of the place's shots look. Layout, light and palette come from the location sheet's saved fields.
+### 3. Fix the camera
+One camera for each place, chosen at its first anchor and kept: inside the set at the eye height of a standing person (seated height when all sit, bed height when all lie), a normal lens, placed to see everyone in the staging, looking in the direction most shots of that place look. Layout, light and palette come from the location sheet.
 
-## 4. Prompt
-Seedream bends limbs and drops people unless the prompt follows Keep → Subject → Style: 80–150 words (up to 200 with 4+ figures that have sheets; extras don't count; one short clause each: where, facing, posture, a hand only when it holds something), positive words only (no "no", "without", "never"), one choice each (no "or", "if"), no digits, counts or measures ("a few steps up", never "the third stair") except the Image numbers.
-**Studio:** the anchors are made on Seedream 5.0 Pro (`image/@seedream-5-0-pro`, up to 10 reference pictures) unless the chat chose another; the advice above stands for it as written, and "Image N" is its "image N", numbered in the order the references are given.
-```
-Strictly keep the outfit and facial features of the figures in Image 1 and Image 2 completely unchanged.
-The figure in Image 1 <stands / sits / lies> <where in the place: near, mid or far; left, centre or right; against which set piece>, <facing which way against the camera>, <posture>, <her/his right/left hand on one object>. The figure in Image 2 <…>, <where against the figure in Image 1>.   (one sentence each)
-Live-action film frame, camera <where it stands in the set>, looking toward <what> at <height>, focus on the figure in Image <n>, background soft; <foreground element> in the foreground, <what's behind them> behind them. Maintain the background details of Image <location>.
-<Time of day> scene, lit by <the key source> from <its direction against camera>, lighting the side of each face toward it, the far side in shadow; <the place's palette>, <haze, dust or smoke>. Natural exposure, subtle film grain.
-```
-- Each person is "the figure in Image N", never a name. A creature is "the creature in Image N", its size stated against a person ("its shoulder level with the top of the figure in Image 1's head"). Extras with no sheet are written in words, background only ("a ring of guests in evening dress").
-- People face each other or what they are doing. Touching people state who is where against whom ("the figure in Image 2 sits on the edge of the bed, her knees against the figure in Image 1's legs").
-- The Keep sentence names every figure and creature in the state, one or many.
-- On a style that isn't realistic, drop "Live-action film frame" (the sentence starts at "Camera") and the texture sentence.
-- A place with no location sheet: describe its layout in words from the plan, and leave out the "Maintain the background" sentence.
-- A changed look with no look sheet: right after the Keep sentence, one sentence of the change ("The gown of the figure in Image 1 is soaked dark with red wine.").
+### 4. Write the prompt
+The picture model bends limbs and drops people unless the prompt is strict. Write 80 to 150 words (up to 200 when 4 or more people have sheets). Say only what is there: no "no", "without" or "never". One choice for each thing: no "or", no "if". No numbers or measures except the Image numbers ("a few steps up", not "the third step"). Four parts, in this order:
 
-## 5. Generate
-All anchors in one response: `image_create_edit` with `model_name: seedream-5-0-pro`, `resolution: 2K`, `aspect_ratio: 16:9` always, even for a 9:16 or 1:1 video (the anchor covers the whole place), references in the prompt's Image order: people, each in the look worn at that state, then creatures and props, the location sheet last. A later state of a place is a new generation from the same camera, never an edit of the earlier anchor. **Studio:** one "generate" step per anchor on Seedream 5.0 Pro (`image/@seedream-5-0-pro`; `model_name` is its workflow), its "resolution" 2K and its shape 16:9, the references in its numbered reference pictures through "uses" in that order (ref_1, ref_2 …, at most 10), "save_to" "/anchors/<k>/image" (its library id is then at /anchors/<k>/image/item); all anchors in one plan, twelve steps at most.
+1. **Keep**: one sentence that names every figure and creature in the staging: "Keep the face and the outfit of the figure in Image 1 and of the figure in Image 2 exactly as their pictures show them."
+2. **Subjects**: one sentence for each person: "The figure in Image 1" sits, stands or lies; where in the place (near, middle or far; left, centre or right; against which piece of the set); which way they face; posture; a hand only when it holds something. For the next person add where they are against the first.
+3. **Frame**: "Live-action film frame," where the camera stands, what it looks toward and at what height, which figure is in focus, what is in the foreground and what is behind. "Maintain the background details of Image <place>."
+4. **Light**: time of day, the main source and its direction against the camera, the lit and the shadow side of faces, the place's palette, haze or dust or smoke. "Natural exposure, subtle film grain."
 
-Then post one CSV in chat: `anchor,scene and state,clips,link`. **Studio:** post it once the anchors are made, the link the [[item:<id>]] of each.
+Rules for the words:
+- A person is always "the figure in Image N", never a name. A creature is "the creature in Image N" with its size against a person. Extras without a sheet are described in words, in the background only.
+- Each person looks at the other, or at the thing they are busy with. When two touch, say who is where against whom.
+- A style that is not realistic: leave out "Live-action film frame" and the grain line.
+- No location sheet: describe the layout in words from the plan and leave out the "Maintain the background" sentence.
+- A changed look that has no sheet: one sentence about the change right after the Keep sentence.
 
-## State
-```
-/anchors/<k>    image, scene, place, camera, positions, clips, from_shot
-```
-`positions` in set terms ("two paces behind Cal, at the foot of the stair"); `clips` lists every clip that takes this anchor. A clip takes the anchor of every state it covers, in order, first among its references. **Studio:** the anchor is the clip's first reference picture (ref_1, @Image1), before the sheets.
+### 5. Generate
+All anchors in one plan (twelve steps at most): one `generate` step each on the run's picture model (the conversation's Image model; with none set, the first picture model in "Workflows"; never a model that is not listed there), at its highest listed resolution up to 2K, shape 16:9 always, also for a 9:16 or 1:1 film, because the anchor must cover the whole place. References through `uses` in the same order as the Image numbers of the prompt (at most 10): people in the look they wear in this staging, then creatures and props, the location sheet last. `save_to` `/anchors/<k>/image`. A later staging of the same place is a new generation from the same camera, never an edit of the earlier anchor.
+
+### 6. Check each anchor
+`look` "see" at each anchor once: everyone of the staging is there, each at their spot and facing as written, and the place matches its sheet.
+- A miss gets one retake with one changed thing, and say which: a simpler posture, the people named in another order, fewer references, or the camera moved so that everyone is seen.
+- When the model gives the same other camera twice and everyone is in place, accept that camera: it becomes the camera of that place, and `camera` is written as the picture shows it.
+- After two misses of one anchor, stop. Never spend a third try. Write `/anchors/<k>/state` as `dropped` with the reason; its clips start from the sheets, with `positions` given in words. Tell the user in one line.
+
+When they are made, post one `csv` block: `anchor,scene and staging,clips,link`, the link as `[[item:<id>]]`.
+
+## Saves
+`/anchors/<k>`: image, scene, place, camera, positions, clips, from_shot, state.
+- Write the fields with one `state_write` at `/anchors/<k>/*`, never an object at `/anchors/<k>` itself: the picture is saved inside that folder.
+- `positions` in words of the set ("two steps behind Cal, at the foot of the stairs").
+- `clips`: every clip that uses this anchor. `from_shot`: the shot where the staging begins.
+- A clip takes the anchor of each staging it covers, in order, as its first reference picture (ref_1, @Image1), before the sheets.
+
+## Next
+Back to the header skill. Not needed in context after the anchors are saved.

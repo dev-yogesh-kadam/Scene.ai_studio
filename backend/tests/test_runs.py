@@ -183,7 +183,7 @@ def test_a_long_skill_goes_first_and_the_tokens_are_counted(client, monkeypatch,
     from scene import skills
     me = register(client)
     runs.write(client.app.state.db, me["id"], "pm-1", "/motion/status", "started", "agent")   # it has saved its work: no reminder
-    (tmp_path / "pm.md").write_text("---\nname: pm\ndescription: 'Use when the user says \"pocket motion\".'\n---\n\n# Pocket\n\n"
+    (tmp_path / "pm.md").write_text("---\nname: pm\nowner: Scene.ai Studio\ndescription: 'Use when the user says \"pocket motion\".'\n---\n\n# Pocket\n\n"
                                     + "A rule of the run. " * 400, encoding="utf-8")
     shipped = skills.load
     monkeypatch.setattr(skills, "load", lambda folder=None: shipped(tmp_path))

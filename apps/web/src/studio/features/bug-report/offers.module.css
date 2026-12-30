@@ -1,0 +1,44 @@
+/* Task 33: the agent's bug report card, under the turn or the plan where something of ours broke. Quiet: it never
+   covers the chat, and its colours come from the tokens, so light and dark follow the theme. */
+.card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 6px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s, 10px);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+}
+.card > :global(.icon) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.card[data-state='sent'] {
+  align-items: center;
+}
+.card[data-state='sent'] > :global(.icon) {
+  margin-top: 0;
+  color: var(--ok);
+}
+.card p {
+  margin: 0;
+}
+.body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.problem {
+  color: var(--bad);
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

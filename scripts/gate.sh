@@ -95,7 +95,7 @@ command_of() {   # dir|command of a step
     evals) echo "$ROOT/backend|$PY -m evals.run --json $LOGDIR/evals.json" ;;
     build) echo "$ROOT|npm run build -w apps/web" ;;
     playwright) echo "$ROOT/apps/web|npx playwright test" ;;
-    smoke) echo "$ROOT|node apps/web/tests/smoke/smoke.mjs --fake-comfy" ;;
+    smoke) echo "$ROOT|node apps/web/tests/smoke/smoke.mjs" ;;
     models) echo "$ROOT|$PY scripts/check_models.py" ;;
   esac
 }

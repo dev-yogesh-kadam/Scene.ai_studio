@@ -1,8 +1,10 @@
-// One session watched as it happens: who it is, how full its context is, and its events, new ones coming in by themselves.
+// One session watched as it happens: who it is, how full its context is, and its events, new ones coming in by themselves;
+// and the agent's runs that went on in it (Task 35A fix 15), each opening its calls.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../../../common/api';
-import { ago, number, stamp } from '../shared/ui';
+import { ago, number, span, stamp } from '../shared/ui';
+import { RunDrawer, type RunRow } from '../agent/RunDrawer';
 import { Fullness, StatePill, tokens, where, type SessionRow } from './parts';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
@@ -35,7 +37,7 @@ type Event = {
   data?: { input?: unknown; steps?: number; pre_tokens?: number; post_tokens?: number };
 };
 type Session = SessionRow & { title?: string; agent: string; claude_id?: string; started: number; resume?: string };
-type Got = { session: Session; events: Event[]; more?: boolean };
+type Got = { session: Session; events: Event[]; more?: boolean; runs?: RunRow[] | null };
 
 function Line({ e }: { e: Event }) {
   let text = e.text;
@@ -99,6 +101,8 @@ export function Pane({ sessionRef, alone }: { sessionRef: string; alone: boolean
   const [events, setEvents] = useState<Event[]>([]);
   const [started, setStarted] = useState(false);
   const [error, setError] = useState('');
+  const [runs, setRuns] = useState<RunRow[] | null>(null);
+  const [run, setRun] = useState<RunRow | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(false);
   useEffect(() => {
@@ -110,6 +114,7 @@ export function Pane({ sessionRef, alone }: { sessionRef: string; alone: boolean
         const got = await api<Got>(`/api/admin/sessions/${sessionRef}?after=${after}`);
         if (!live) return;
         setSession(got.session);
+        if (got.runs) setRuns(got.runs);
         const n = log.current;
         stick.current = !!n && (n.scrollHeight - n.scrollTop - n.clientHeight < 40 || got.events.length === 500);
         if (got.events.length) {
@@ -183,6 +188,21 @@ export function Pane({ sessionRef, alone }: { sessionRef: string; alone: boolean
               <dd>{ago(s.active)}</dd>
             </dl>
             {s.resume && <Resume command={s.resume} />}
+            {runs && (
+              <details className="small" data-testid="session-runs">
+                <summary>{`Runs in this session (${runs.length})`}</summary>
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {runs.map((r) => (
+                    <li key={r.run}>
+                      <button type="button" className="btn small quiet" onClick={() => setRun(r)}>
+                        {`${stamp(r.started)} · ${r.purposes.join(', ') || 'run'} · ${r.calls} call${r.calls === 1 ? '' : 's'} · ${span(r.seconds)}`}
+                      </button>
+                    </li>
+                  ))}
+                  {runs.length ? null : <li className="muted">None found yet.</li>}
+                </ul>
+              </details>
+            )}
           </>
         )}
       </div>
@@ -195,6 +215,7 @@ export function Pane({ sessionRef, alone }: { sessionRef: string; alone: boolean
           events.map((e) => <Line key={e.id} e={e} />)
         )}
       </div>
+      {run && <RunDrawer run={run} models={[]} onClose={() => setRun(null)} />}
     </div>
   );
 }

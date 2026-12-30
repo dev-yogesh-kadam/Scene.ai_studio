@@ -1,0 +1,132 @@
+<!doctype html>
+<!--
+  Match Wipe (the studio's own ad piece, Task 61): one straight edge travels across the frame and reveals the "to" shot
+  behind it. The edge turns a few degrees while it travels (angle - 6 to angle + 6) and can carry a thin accent line.
+  The "to" shot pushes in from about 3.5% back along the travel and lands still; the "from" shot moves on a little.
+
+  The reveal is a clip-path polygon on the "to" layer whose points are calc()s of custom properties: --amw-p (0 to 1,
+  where the edge is) and --amw-a (the edge's angle, degrees); the timeline tweens only those two numbers on #root.
+  Slots: "from" and "to" (each a picture or a clip of the film, full bleed; the defaults are two plain grounds in
+  different hues with a horizon line, so a still mid-move shows both). A "to" clip plays from the mount's start.
+  Timing: IN = at + seconds, then a still HOLD on "to"; a mount shorter than IN shrinks the move to fit. Seek-safe.
+  Mount contract: #root fills the host box (container-type: size), sizes in cq units; timeline "ad-match-wipe".
+-->
+<html
+  lang="en"
+  data-composition-id="ad-match-wipe"
+  data-composition-duration="2.5"
+  data-composition-variables='[
+    {"id":"direction","type":"enum","label":"Which way the edge travels","default":"left","options":["left","right","up","down"]},
+    {"id":"angle","type":"number","label":"Tilt of the edge (degrees)","default":8,"min":-30,"max":30},
+    {"id":"accent","type":"color","label":"Colour of the line on the edge","default":"#f2c14e"},
+    {"id":"line","type":"boolean","label":"Thin line on the edge","default":true},
+    {"id":"at","type":"number","label":"When the wipe starts (s)","default":0.3,"min":0,"max":3},
+    {"id":"seconds","type":"number","label":"How long the wipe takes (s)","default":0.9,"min":0.4,"max":2}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Match Wipe</title>
+  </head>
+  <body>
+    <template>
+      <div id="root" data-composition-id="ad-match-wipe" data-duration="2.5" data-fps="30">
+        <style>
+          #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
+            --amw-p: 0; --amw-a: 2; --amw-m: 40cqh; --amw-accent: #f2c14e; background: #15181b;
+            --amw-pos: calc(var(--amw-p) * (100% + 2 * var(--amw-m)) - var(--amw-m));
+            --amw-rpos: calc(100% + var(--amw-m) - var(--amw-p) * (100% + 2 * var(--amw-m))); }
+          #root *, #root *::before, #root *::after { box-sizing: border-box; }
+          .amw-layer, .amw-slot { position: absolute; inset: 0; }
+          .amw-move { position: absolute; inset: -3%; }
+          .amw-slot > img, .amw-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .amw-def-from { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 60%, #2c3a2a 60.2% 100%),
+              linear-gradient(180deg, #4f6b4a 0%, #9fb391 60%); }
+          .amw-def-to { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 64%, #2b2747 64.2% 100%),
+              linear-gradient(180deg, #3e3a78 0%, #8f8ccf 64%); }
+          .amw-line { position: absolute; background: var(--amw-accent); }
+          .amw-line[data-axis="x"] { top: 50%; width: max(2px, 0.5cqmin); height: 170cqh; margin-left: min(-1px, -0.25cqmin); margin-top: -85cqh;
+            transform: rotate(calc(var(--amw-a) * 1deg)); }
+          .amw-line[data-axis="y"] { left: 50%; height: max(2px, 0.5cqmin); width: 170cqw; margin-top: min(-1px, -0.25cqmin); margin-left: -85cqw;
+            transform: rotate(calc(var(--amw-a) * -1deg)); }
+        </style>
+        <div class="amw-layer amw-from">
+          <div class="amw-move amw-from-move">
+            <div class="amw-slot" data-slot="from">
+              <div class="amw-def-from"></div>
+            </div>
+          </div>
+        </div>
+        <div class="amw-layer amw-to">
+          <div class="amw-move amw-to-move">
+            <div class="amw-slot" data-slot="to">
+              <div class="amw-def-to"></div>
+            </div>
+          </div>
+        </div>
+        <div class="amw-line" data-axis="x"></div>
+        <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+        <script>
+          (function () {
+            "use strict";
+            var ID = "ad-match-wipe";
+            var root = document.getElementById("root");
+            var V = window.__hyperframes && window.__hyperframes.getVariables ? window.__hyperframes.getVariables() : {};
+            function num(v, d, lo, hi) { var n = Number(v); n = isFinite(n) && v !== "" && v !== null && v !== undefined ? n : d; return Math.max(lo, Math.min(hi, n)); }
+            function colour(v, d) { v = String(v == null ? "" : v).trim(); return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : d; }
+            var dir = ["left", "right", "up", "down"].indexOf(V.direction) >= 0 ? V.direction : "left";
+            var angle = num(V.angle, 8, -30, 30);
+            var showLine = !(V.line === false || V.line === "false");
+            var at = num(V.at, 0.3, 0, 3);
+            var S = num(V.seconds, 0.9, 0.4, 2);
+            root.style.setProperty("--amw-accent", colour(V.accent, "#f2c14e"));
+
+            // The edge: a line through (pos, 50%) for left/right travel, (50%, pos) for up/down, tilted by --amw-a.
+            // t = how far the edge leans at the frame's top/bottom (or left/right) side. m = margin so a tilted edge
+            // starts and ends fully off frame (the largest lean, plus the line's width).
+            var horiz = dir === "left" || dir === "right";
+            var lean = Math.tan((Math.abs(angle) + 6) * Math.PI / 180) * 50;
+            root.style.setProperty("--amw-m", horiz ? "calc(" + lean.toFixed(2) + "cqh + 2cqw)" : "calc(" + lean.toFixed(2) + "cqw + 2cqh)");
+            var T = "calc(tan(calc(var(--amw-a) * 1deg)) * " + (horiz ? "50cqh" : "50cqw") + ")";
+            var P = dir === "left" || dir === "up" ? "var(--amw-rpos)" : "var(--amw-pos)";
+            var A = "calc(" + P + " + " + T + ")", B = "calc(" + P + " - " + T + ")";
+            var poly;
+            if (dir === "right") poly = "polygon(0% 0%, " + A + " 0%, " + B + " 100%, 0% 100%)";        // to grows from the left
+            else if (dir === "left") poly = "polygon(" + A + " 0%, 100% 0%, 100% 100%, " + B + " 100%)"; // to grows from the right
+            else if (dir === "down") poly = "polygon(0% 0%, 100% 0%, 100% " + B + ", 0% " + A + ")";     // to grows from the top
+            else poly = "polygon(0% " + A + ", 100% " + B + ", 100% 100%, 0% 100%)";                     // to grows from the bottom
+            var toLayer = root.querySelector(".amw-to");
+            toLayer.style.clipPath = poly;
+
+            var line = root.querySelector(".amw-line");
+            line.setAttribute("data-axis", horiz ? "x" : "y");
+            if (horiz) line.style.left = P; else line.style.top = P;
+            if (!showLine) line.style.display = "none";
+
+            var D = Math.max(0.5, parseFloat(root.getAttribute("data-duration")) || 2.5);
+            var IN = at + S;
+            var k = D < IN ? D / IN : 1;   // a short mount: the whole move shrinks to fit, never cut
+            var AT = at * k, L = S * k, END = IN * k;
+            var sx = dir === "right" ? 1 : dir === "left" ? -1 : 0;
+            var sy = dir === "down" ? 1 : dir === "up" ? -1 : 0;
+
+            var tl = gsap.timeline({ paused: true });
+            tl.fromTo(root, { "--amw-p": 0 }, { "--amw-p": 1, duration: L, ease: "power2.inOut", immediateRender: true }, AT);
+            tl.fromTo(root, { "--amw-a": angle - 6 }, { "--amw-a": angle + 6, duration: L, ease: "sine.inOut", immediateRender: true }, AT);
+            tl.fromTo(root.querySelector(".amw-to-move"), { xPercent: -sx * 3.3, yPercent: -sy * 3.3 },
+              { xPercent: 0, yPercent: 0, duration: L, ease: "power3.out", immediateRender: true }, AT);
+            tl.fromTo(root.querySelector(".amw-from-move"), { xPercent: 0, yPercent: 0 },
+              { xPercent: sx * 2.4, yPercent: sy * 2.4, duration: L, ease: "power2.in", immediateRender: true }, AT);
+            if (D > END) tl.to({}, { duration: D - END }, END);   // HOLD: still on the to shot
+            window.__timelines = window.__timelines || {};
+            window.__timelines[ID] = tl;
+          })();
+        </script>
+      </div>
+    </template>
+  </body>
+</html>

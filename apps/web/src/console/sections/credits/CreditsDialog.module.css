@@ -65,3 +65,15 @@ input.amount-fixed[readonly]:hover {
     grid-column: 2 / -1;
   }
 }
+
+/* Task 34: "Also open paid models (change to Both)", under the plan's effect */
+.open-models {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  cursor: pointer;
+}
+.open-models input {
+  margin: 0;
+}

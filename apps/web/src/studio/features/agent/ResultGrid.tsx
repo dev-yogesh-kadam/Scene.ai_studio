@@ -7,8 +7,8 @@ import { popover } from '../../../common/components/Popover';
 import { cx } from '../../../common/cx';
 import type { AgentChat } from './chat';
 import { Tags } from './PlanStep';
-import { CheckLine, ReviewNote } from './Review';
-import { modelName, reviewShown, usedTake } from './shots';
+import { ReviewNote, ShotNote } from './Review';
+import { NOTE_KINDS, modelName, noteShown, reviewShown, takesOf, usedTake } from './shots';
 import { Head, Keyframe, Rating, RollBar, TakePick, aspect, openLarge, progressOf, secondsOf } from './TakeParts';
 import type { Run, Step, Take } from './types';
 import s from './ResultGrid.module.css';
@@ -95,6 +95,10 @@ function Tile({ chat, run, step, take, video }: { chat: AgentChat; run: Run; ste
   );
 }
 
+/** Whether a result of a step has a clear problem nobody has answered yet (ShotNote). */
+const noted = (step: Step) =>
+  NOTE_KINDS.includes(step.kind ?? '') && takesOf(step).some((t) => t.made && noteShown(t.review));
+
 export function Grid({
   chat,
   run,
@@ -142,13 +146,13 @@ export function Grid({
           ),
         )}
       </div>
-      {/* one line while the plan's shots are checked; then what a shot still needs */}
-      <CheckLine chat={chat} run={run} steps={steps} />
+      {/* what a shot still needs: a clear problem its check found (Task 50), a retake, takes to pick from */}
       {steps
-        .filter((x) => reviewShown(x) || (video && (x.rolling || x.rollBusy || x.rollError)))
+        .filter((x) => reviewShown(x) || noted(x) || (video && (x.rolling || x.rollBusy || x.rollError)))
         .map((x, i) => (
           <div key={i} className={s['grid-review']}>
             <b>{x.name}</b>
+            <ShotNote chat={chat} run={run} step={x} />
             <ReviewNote step={x} />
             {video && (x.rolling || x.rollBusy || x.rollError) && <RollBar chat={chat} run={run} step={x} />}
             <TakePick chat={chat} step={x} />

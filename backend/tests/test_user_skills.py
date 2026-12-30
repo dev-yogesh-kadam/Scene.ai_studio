@@ -185,7 +185,7 @@ def upload(client, data=CAFE, name="cafe.md", **fields):
 def two(client, tmp_path, monkeypatch):
     """Ada and Bob, each signed in on a client of their own; the studio's skills from a folder of the test's own."""
     (tmp_path / "skills").mkdir()
-    (tmp_path / "skills" / "plain.md").write_text("id: plain\ntitle: Plain\n---\nDo plain things.", encoding="utf-8")
+    (tmp_path / "skills" / "plain.md").write_text("id: plain\nowner: Scene.ai Studio\ntitle: Plain\n---\nDo plain things.", encoding="utf-8")
     shipped = skills.load
     monkeypatch.setattr(skills, "load", lambda folder=None: shipped(tmp_path / "skills"))
     client.post("/api/auth/register", json=USER)

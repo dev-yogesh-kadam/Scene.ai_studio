@@ -60,8 +60,10 @@ TOOLS = {
             "steps": _field({"type": "array", "items": {"type": "object"}},
                             "Your plan's steps, each in the shape of a step of your answer.")}}),
     "review": (
-        "Reviews something made: you get the checks of it (who, what, clean, coherence, continuity).",
-        {"type": "object", "required": ["item"], "properties": {"item": _field(I, "The library id of what was made.")}}),
+        "Reviews something made against its references and the shot before: you get the checks of it (who, what, clean, "
+        "coherence, continuity, product). A check made already is given again, free.",
+        {"type": "object", "required": ["item"], "properties": {"item": _field(I, "The library id of what was made."),
+                                                                "fresh": _field(B, "true: check it again, when its prompt or a reference changed since.")}}),
     "save_note": (
         "Keeps the direction (see \"Direction\" in the message) for the next messages.",
         {"type": "object", "required": ["text"], "properties": {"text": _field(S, "The whole direction, as it is to be kept.")}}),
@@ -143,7 +145,9 @@ TOOLS = {
         {"type": "object", "required": ["query"], "properties": {
             "query": _field(S, "What it should be (\"bar chart race\")."),
             "kind": _field(S, "chart, map, transition, 3d, lower-third, caption, background, title, logo, counter... or \"\"."),
-            "shape": _field(S, "landscape, portrait, square or \"\".")}}),
+            "shape": _field(S, "landscape, portrait, square or \"\"."),
+            "family": _field(S, "product reveal, logo, lockup, type, transition, or the piece's purpose (ending, title), or \"\"."),
+            "fits": _field(S, "The product's subject (drinks, food, beauty, tech, fashion, finance, events...) or \"\".")}}),
     "motion_use": (
         "Puts a ready-made item in a motion project with the user's words, colours and media; gives its mount line. "
         "More (track, size, beats) in the hyperframes skill.",
@@ -158,7 +162,7 @@ TOOLS = {
             "more": _field({"type": "object"}, "track, width, height, beats_from (see the skill).")}}),
     "brand": (
         "The module's brand in its NeuralCore (colours, fonts, rules, logo), used by every film and item of the module by "
-        "itself. op show, or save. More in the brand-motion skill.",
+        "itself. op show, or save. More in the motion-graphics skill.",
         {"type": "object", "required": ["op"], "properties": {
             "op": _field(S, "show or save.", enum=["show", "save"]),
             "colours": _field({"type": "array", "items": S}, "#rrggbb, the main one first."),
@@ -213,9 +217,13 @@ TOOLS = {
     "state_read": (
         "Reads the memory (see \"The memory\" in your instructions): the value kept at a path, or every leaf under a "
         "folder, a page at a time. A run's state is the one place its steps take their inputs from: read it, never what "
-        "you remember of the chat. Read it before you ask the user again.",
-        {"type": "object", "required": ["path"], "properties": {
-            "path": _field(S, "A path (/motion/chunks/c3) or a folder."), "offset": OFFSET}}),
+        "you remember of the chat. Read it before you ask the user again. Several paths you need together (a clip's "
+        "inputs) come in ONE call with \"paths\".",
+        {"type": "object", "properties": {
+            "path": _field(S, "A path (/motion/chunks/c3) or a folder."),
+            "paths": {"type": "array", "items": {"type": "string"}, "maxItems": 8,
+                      "description": "Up to 8 paths or folders read in one call, each under its own heading (instead of path)."},
+            "offset": OFFSET}}),
     "state_write": (
         "Keeps a value at a path of the memory; it replaces what was there. A path ending in /* and a value that is an "
         "object of name: value write every leaf of that folder at once. Right after you look at something made or "
@@ -234,7 +242,9 @@ TOOLS = {
         "library ids. A page you design and your own ffmpeg command are render_html and ffmpeg. The ops and their settings:\n"
         "reference {\"image\"} (longer side 1500 px) · slice {\"audio\", \"f_in\", \"f_out\", \"pad\"?: seconds a shorter slice "
         "is filled to with silence at its end} · track {\"frames\": [per block]} · trim {\"video\", \"frames\", \"stretch\"?, "
-        "\"size\"?} · retime {\"video\", \"frames\", \"lines\": [{\"master\": [s, e], \"clip\": [s, e]}]} · proof {\"video\", "
+        "\"size\"?} · retime {\"video\", \"frames\", \"lines\": [{\"master\": [s, e], \"clip\": [s, e]}]} (in trim and "
+        "retime, \"frames\" is a whole number from 1 to 1440: 24 a second, a minute at most; \"size\" is [width, height], "
+        "two numbers) · proof {\"video\", "
         "\"marks\": [{\"at\", \"label\"}]} · subtitles {\"video\", \"lines\": [{\"start\", \"end\", \"text\", \"speaker\", "
         "\"lead\"}], \"style\"?: {\"font\", \"size\", \"colour\", \"outline\", \"outline_colour\", \"shadow\", \"place\": "
         "bottom|middle|top, \"margin\", \"box\", \"highlight\", \"karaoke\": word|fill}, \"words_from\"?: the transcription "
@@ -338,11 +348,12 @@ TOOLS = {
         {"type": "object", "required": ["text"], "properties": {
             "text": _field(S, "The page's link."), "offset": OFFSET}}),
     "skill_draft": (
-        "Drafts a skill from this conversation when the user asks to make one (\"make this a skill\"). It is kept as a "
-        "draft until an admin publishes it; you get its id.",
+        "Makes the user's own private skill (/my-<name>) from this conversation when they ask for one (\"make this a "
+        "skill\", \"create a skill for ...\"). It is theirs at once, to use and to edit on the Skills page; no admin "
+        "reads it. You get its command. A Studio skill's text or mark is refused: name a Studio skill in a step instead.",
         {"type": "object", "required": ["text", "value"], "properties": {
             "text": _field(S, "Its title."), "query": _field(S, "One line on when to use it."),
-            "value": _field(S, "Its steps, numbered, plain, in our own words."),
+            "value": _field(S, "Its steps, numbered, plain, in our own words; a step may be \"Use <a Studio skill's title>\"."),
             "op": _field(S, "A short id (lower-case words and hyphens), or \"\".")}}),
     "second_opinion": (
         "A stronger model gives a short critique of a plan or a result. Use it when the user asks for a second opinion or a "
@@ -390,7 +401,7 @@ TOOLS = {
                 "save_to": _field(S, "The folder for the result.")}}, "Where the timing reads and writes.")}}),
     "preset_search": (
         "Finds craft presets, each with the \"words\" to paste into a prompt, when it fits and what it clashes with (see "
-        "Presets).",
+        "the rule \"presets\").",
         {"type": "object", "required": ["query"], "properties": {
             "query": _field(S, "Words to look for."), "op": _field(S, "A category, or \"\".")}}),
     "craft_search": (
@@ -451,3 +462,16 @@ def check(tools=TOOLS):
         walk(name, schema)
     return problems
 
+
+# Task 39C: the long descriptions above stay the tools' full rules (FULL_DESCRIPTIONS: the rules "tool-<name>",
+# read with read_skill); the tools are offered with these short ones, which still name every op, field and limit.
+FULL_DESCRIPTIONS = {name: TOOLS[name][0] for name in ("film", "book_save", "render_html", "page_build", "look")}
+SHORT_DESCRIPTIONS = {
+    'film': 'One film op on this machine, free; you get library ids of what it made. Pages and your own ffmpeg command: the render_html and ffmpeg tools. Ops {settings}, ? = optional:\nreference {"image"} (longer side 1500 px) · slice {audio, f_in, f_out, pad?: s of silence filling a short slice} · track {frames: [per block]} · trim {video, frames, stretch?, size?} · retime {video, frames, lines: [{master: [s, e], clip: [s, e]}]} (frames: whole number 1 to 1440, 24 a second, a minute at most; size: [width, height]) · proof {video, marks: [{at, label}]} · subtitles {video, lines: [{start, end, text, speaker, lead}], style?: {font, size, colour, outline, outline_colour, shadow, place: bottom|middle|top, margin, box, highlight, karaoke: word|fill}, words_from?: timed words, for karaoke} · film {clips: [ids], audio} · speech {audio, lines: [{n, start, end, speaker}], narrator?, save_to?} or {audio, windows: [[a, b]]} · reframe {video, shape: portrait|landscape|square|4:5, x?, y?} · captions {video, transcript, style, place?, fixes?} · level {item, loudness?} · cut_pauses {video, transcript} · export {video, format, size?, fps?} (more: motion-graphics, hyperframes skills).\nLooks: grade (or compare grades) · speed · hide a face/plate · cutout a person (the edit-video skill has their fields).\nNo model: shots {video, threshold?: 0.3, min_shot?: 0.5} · keyframes {video, from?, to?, one of count|every (s)|times [s]|shots ([{n, start, end}], pick: first|middle|last), labels?, key?} (save_to: save_to/<n>/<key> + <key>_captioned) · board {stills: [{video, at} or {image}], panels?: 4|6|9|12|16, numbered?} (grid 0.4-2.5x as wide as tall: 16:9 stills 2x3, 9:16 3x2; extra stills, more boards) · beats {audio, from?, to?} · beat_cut {clips, audio, every?, first?, beats?} · multicam {video, cuts: [{at, camera: wide|medium|close|a cameras name, push?: 0 to 0.5}], cameras?: {name: {zoom, x, y}}} · gif {video, from?, to?, fps?, width?} · composite {video, overlay: see-through clip or PNG, at?, x?, y?, scale?} · audio_check {audio}. shots, keyframes, board, beats take save_to.\nlogo {logo: id} (PNG, flat-ground JPEG, SVG): transparent PNG (+ cleaned SVG), palette, wants: dark|light|any, ground: transparent|colour taken away|kept, shapes (SVG); use it before any page shows the logo. A new shape by extending: a video model (agent\'s rules). Returns: shots its cut times and spans; beats tempo, beats, bars; audio_check length, loudness, silences; multicam punch-ins from one clip; ids are library ids. Full rules: read_skill op "tool-film".',
+    'book_save': 'Keeps something in this module\'s NeuralCore, or names an entry; you get its asset id. A script: "op" "script", "value" its text or "$state:/script/story". NeuralCore is this module\'s only: other modules never see its entries, nor you theirs. Project Assets are apart ("Project assets" names them): "from_assets" with an asset\'s name copies it in (the same asset twice gives the copy it has).\nA look (outfit, injury, transformation; a location at another time) is its own entry named "<base> - <look>" ("Maya - torn sleeve"): linked to its base by itself. Never always on: name it in the shots that need it, the base in all others. /cast shows "look_of", "variant", "from_scene", "looks", "palette", "relatives". A sheet of a person with a blood relative in NeuralCore: up to two relatives\' sheets as references ("a clear family resemblance, a distinct person"); an in-law gets none. Full rules: read_skill op "tool-book_save".',
+    'render_html': 'HyperFrames page or motion project to video, on this machine; you get library ids plus pictures (project stills, project review sheets, page-video frames, a PNG itself). Judge them before you build on, show or ask about it, fix, say what you saw; more: look "op" "see", "times". Never ask the user to check what you have not seen.\nSingle page: html (whole page), width, height, duration; load the html-scenes skill before your first page.\nProject ("project", written with page_build): HyperFrames\' whole check first (errors stop it, come back to fix; warnings as "notes"), then made: review sheets (beats, seams, phone view), sound levelled.\nSFX: assets/sfx/whoosh.mp3, whoosh-short, whoosh-cinematic, riser, impact-bass-1, impact-bass-2, pop, click, click-soft, key-press, typing, chime, ping, sparkle, notification, glitch-1, glitch-2, glitch-3, error. GSAP + plugins, Three.js, Lottie local (CDN links load them). Full rules: read_skill op "tool-render_html".',
+    'page_build': 'A motion project\'s pages written by the studio\'s page writer (strongest model, thinking hard, own call, given the HyperFrames contract, format.md, motion.md, look.md, spec.md), so pages never sit in this conversation. It sees the project\'s files as they are (keep the spec in spec.md) and returns what it wrote, HyperFrames\' quick check, its notes. A fix is a brief too ("compositions/hook.html: tagline at 2.4 s, not 3.1 s; keep the rest"). Write every HTML file this way, at most about three files a call (a minute or two a file; bigger project: index.html and first scenes, then the rest). Never read pages back with page_read to check: render stills and judge them. With a fix brief, send the stills/review sheets you judged in "pictures". Full rules: read_skill op "tool-page_build".',
+    'look': 'Tells you what is in a picture or clip, also one made earlier in this message. "op" "see": the picture comes back to you (a clip as frames at "times", or 8 spread over it); several at once with "items". See a render before you judge, fix, show or ask about it. "op" "deep": a close study: subject, faces and bodies, clothes and pose, background, composition, shape, light, scene, room, atmosphere, props, motion, story, every word in it and where, plus a preserve list and an avoid list. Do it before a prompt that must keep the picture (an edit, an angle, a shot starting on it, a character or place to match): preserve list into the prompt, avoid list among what must not appear. Full rules: read_skill op "tool-look".',
+}
+for _name, _short in SHORT_DESCRIPTIONS.items():
+    TOOLS[_name] = (_short, TOOLS[_name][1])

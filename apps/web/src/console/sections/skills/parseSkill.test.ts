@@ -14,6 +14,11 @@ describe('parseSkill', () => {
       version: '3',
       words: '\\bfilm\\b',
       text: '# Steps\nDo it',
+      description: '',
+      stage: '',
+      uses: '',
+      mark: '',
+      owner: '',
     });
   });
 

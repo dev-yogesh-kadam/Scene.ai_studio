@@ -314,6 +314,9 @@ def test_a_step_of_someone_elses_project_stays_a_404(studio, monkeypatch):
     register(studio, name="Eve", email="eve@example.com", password="correct horse eve")   # with an organization of hers
     theirs = studio.post("/api/projects", json={"name": "Theirs"}).json()["id"]
     studio.post("/api/auth/login", json={"email": ADMIN["email"], "password": ADMIN["password"]})
+    from scene.db import as_everyone
+    with as_everyone():   # an ordinary account: a Studio admin is the Owner in every organization (Task 32)
+        studio.app.state.db.run("UPDATE users SET role = 'user' WHERE email = ?", (ADMIN["email"],))
     other = dict(step, settings=dict(step["settings"], project_id=theirs))
     assert change(studio, other, duration=8).status_code == 404
 

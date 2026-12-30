@@ -576,7 +576,7 @@ def test_the_agent_never_brings_up_credits_or_costs():
     card = agent.no_costs_question({"text": "What next?", "options": ["Add music", "Keep it"],
                                     "details": ["An instrumental (costs credits)", "Done"], "default": ""})
     assert card["details"] == ["An instrumental", "Done"]
-    assert "costs credits" not in (Path(agent.__file__).parent / "skills" / "brand-motion.md").read_text(encoding="utf-8")
+    assert "costs credits" not in (Path(agent.__file__).parent / "skills" / "motion-graphics.md").read_text(encoding="utf-8")
     assert "Never bring up credits" in agent.SYSTEM
 
 

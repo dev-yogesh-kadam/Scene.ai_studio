@@ -125,15 +125,15 @@ def test_the_console_test_run_saves_the_options_that_apply(client):
     assert me["id"]
 
 
-def test_an_automatic_retake_saves_the_options_that_apply(client, monkeypatch):
-    monkeypatch.setattr(aftercare, "REVIEW_PICTURES", True)   # off in the studio; the check itself still works
+def test_a_server_side_retake_saves_the_options_that_apply(client, monkeypatch):
+    """aftercare.retake_now (no longer called by the automatic check, Task 50) still files a retake as any render."""
+    from scene import review
     me = register(client)
     state = client.app.state
-    model_says(monkeypatch, client, FAILED)
-    client.put("/api/agent/preferences", json={"retry_once": True})
     item, job = shot(client, me["id"], "jobretake")
     into_quick(client, item)
-    verdict = client.portal.call(aftercare.after, state, job, 0)
+    row = dict(state.db.one("SELECT * FROM generations WHERE id = ?", (item,)))
+    verdict = client.portal.call(aftercare.retake_now, state, me["id"], row, review.verdict_from(FAILED))
     assert "retake_job" in verdict, verdict
     made = json.loads(state.db.one("SELECT settings FROM jobs WHERE id = ?", (verdict["retake_job"],))["settings"])
     assert made["model_name"] == "Seedance 2.5"

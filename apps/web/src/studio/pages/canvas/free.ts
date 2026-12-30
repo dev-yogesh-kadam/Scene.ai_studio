@@ -6,7 +6,7 @@
 // (dropTarget): a shot row, the line between two rows, a board, or the empty canvas.
 
 import type { Item } from '../../../common/media/item';
-import type { CanvasJob } from './arrange';
+import type { PlacingJob } from './arrange';
 import {
   FRAME,
   GAP,
@@ -35,7 +35,7 @@ function nameOf(spot: Spot) {
   return [spot.shot, take(spot)].filter(Boolean).join(' · ');
 }
 
-type Input = { spots: Map<Key, Spot>; free: Record<string, Free>; items: Item[]; jobs: CanvasJob[] };
+type Input = { spots: Map<Key, Spot>; free: Record<string, Free>; items: Item[]; jobs: PlacingJob[] };
 
 export function placeFree({ spots, free, items, jobs }: Input) {
   const marks = Object.entries(free);
@@ -48,8 +48,12 @@ export function placeFree({ spots, free, items, jobs }: Input) {
 
   // Stacks of takes (not laid out side by side): their members, by the stack's key.
   const stacks = new Map<string, Key[]>();
-  for (const [key, spot] of spots)
-    if (spot.stack && !spot.spread) stacks.set(spot.stack.key, [...(stacks.get(spot.stack.key) ?? []), key]);
+  for (const [key, spot] of spots) {
+    if (!spot.stack || spot.spread) continue;
+    const members = stacks.get(spot.stack.key);
+    if (members) members.push(key);
+    else stacks.set(spot.stack.key, [key]);
+  }
 
   const moveStack = (members: Key[], to: Free, z: number) => {
     const top = members.map((k) => spots.get(k)!).find((spot) => !spot.depth) ?? spots.get(members[0])!;
@@ -121,7 +125,9 @@ export function placeFree({ spots, free, items, jobs }: Input) {
     if (typeof key === 'number' && key <= leader.after) continue; // made before it was freed: stays in its row
     // work in progress comes after every finished take
     const order = typeof key === 'number' ? key : 1e15 + made.created;
-    followers.set(n, [...(followers.get(n) ?? []), { key, order }]);
+    const list = followers.get(n);
+    if (list) list.push({ key, order });
+    else followers.set(n, [{ key, order }]);
   }
   for (const [n, list] of followers) {
     const leader = leaders.get(n)!;

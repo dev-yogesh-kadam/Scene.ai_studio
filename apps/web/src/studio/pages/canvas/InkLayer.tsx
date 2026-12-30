@@ -254,6 +254,7 @@ function TextEditor({ mark, onDone }: { mark: TextMark | undefined; onDone: (tex
       <textarea
         ref={box}
         aria-label="Text on the canvas"
+        data-keep-typed=""
         value={draft}
         maxLength={MAX_TEXT}
         spellCheck={false}

@@ -79,12 +79,17 @@ class Settings:
     # Which copies are made: the database's (pg_dump) and the media files'.
     backup_database: bool = True
     backup_files: bool = True
+    # Seconds after the start before the first look at the backups (backup.FIRST_WAIT): the first pages go first.
+    backup_first_wait: float = 60
     # A weekly test that the newest database copy restores: it is loaded into a scratch database made with this account
     # (one that may CREATE DATABASE, on the same server) and its rows counted. Empty = the test does not run.
     restore_test_url: str = ""
     # How many days of the agent's records are kept in the database (claude_events, agent_calls): older ones go, each
     # month, into compressed files in the backup folder (retention.py). 0 = keep everything. The audit log is never touched.
     retention_days: int = 0
+    # Recently deleted (trash.py, Task 55): how many days a deleted item, project or module can be restored before the
+    # daily pass deletes it for good.
+    trash_days: int = 30
     config_file: str = ""         # the config.json these settings were read from, so it is backed up too
     # The key the secrets kept in the database are encrypted with (vault.py), made on first start. SCENE_SECRET_KEY, when
     # set, is used instead. Keep a copy of it apart from the backups: they can't be read without it.
@@ -105,6 +110,9 @@ class Settings:
     signup_invite: str = ""
     first_account_local: bool = True   # the first account (the admin) can only be made from the machine the app runs on
     session_days: int = 30
+    # A Studio sign-in ends after this many minutes with no person at the keyboard (Task 36): no mouse, key, scroll or
+    # touch in any Studio tab; background requests don't count. 0 = never. Not the console's sign-in, nor "view as".
+    idle_minutes: int = 120
     secure_cookies: bool = False  # set true when the app is served over https
     signups_per_day: int = 3      # new accounts one visitor address may make in a day, against abuse; 0 = no limit
     # Bug reports (bug_reports.py) go to a Slack channel through a Slack app's bot token (xoxb-..., a secret: scene.env

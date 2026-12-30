@@ -6,7 +6,7 @@
 
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { ACCOUNTS } from './accounts';
-import { joinOrgOf, runSql } from './db';
+import { addGuest, joinOrgOf, runSql } from './db';
 import { project } from './seed';
 import { signIn } from './signin';
 
@@ -183,13 +183,12 @@ test("another member sees the maker's email, never their own; once the maker has
   const film = (await made.json()) as Place;
   const added = await mo.page.request.post(`/api/projects/${film.id}/members`, {
     data: {
-      people: [
-        { email: una.email, role: 'creator' },
-        { email: vic.email, role: 'viewer' },
-      ],
+      people: [{ email: una.email, role: 'creator' }],
     },
   });
   expect(((await added.json()) as { problems: unknown[] }).problems).toEqual([]);
+  // added from outside before Task 33 (part 4): a guest keeps the place; a project's Add now takes only its organization's people
+  addGuest(film.id, vic.email, 'viewer');
   for (const who of [una, vic]) {
     await open(who.page, film);
     await expect(contributorsTile(who.page)).toContainText(`Owner: ${mo.email}`);

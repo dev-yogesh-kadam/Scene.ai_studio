@@ -150,11 +150,19 @@ describe('the Site media section', () => {
     // empty
     expect(within(group('Home · Welcome wall')).getByText(/^Empty: the Welcome wall shows its built-in/)).toBeVisible();
     expect(within(group("Landing · How it works: the plan's shots")).getByText('0 of 3')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Preview the landing' })).toHaveAttribute(
+    // Task 35A: each place says where it shows, with a Preview of its page in a new tab
+    const preview = within(hero).getByRole('link', { name: 'Preview Landing · hero scenes' });
+    expect(preview).toHaveAttribute('href', 'http://studio.test:8080/');
+    expect(preview).toHaveAttribute('target', '_blank');
+    expect(within(hero).getByTestId('place-shows')).toHaveTextContent('Shows on: The landing page, at the top');
+    expect(
+      within(group('Home · Welcome wall')).getByRole('link', { name: 'Preview Home · Welcome wall' }),
+    ).toHaveAttribute('href', 'http://studio.test:8080/home');
+    expect(within(signin).getByRole('link', { name: 'Preview Sign-in and sign-up · background' })).toHaveAttribute(
       'href',
-      'http://studio.test:8080/',
+      'http://studio.test:8080/signin',
     );
-    expect(screen.getByRole('link', { name: 'Preview the landing' })).toHaveAttribute('target', '_blank');
+    expect(screen.queryByText(/Add from library/)).not.toBeInTheDocument();
   });
 
   it('saves a word when it is done being typed, once', async () => {

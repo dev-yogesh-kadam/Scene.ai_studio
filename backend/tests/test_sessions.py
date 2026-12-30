@@ -76,7 +76,7 @@ def test_a_tabs_messages_go_on_in_one_session_that_is_recorded_and_compacted(cli
 
     compacted, renamed = [], []
 
-    async def compact(s, thread, account=None):
+    async def compact(s, thread, account=None, keep=""):
         compacted.append(thread["id"])
         thread["record"]("compact", "Compacted the context (manual)", {"pre_tokens": thread["size"], "post_tokens": 30_000})
         thread["size"] = 30_000
@@ -89,6 +89,8 @@ def test_a_tabs_messages_go_on_in_one_session_that_is_recorded_and_compacted(cli
     monkeypatch.setattr(claude, "compact", compact)
     monkeypatch.setattr(claude, "rename", rename)
     film = client.post("/api/projects", json={"name": "Film"}).json()
+    # the 90 % rule alone here: Task 39B's ceiling (120,000 by default) set as high as it goes (test_task39b tests it)
+    client.app.state.db.set_setting("agent_ceiling_tokens", "1000000")
 
     def say(text, model, history):
         return client.post("/api/agent/plan", json={"instruction": text, "project_id": film["id"], "run": "tab1", "tab": "Agent 1",

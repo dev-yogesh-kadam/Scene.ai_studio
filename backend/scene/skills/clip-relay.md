@@ -1,29 +1,45 @@
 id: clip-relay
 title: Craft Continuity Chain
-version: 2
-desc: Keeps a multi-clip scene continuous by extending each previous clip
-description: Use when several clips must play as one unbroken scene and each clip should be a forward extension of the clip before it, or the user asks for "clip relay". Building block: works inside any workflow. Never triggers on its own: load only when the user or another skill explicitly calls for it.
+version: 6
+owner: Scene.ai Studio
+mark: SAI-CC-2B6R
 craft: true
-words: \b(chain continuity|clip relay|v2v continuity|carry (it )?on from (the )?(last|previous) (clip|shot)|continue (from|where) (the )?(last|previous) (clip|shot))\b
+stage: 8 Generate
+desc: Each clip of a scene continues the clip before it
+description: Use when several clips must play as one unbroken scene and the video model can take the previous clip as a reference video (Wan 3 today), or the user asks for clips that continue from each other. Each clip after the first starts exactly where the last one stopped, so movement, space and sound carry over.
 ---
-# Continuity Chain
+# Craft Continuity Chain
+Scene.ai Studio · craft skill · SAI-CC-2B6R
 
-Every clip after the first is a forward extension of the one before it. The model sees the earlier clip and starts the new one where it stopped, so motion, space and sound carry over on their own.
+The model watches the earlier clip and begins the new one at its last moment.
 
-**Studio:** Chain is offered on the video models story-to-screen's table gives it (Seedance 2.5 and Wan 3: their Reference video slot, cited as @Video1). A clip after the first is a "generate" step with the kept clip before in that slot ("uses"); `mode: extend`, `source_video` and `role: extend` are that slot. A clip before that is too long for the slot is trimmed first, as the prompter's §5 says (Seedance 2.5: its last 29 s; Wan 3: its last 15 s), with the ffmpeg tool, keeping its end; the studio refuses a step whose reference video is over the model's seconds and says so. On a model without Chain (Seedance 2.0, MiniMax H3), when the user asks for Chain anyway, the clip is a "generate" step with "after" the clip before: it starts on that clip's last frame, so motion and sound do not carry over, and faces can drift; say so once.
+## Needs
+- The clip to make: `/s2v/clips/<n>` and its number n.
+- The clip before it, as the user kept it: `/s2v/clips/<n-1>/video`.
+- The video model from `/s2v/setup` (Chain exists only where the header skill's table offers it).
 
-## First clip of a scene
-A normal generation: mode `generate`.
+## Steps
 
-## Every clip after it
-Save at `/continuity/clips/<n>` (n: the clip number the inputs give):
-- `mode`: `extend`, `direction`: forward, `source_video`: the clip before, `role: extend`.
-- `opening`: what must hold across the boundary, read off the source's final frame: each subject's posture and facing, where the props are, the space, camera position and framing, lighting, the sound, and any motion still in progress.
-- `locks`: every subject stays one continuous instance (no duplicates, no splitting), with the same face, clothing, props, layout, camera axis and ambience.
-- `end_state`: a clear final state, since the next extension starts from it.
+### 1. The first clip of a scene
+A normal generation. Write nothing here.
 
-## Between clips
-Watch the last seconds of the kept clip before writing the next `opening`; that boundary is ground truth. **Studio:** look "deep" at the clip, or film keyframes of its last seconds. Extend only from the clip the user kept.
+### 2. Every later clip of the scene
+First study the end of the kept clip before: `look` "deep" at it, or `film` keyframes of its last seconds. What you see there is the truth, not what the plan said. Then save at `/continuity/clips/<n>`:
+- `mode`: `extend`, `direction`: forward, `source_video`: the clip before.
+- `opening`: everything that must be the same across the join, read from the last frame: each person's posture and facing, where the props are, the space, where the camera is and how it frames, the light, the sound, and any movement still going on.
+- `locks`: each person and thing stays one single continuous instance (no doubles, no splitting), with the same face, clothes, props, layout, camera side and background sound.
+- `end_state`: a clear last state, because the next clip starts from it.
 
-## Changing a clip
-Each extension starts from the clip before it. Replace one and every later clip in that scene loses its starting point and needs regenerating. Tell the user before changing it.
+### 3. How the step is built
+The clip is a `generate` step with the kept clip before in the model's Reference video slot through `uses`, cited as @Video1. If that clip is longer than the slot takes, trim it first with the `ffmpeg` tool and keep its end, never its start, because the last frame is the join (Wan 3: the last 15 s, and old plus new is at most 30 s; any other model: what `workflow_info` says). Studio refuses a step whose reference video is too long.
+
+A model without a Reference video slot (Seedance and MiniMax H3 in Studio today), when the user insists on Chain: build the step with `"after"` the clip before. It then starts on that clip's last frame only. Movement and sound do not carry over and faces may drift. Say this once.
+
+### 4. If a clip is changed
+Each clip starts from the one before. When one is replaced, every later clip of that scene has lost its starting point and must be made again. Tell the user before changing it. Extend only from a clip the user kept.
+
+## Saves
+`/continuity/clips/<n>`: mode, direction, source_video, opening, locks, end_state.
+
+## Next
+The prompter for this clip. Read again from state for the next clip; nothing from this skill needs to stay in mind between clips except these steps.

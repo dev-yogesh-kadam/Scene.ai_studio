@@ -8,3 +8,10 @@ tr.clickable:focus-visible td {
 .drawer-section {
   margin-top: 6px;
 }
+
+/* A section's tabs (Task 35A): a row of its own above the tab's content */
+.console-tabs {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+}

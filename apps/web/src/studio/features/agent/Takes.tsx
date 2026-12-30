@@ -11,7 +11,7 @@ import type { AgentChat } from './chat';
 import { Fold } from './Fold';
 import { Tags } from './PlanStep';
 import { Grid } from './ResultGrid';
-import { CheckLine, ReviewNote } from './Review';
+import { ReviewNote, ShotNote } from './Review';
 import { modelName, takesOf } from './shots';
 import { Foot, Head, Keyframes, ResultMedia, RollBar, TakePick, progressOf } from './TakeParts';
 import type { Run, Step } from './types';
@@ -110,7 +110,7 @@ function ResultBlock({ chat, run, step }: { chat: AgentChat; run: Run; step: Ste
       )}
       <Keyframes chat={chat} take={step} step={step} />
       <Foot chat={chat} take={step} />
-      <CheckLine chat={chat} run={run} steps={[step]} />
+      <ShotNote chat={chat} run={run} step={step} />
       <ReviewNote step={step} />
       <RollBar chat={chat} run={run} step={step} />
       {takesOf(step)

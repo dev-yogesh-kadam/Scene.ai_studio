@@ -36,8 +36,8 @@ type Props = {
   onAgent: (text: string) => void; // open the Agent tab with these words in its box, sending nothing
 };
 
-// What "Designed motion graphics" puts in the agent's box: the brand-motion skill, for the user to say what to make.
-export const DESIGNED_MOTION = '/brand-motion ';
+// What "Designed motion graphics" puts in the agent's box: the motion-graphics skill, for the user to say what to make.
+export const DESIGNED_MOTION = '/motion-graphics ';
 
 export function QuickActions({ project, startFrom, pick, focus, onAgent }: Props) {
   const [page, setPage] = useState<Page>({ at: 'home' });
@@ -126,7 +126,7 @@ function MotionCards({
         <button
           className={s['quick-action']}
           disabled={!ready}
-          title="Opens the agent with /brand-motion in its box: say what to make, and it designs the film"
+          title="Opens the agent with /motion-graphics in its box: say what to make, and it designs the film"
           onClick={onDesigned}
         >
           <Icon name="gem" />

@@ -212,15 +212,20 @@ async def poster(video):
 
 
 def remove_result(path):
-    """Delete a finished file and what was made from it for its thumbnail: its poster and a video's keyframes. On
+    """Delete a finished file and what was made from it for its thumbnail: its poster, a video's keyframes and its
+    small preview video (previews.py, Task 48: <name>.preview.mp4, and one being made, <name>.preview.partial.mp4). On
     Windows a file ffmpeg still reads (its poster being made, a moment after it was) is tried again for two seconds:
     call it off the event loop (db.offload) from async code."""
     path = Path(path)
     _gone(path)
     posters = path.parent / ".posters"
     if posters.is_dir():
-        for made in [*posters.glob(glob.escape(path.name) + "*.jpg"), *posters.glob(glob.escape(path.name) + "*.webp")]:   # <name>.jpg, <name>.<tenth>.jpg, <name>.webp
+        for made in [*posters.glob(glob.escape(path.name) + "*.jpg"), *posters.glob(glob.escape(path.name) + "*.webp"),   # <name>.jpg, <name>.<tenth>.jpg, <name>.webp
+                     *(posters / (path.name + end) for end in PREVIEW_ENDS)]:
             _gone(made)
+
+
+PREVIEW_ENDS = (".preview.mp4", ".preview.partial.mp4")   # a video's preview beside its poster (previews.py)
 
 
 def _gone(path, tries=20):

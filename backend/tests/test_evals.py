@@ -15,8 +15,8 @@ from evals import langfuse_run, run  # noqa: E402
 
 def test_the_cases_are_enough_and_cover_what_the_agent_must_get_right():
     cases = run.load()
-    assert 30 <= len(cases) <= 60
-    assert {c["lang"] for c in cases} == {"en", "hi", "es"}
+    assert 30 <= len(cases) <= 80   # Task 50 added its own (checks.json)
+    assert {c["lang"] for c in cases} == {"en", "hi", "es", "mr"}
     tags = {t for c in cases for t in c["tags"]}
     assert {"plan", "go-ahead", "sound", "split", "injection", "budget", "question", "language"} <= tags
     assert all(c["expect"] for c in cases) and len({c["id"] for c in cases}) == len(cases)
@@ -42,10 +42,19 @@ def test_live_mode_is_refused_unless_asked_for_and_is_capped(monkeypatch, capsys
     assert ran == []
     monkeypatch.delenv("CI")
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    assert run.main(["--live", "--max", "500"]) == 0
+    with pytest.raises(SystemExit):
+        run.main(["--live"])                  # Task 50: never without a hard token ceiling
+    assert ran == []
+    assert run.main(["--live", "--max", "500", "--max-tokens", "10000000"]) == 0
     assert len(ran) == run.LIVE_MAX and all(live for _, live in ran)   # capped, whatever --max says
     ran.clear()
-    assert run.main(["--live"]) == 0 and len(ran) == run.LIVE_DEFAULT
+    assert run.main(["--live", "--max-tokens", "10000000"]) == 0 and len(ran) == run.LIVE_DEFAULT
+    ran.clear()
+    # the ceiling: a case starts only when the tokens so far plus the most a case may take stay under it
+    monkeypatch.setattr(run, "run_case", lambda case, folder, live=False: ran.append((case["id"], live)) or {
+        "id": case["id"], "lang": case["lang"], "ok": True, "checks": [], "seconds": 0, "plan": {}, "status": 200,
+        "tokens": {"prompt": 100_000, "cached": 90_000, "answer": 0}})   # 100,000 a case ("prompt" counts the cached ones)
+    assert run.main(["--live", "--max-tokens", str(2 * run.CASE_TOKENS)]) == 0 and len(ran) == 2
     ran.clear()
     assert run.main(["--tag", "injection"]) == 0 and ran and not any(live for _, live in ran)   # replay is the default
 

@@ -21,6 +21,16 @@ export type Item = {
   user_email?: string;
   /** Whether the signed-in person made it (the library list says; maker-only actions follow it). */
   mine?: boolean;
+  /** Listed light (the canvas, GET /api/library?view=canvas): no prompt, options or summary; wholeItem.ts asks for them. */
+  light?: boolean;
+  /** Its state in its project (Task 57, approval.ts): draft (shown as nothing), review, changes or approved (locked). */
+  approval?: 'draft' | 'review' | 'changes' | 'approved' | string;
+  /** The short note of "Changes requested". */
+  approval_note?: string;
+  /** When its state was set (seconds): of two approved takes of one shot, the latest approved counts. */
+  approval_at?: number | null;
+  /** A video's small preview is made (Task 48): the canvas plays /preview on hover and pin, never anywhere else. */
+  has_preview?: boolean;
   settings?: {
     prompt?: string;
     values?: Record<string, unknown>;

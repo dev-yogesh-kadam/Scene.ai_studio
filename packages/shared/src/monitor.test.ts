@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MOST, startMonitoring, type Report } from './monitor';
+import { MOST, TIMING_MOST, pageShown, startMonitoring, timing, type Report } from './monitor';
 
 describe('the browser tells the studio what went wrong', () => {
   let stop = () => {};
@@ -36,5 +36,47 @@ describe('the browser tells the studio what went wrong', () => {
     stop();
     dispatchEvent(new ErrorEvent('error', { message: 'later' }));
     expect(send).toHaveBeenCalledTimes(MOST);
+  });
+
+  it("the studio's own times go with the measured pages only, at most TIMING_MOST each, a canvas's with its size", () => {
+    const unmeasured = vi.fn();
+    stop = startMonitoring({ app: 'studio', build: '1', sample: 0, send: unmeasured });
+    timing('canvas_open', 500, 420);
+    expect(unmeasured).not.toHaveBeenCalled();
+    stop();
+    const sent: Report[] = [];
+    stop = startMonitoring({ app: 'studio', build: '1', page: () => '/canvas', sample: 1, send: (r) => sent.push(r) });
+    timing('canvas_open', 640.123, 420);
+    for (let n = 0; n < TIMING_MOST + 3; n++) timing('canvas_layout', 4);
+    timing('page_change', Number.NaN);
+    expect(sent[0]).toEqual({
+      app: 'studio',
+      kind: 'vital',
+      message: 'canvas_open',
+      value: 640.12,
+      size: 420,
+      page: '/canvas',
+      build: '1',
+    });
+    expect(sent.filter((r) => r.message === 'canvas_layout')).toHaveLength(TIMING_MOST);
+    expect(sent.some((r) => r.message === 'page_change')).toBe(false);
+    stop();
+    timing('canvas_open', 1);
+    expect(sent).toHaveLength(1 + TIMING_MOST);
+  });
+
+  it('a menu click to the page drawn is page_change; a change with no click is not timed', async () => {
+    const sent: Report[] = [];
+    stop = startMonitoring({ app: 'studio', build: '1', sample: 1, send: (r) => sent.push(r) });
+    pageShown(); // no click before it
+    const nav = document.createElement('nav');
+    const link = document.createElement('button'); // a menu item (a link would navigate jsdom away)
+    nav.appendChild(link);
+    document.body.appendChild(nav);
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    pageShown();
+    await new Promise((done) => setTimeout(done, 80));
+    expect(sent.filter((r) => r.message === 'page_change')).toHaveLength(1);
+    nav.remove();
   });
 });

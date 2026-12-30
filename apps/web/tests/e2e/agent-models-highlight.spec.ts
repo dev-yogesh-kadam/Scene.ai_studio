@@ -1,7 +1,9 @@
 // The chosen model highlighted in the Custom menu (Task 20, Part 2): on the Chat tab the row of the model in use has a
 // soft fill, its tick and its effort, whichever way it was chosen (also through "Agent selects", which says what it
-// means); a row low in the list is scrolled into the menu's view on opening; on the Image tab every ticked model is
-// highlighted. Nothing is sent to a model. Pictures go to SCENE_SHOTS_DIR.
+// means); a row low in the list is scrolled into the menu's view on opening; on the Image tab the chosen model is
+// highlighted, one at a time (Task 33: choosing another replaces it, choosing it again goes back to "Agent selects";
+// each tab with a model chosen has a dot, never a count over its icon). Nothing is sent to a model. Pictures go to
+// SCENE_SHOTS_DIR.
 
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -117,7 +119,7 @@ test.beforeEach(async ({ page }) => {
   const reset = await page.request.put('/api/agent/preferences', { data: { model: null, effort: {}, mode: null } });
   expect(reset.ok()).toBe(true);
   await page.addInitScript(() => localStorage.setItem('scene.panel.last-tab', 'agent'));
-  await page.route(/\/api\/workflows$/, (route) => route.fulfill({ json: CATALOG }));
+  await page.route(/\/api\/workflows(\?.*)?$/, (route) => route.fulfill({ json: CATALOG }));
 });
 
 test('Chat tab: the model in use is highlighted with its effort, also low in the list and after "Agent selects"', async ({
@@ -214,7 +216,7 @@ for (const [size, viewport] of Object.entries({
   wide: { width: 1366, height: 768 },
   phone: { width: 390, height: 844 },
 })) {
-  test(`Image tab at ${size} width: "Agent selects" highlighted with nothing ticked, then both ticked models; "Let the agent choose" in sight`, async ({
+  test(`Image tab at ${size} width: "Agent selects" highlighted with nothing chosen, then one model at a time; "Let the agent choose" in sight`, async ({
     page,
   }) => {
     const problems = watch(page);
@@ -227,26 +229,31 @@ for (const [size, viewport] of Object.entries({
     await expect(auto).toHaveAttribute('aria-checked', 'true');
     await highlighted(auto);
 
-    await menu.getByRole('menuitemcheckbox', { name: /Flux/ }).click();
-    await menu.getByRole('menuitemcheckbox', { name: /Ideogram/ }).click();
+    // Changed on purpose in Task 33: one model at a time. Ideogram replaces Flux.
+    await menu.getByRole('menuitemradio', { name: /Flux/ }).click();
+    await menu.getByRole('menuitemradio', { name: /Ideogram/ }).click();
     await expect(auto).toHaveAttribute('aria-checked', 'false');
-    const ticked = menu.locator('[role="menuitemcheckbox"][aria-checked="true"]');
-    await expect(ticked).toHaveCount(2);
-    for (const row of await ticked.all()) await highlighted(row);
-    // an unticked row has no fill of its own
-    const plain = menu.getByRole('menuitemcheckbox', { name: /Seedream/ });
+    const ticked = menu.locator('[class*="pin-list"] [role="menuitemradio"][aria-checked="true"]');
+    await expect(ticked).toHaveCount(1);
+    await expect(ticked).toContainText('Ideogram');
+    await highlighted(ticked);
+    await expect(menu.getByRole('tab', { name: 'Image, Ideogram 3 chosen' })).toBeVisible();
+    // an unchosen row has no fill of its own
+    const plain = menu.getByRole('menuitemradio', { name: /Seedream/ });
     await expect(plain).toHaveAttribute('aria-checked', 'false');
     expect(await plain.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
     await page.mouse.move(5, 5);
     await clearInSight(page, menu);
-    if (size === 'wide') await page.screenshot({ path: join(SHOTS, 'models-image-two.png') });
-    else await page.screenshot({ path: join(SHOTS, 'models-image-two-phone.png') });
+    if (size === 'wide') await page.screenshot({ path: join(SHOTS, 'models-image-one.png') });
+    else await page.screenshot({ path: join(SHOTS, 'models-image-one-phone.png') });
 
-    // reopened: the ticked rows are scrolled to, and the button is still in sight; it clears the ticks
+    // reopened: the chosen row is scrolled to, and the button is still in sight; it clears the choices
     await page.keyboard.press('Escape');
     const again = await openCustom(page);
-    await again.getByRole('tab', { name: 'Image' }).click();
-    await expect(again.locator('[role="menuitemcheckbox"][aria-checked="true"]')).toHaveCount(2);
+    await again.getByRole('tab', { name: /^Image/ }).click();
+    await expect(again.locator('[class*="pin-list"] [role="menuitemradio"][aria-checked="true"]')).toContainText(
+      'Ideogram',
+    );
     await clearInSight(page, again);
     await again.getByRole('button', { name: 'Let the agent choose every model' }).click();
     await expect(page.getByRole('menu')).toHaveCount(0);

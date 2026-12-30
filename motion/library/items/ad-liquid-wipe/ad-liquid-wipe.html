@@ -1,0 +1,136 @@
+<!doctype html>
+<!--
+  Liquid Wipe (the studio's own ad piece, Task 61): the "to" shot is revealed behind a wavy, liquid edge that rises
+  (or crosses) the frame; the wave's shape changes as it moves. A second edge a little ahead, in the accent colour,
+  gives the liquid a lip. It ends with "to" fully shown and still.
+
+  How: the edge is precomputed in JS as polygons with a fixed sine-sum formula (64 edge points, the same count in every
+  polygon), one per step; the timeline tweens the clip-path string from each polygon to the next in short tweens (GSAP
+  interpolates the numbers). The steps are spaced on a sine in-out curve, so the travel eases in and out.
+  Slots: "from" and "to" (each a picture or a clip of the film, full bleed; the defaults are two plain grounds in
+  different hues with a horizon line, so a still mid-move shows both). A "to" clip plays from the mount's start.
+  Timing: IN = at + seconds, then a still HOLD on "to"; a mount shorter than IN shrinks the move to fit. Seek-safe.
+  Mount contract: #root fills the host box (container-type: size), sizes in cq units; timeline "ad-liquid-wipe".
+-->
+<html
+  lang="en"
+  data-composition-id="ad-liquid-wipe"
+  data-composition-duration="2.5"
+  data-composition-variables='[
+    {"id":"direction","type":"enum","label":"Which way the liquid moves","default":"up","options":["up","left","right"]},
+    {"id":"accent","type":"color","label":"Colour of the lip","default":"#f4efe4"},
+    {"id":"lip","type":"boolean","label":"Lip of colour ahead of the edge","default":true},
+    {"id":"waves","type":"number","label":"Waves across the edge (2 to 6)","default":3,"min":2,"max":6},
+    {"id":"at","type":"number","label":"When the wipe starts (s)","default":0.3,"min":0,"max":3},
+    {"id":"seconds","type":"number","label":"How long the wipe takes (s)","default":1.2,"min":0.5,"max":2.5}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Liquid Wipe</title>
+  </head>
+  <body>
+    <template>
+      <div id="root" data-composition-id="ad-liquid-wipe" data-duration="2.5" data-fps="30">
+        <style>
+          #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
+            --alw-accent: #f4efe4; background: #17191c; }
+          #root *, #root *::before, #root *::after { box-sizing: border-box; }
+          .alw-layer, .alw-slot { position: absolute; inset: 0; }
+          .alw-slot > img, .alw-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .alw-def-from { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 63%, #6e3a2a 63.2% 100%),
+              linear-gradient(180deg, #c8643f 0%, #f0b08a 63%); }
+          .alw-def-to { position: absolute; inset: 0;
+            background:
+              linear-gradient(180deg, transparent 0 57%, #173f44 57.2% 100%),
+              linear-gradient(180deg, #2a6f73 0%, #8fc7bf 57%); }
+          .alw-lip { background: var(--alw-accent); }
+        </style>
+        <div class="alw-layer alw-from">
+          <div class="alw-slot" data-slot="from">
+            <div class="alw-def-from"></div>
+          </div>
+        </div>
+        <div class="alw-layer alw-lip"></div>
+        <div class="alw-layer alw-to">
+          <div class="alw-slot" data-slot="to">
+            <div class="alw-def-to"></div>
+          </div>
+        </div>
+        <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+        <script>
+          (function () {
+            "use strict";
+            var ID = "ad-liquid-wipe";
+            var root = document.getElementById("root");
+            var V = window.__hyperframes && window.__hyperframes.getVariables ? window.__hyperframes.getVariables() : {};
+            function num(v, d, lo, hi) { var n = Number(v); n = isFinite(n) && v !== "" && v !== null && v !== undefined ? n : d; return Math.max(lo, Math.min(hi, n)); }
+            function colour(v, d) { v = String(v == null ? "" : v).trim(); return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : d; }
+            var dir = ["up", "left", "right"].indexOf(V.direction) >= 0 ? V.direction : "up";
+            var showLip = !(V.lip === false || V.lip === "false");
+            var waves = num(V.waves, 3, 2, 6);
+            var at = num(V.at, 0.3, 0, 3);
+            var S = num(V.seconds, 1.2, 0.5, 2.5);
+            root.style.setProperty("--alw-accent", colour(V.accent, "#f4efe4"));
+
+            var N = 64;          // edge points: the same in every polygon
+            var K = 14;          // steps (polygons - 1)
+            var AMP = 5;         // wave height, % of the travel axis
+            var LIP = 3.2;       // how far the lip runs ahead, %
+            var TAU = Math.PI * 2;
+            function wave(u, ph) {   // fixed sine sum in -1..1
+              return 0.62 * Math.sin(TAU * waves * u + ph * 2.1) + 0.38 * Math.sin(TAU * waves * 1.73 * u - ph * 3.3 + 1.3);
+            }
+            function f2(n) { return (Math.round(n * 100) / 100).toFixed(2); }
+            // d = how far the edge has come from its start side (%); the region behind it is revealed
+            function polygon(c, amp, ph) {
+              var pts = [], i, u, d;
+              for (i = 0; i < N; i++) {
+                u = i / (N - 1);
+                d = c + amp * wave(u, ph);
+                if (dir === "up") pts.push(f2(u * 100) + "% " + f2(100 - d) + "%");
+                else if (dir === "right") pts.push(f2(d) + "% " + f2(u * 100) + "%");
+                else pts.push(f2(100 - d) + "% " + f2(u * 100) + "%");
+              }
+              if (dir === "up") pts.push("100.00% 100.00%", "0.00% 100.00%");
+              else if (dir === "right") pts.push("0.00% 100.00%", "0.00% 0.00%");
+              else pts.push("100.00% 100.00%", "100.00% 0.00%");
+              return "polygon(" + pts.join(", ") + ")";
+            }
+            var start = -(AMP + 1 + LIP), end = 100 + AMP + 1;
+            var toP = [], lipP = [];
+            for (var j = 0; j <= K; j++) {
+              var q = j / K;
+              var e = 0.5 - 0.5 * Math.cos(Math.PI * q);              // sine in-out spacing of the steps
+              var c = start + e * (end - start);
+              var amp = AMP * (0.4 + 0.6 * Math.sin(Math.PI * q));    // the wave swells mid-way, calms at the ends
+              toP.push(polygon(c, amp, q * 2.4));
+              lipP.push(polygon(c + LIP, amp, q * 2.4 + 0.35));
+            }
+
+            var toLayer = root.querySelector(".alw-to");
+            var lipLayer = root.querySelector(".alw-lip");
+            if (!showLip) lipLayer.style.display = "none";
+
+            var D = Math.max(0.5, parseFloat(root.getAttribute("data-duration")) || 2.5);
+            var IN = at + S;
+            var k = D < IN ? D / IN : 1;   // a short mount: the whole move shrinks to fit, never cut
+            var AT = at * k, L = S * k, END = IN * k, dt = L / K;
+
+            var tl = gsap.timeline({ paused: true });
+            for (var s = 0; s < K; s++) {
+              // each step is short and even in time; the easing lives in the spacing of the polygons
+              tl.fromTo(toLayer, { clipPath: toP[s] }, { clipPath: toP[s + 1], duration: dt, ease: "none", immediateRender: s === 0 }, AT + s * dt);
+              if (showLip) tl.fromTo(lipLayer, { clipPath: lipP[s] }, { clipPath: lipP[s + 1], duration: dt, ease: "none", immediateRender: s === 0 }, AT + s * dt);
+            }
+            if (D > END) tl.to({}, { duration: D - END }, END);   // HOLD: still on the to shot
+            window.__timelines = window.__timelines || {};
+            window.__timelines[ID] = tl;
+          })();
+        </script>
+      </div>
+    </template>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 """Task 21 Part 7: export choices (exports.py), small changes without a rebuild and the film made again one scene at a
 time (retouch.py), and their security: no extra option, path, link or another person's file gets through."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
 import asyncio
 import json
 import shutil
@@ -476,7 +477,7 @@ def test_1_page_write_and_a_deleted_module_forget_the_history(client):
     scripted_tool(client, "page_change", {"project": "launch", "changes": [{"op": "text", "find": "Order now", "to": "Buy"}]}, module)
     history = retouch.history_root(client.app.state.assets_dir.parent, me["id"], module)
     assert (history / "launch").is_dir()
-    assert client.delete("/api/projects/{}".format(module)).status_code == 200
+    assert delete_for_good(client, module).status_code == 200
     assert not history.exists()
 
 

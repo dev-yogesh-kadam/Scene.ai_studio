@@ -77,7 +77,7 @@ def manager(voices, before=""):
     router.run = run
     router.adapter = lambda provider: None
     return SimpleNamespace(router=router, _voice_before=lambda job, wf: before, _who=lambda job: {},
-                           notify=lambda user_id: None, _provider_files=files)
+                           notify=lambda user_id, **why: None, _provider_files=files)   # why: Task 47
 
 
 def sent(m, values):

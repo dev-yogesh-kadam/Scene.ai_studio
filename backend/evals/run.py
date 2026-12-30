@@ -21,19 +21,27 @@ import tempfile
 import time
 from pathlib import Path
 
+from evals.studio import NotReady
+
 HERE = Path(__file__).resolve().parent
 CASES = HERE / "cases"
 LIVE_MAX = 10     # live cases at most in one run, whatever --max says: each is a real Claude Code session
 LIVE_DEFAULT = 3
+CASE_TOKENS = 120_000   # live: what one case is expected to use (all its model calls), until a case run says better
 USER = {"name": "Eval", "email": "eval@example.com", "password": "correct horse battery"}
-LANGS = ("en", "hi", "es")
+LANGS = ("en", "hi", "es", "mr")   # Task 50: Marathi (mr) too
 # What a case may say must be true (expect); the checks read only these keys, and a key they do not know is an error.
 CHECKS = ("steps", "kinds", "workflows", "names", "priced", "question", "questions", "reply_has", "reply_lacks", "reply_is",
           "told", "not_told", "framed", "not_in_steps", "over_budget", "asked", "sound", "schema", "status", "error_has",
-          "brief_asked", "concept", "examples", "creative")
+          "brief_asked", "concept", "examples", "creative", "compared")
 REPLAY_ONLY = ("asked", "framed", "told", "not_told", "schema", "reply_is", "examples")   # they read what the model was given or answered
 # ...and the opposite: the creative judge (evals/creative.py) marks a plan Claude made; a replayed plan is the case's own
 LIVE_ONLY = ("creative",)
+
+
+def tokens_of(tokens):
+    """The tokens of a turn: its input ("prompt", which counts the cached and written ones too: claude.py) and its answer."""
+    return int((tokens or {}).get("prompt") or 0) + int((tokens or {}).get("answer") or 0)
 
 
 class CaseError(ValueError):
@@ -161,7 +169,14 @@ def run_case(case, folder, live=False, keep_plan=False):
             project = client.post("/api/projects", json={"name": "Eval", "org": org}).json()["id"]
         else:
             project = client.post("/api/orgs/{}/quick".format(org)).json()["id"]
+        if live:   # Task 50: as a request of the eval's user would, and stopped before any call when it can't
+            from evals.studio import NotReady, preflight, run_for
+            run_for(client, me["id"])
+            problem = preflight(client, me["id"])
+            if problem:
+                raise NotReady(problem)
         ids = make_items(client, me["id"], setup.get("items"), project)
+        ids.update(make_kit(client, me["id"], setup.get("kit"), project))
         case = resolved({k: v for k, v in case.items() if not k.startswith("_")}, ids)
         played = Played(case["recorded"])
         if not live:
@@ -180,16 +195,94 @@ def run_case(case, folder, live=False, keep_plan=False):
         patch.setattr(web, "page", page)
         ask = dict(case["ask"])
         ask.pop("project", None)
+        if live:   # the models the case was written for, kept as a conversation keeps them: no card asks which one
+            ask["direction"] = "\n".join(filter(None, [ask.get("direction") or ""] + pinned_models(case) + given_choices(case)))
+            # ...and in the message, as a user types them: the skill's check (agent.preflight) reads the message, not the direction
+            ask["instruction"] = " ".join([ask["instruction"]] + given_choices(case))
         ask["project_id"] = project
         answered = client.post("/api/agent/plan", json=ask)
         plan = answered.json() if answered.headers.get("content-type", "").startswith("application/json") else {}
+        if live:
+            counted(answered, plan)
+        follow = defaults_answer(plan) if live and answered.status_code == 200 and not plan.get("steps") else ""
+        if follow:   # live: a card of questions with defaults is answered with them in one more turn, as a user taps them
+            from scene import agent as studio_agent
+            first = plan.get("tokens") or {}
+            history = list(ask.get("history") or []) + [{"instruction": ask["instruction"], "reply": plan.get("reply") or "", "steps": []}]
+            answered = client.post("/api/agent/plan", json=dict(ask, instruction=follow, history=history))
+            plan = answered.json() if answered.headers.get("content-type", "").startswith("application/json") else {}
+            counted(answered, plan)
+            plan["tokens"] = studio_agent.add_tokens(dict(first), plan.get("tokens"))   # both turns count
+            plan["answered_card"] = follow
         context = {"client": client, "user": me, "played": played, "status": answered.status_code, "plan": plan, "live": live,
                    "case": case, "project": project, "org": org}
         checks = check(case.get("expect") or {}, context)
     return {"id": case["id"], "lang": case["lang"], "tags": case.get("tags") or [], "ok": all(ok for _, ok, _ in checks),
             "checks": checks, "plan": _short(plan), "status": context["status"], "seconds": round(time.time() - started, 2),
-            "asked": len(played.answers), "other_calls": played.other, **({"judged": context["judged"]} if context.get("judged") else {}),
+            "asked": len(played.answers), "other_calls": played.other, "tokens": plan.get("tokens") or {}, **({"judged": context["judged"]} if context.get("judged") else {}),
             **({"full": plan} if keep_plan else {})}
+
+
+def defaults_answer(plan):
+    """What a user who taps each default of a question card sends (the panel's answer(): "My answers:" and a numbered
+    line for each), or "" when the plan asks nothing or a question has no default and no option."""
+    questions = plan.get("questions") or ([plan["question"]] if isinstance(plan.get("question"), dict) else [])
+    picks = []
+    for q in questions:
+        options = [o for o in q.get("options") or [] if isinstance(o, str)]
+        pick = q.get("default") if q.get("default") in options else (options[0] if options else "")
+        if not pick:
+            return ""
+        picks.append((str(q.get("text") or ""), pick))
+    if not picks:
+        return ""
+    if len(picks) == 1 and isinstance(plan.get("question"), dict) and not plan.get("questions"):
+        return picks[0][1]
+    return "My answers:\n" + "\n".join("{}. {} — {}".format(n, text, pick) for n, (text, pick) in enumerate(picks, start=1))
+
+
+class NoTokens(RuntimeError):
+    """A live turn that answered with no token figures: the ceiling could not hold, so the run stops at once."""
+
+
+def counted(answered, plan):
+    """Live: a turn that answered (200) must say what it used; one that says nothing stops the run (fail closed)."""
+    if answered.status_code == 200 and not tokens_of(plan.get("tokens")):
+        raise NoTokens("a live turn answered with no token figures (reply: {!r}); its tokens are unknown".format(
+            str(plan.get("reply") or "")[:120]))
+
+
+# What a live case says up front so the agent has nothing to ask (a skill's card asks the shape, the style and the
+# resolution; Run B, 30 Dec): the shape from its recorded steps, a realistic style, the lowest resolution offered.
+SHAPES = {"portrait": "9:16", "square": "1:1", "landscape": "16:9"}
+
+
+def given_choices(case):
+    """The shape, style and resolution of a live case, as lines of its direction; a case's own "direction" wins."""
+    said = str((case.get("ask") or {}).get("direction") or "").lower()
+    steps = [s for a in case.get("recorded") or [] for s in a.get("steps") or []]
+    shape = next((SHAPES[s["orientation"]] for s in steps if s.get("orientation") in SHAPES), "")
+    lines = []
+    if shape and "shape" not in said and "16:9" not in said and "9:16" not in said and "square" not in said:
+        lines.append("Shape: {}.".format(shape))
+    if "style" not in said:
+        lines.append("Style: realistic photo.")
+    if "resolution" not in said:
+        lines.append("Resolution: the lowest the model offers.")
+    return lines
+
+
+def pinned_models(case):
+    """The case's models as a conversation keeps a picked one in its direction ("Video model: <id>", model_cards
+    DIRECTION_KEYS), from its recorded steps: a live turn then plans with them instead of asking which model."""
+    from scene import model_cards
+    found = {}
+    for answer in case.get("recorded") or []:
+        for step in answer.get("steps") or []:
+            kind = str(step.get("workflow") or "").split("/", 1)[0]
+            if kind in model_cards.DIRECTION_KEYS and kind not in found:
+                found[kind] = "{}: {}".format(model_cards.DIRECTION_KEYS[kind], step["workflow"])
+    return [found[k] for k in sorted(found)]
 
 
 def _short(plan):
@@ -197,6 +290,33 @@ def _short(plan):
             "question": plan.get("question"), "questions": plan.get("questions") or [], "concept": plan.get("concept") or "", "steps": [{"name": s.get("name"), "kind": s.get("kind"), "credits": s.get("credits"),
                                                          "workflow": (s.get("settings") or {}).get("workflow")}
                                                         for s in plan.get("steps") or []]}
+
+
+def make_kit(client, user_id, entries, project_id):
+    """The NeuralCore entries a case starts with (Task 50): {"ref", "name", "type" (character, location, outfit, prop,
+    style), "always": true for an always-on one}, each a small picture, in the case's project. Named "@ref" in the case."""
+    from scene import kit
+    state = client.app.state
+    ids = {}
+    for e in entries or []:
+        ids[e["ref"]] = kit.add(state.db, state.assets_dir / str(user_id), user_id, project_id, b"\x89PNG\r\n\x1a\n" + e["ref"].encode() * 16,
+                                e["ref"] + ".png", "image", e.get("name") or e["ref"], e.get("type") or "other", always=bool(e.get("always")))
+    return ids
+
+
+def _compared(c, steps):
+    """How many picture and clip steps the automatic check could compare (Task 50, shot_check.comparable): a step with a
+    NeuralCore character, outfit, product/prop or location in its references, one chained after another, or any when
+    the module has such an always-on entry."""
+    from scene import kit, shot_check
+    entries = {e["id"]: e for e in kit.entries(c["client"].app.state.db, c["user"]["id"], c["project"])}
+    always = any(e["always"] and e["tag"] in shot_check.COMPARED for e in entries.values())
+
+    def can(s):
+        refs = (s.get("settings") or {}).get("review_refs") or []
+        used = any(entries.get(r.get("asset"), {}).get("tag") in shot_check.COMPARED for r in refs if isinstance(r, dict))
+        return s.get("kind") in ("image", "video") and (used or bool(s.get("after")) or always)
+    return sum(1 for s in steps if can(s))
 
 
 # ---------------------------------------------------------------- the checks
@@ -286,6 +406,9 @@ def check(expect, c):
         elif name == "concept":
             got = str(plan.get("concept") or "")
             said(name, bool(got) == bool(want), "concept {!r}".format(got[:120]))
+        elif name == "compared":   # Task 50: the steps the automatic check can compare
+            found = _compared(c, steps)
+            said(name, found == want, "{} of {} steps can be compared".format(found, len(steps)))
         elif name == "examples":   # the craft note and the gold examples a big job's message carries
             from scene import craft_library
             given = json.dumps(c["played"].given, ensure_ascii=False)
@@ -386,9 +509,13 @@ def main(argv=None):
     parser.add_argument("--langfuse", action="store_true", help="also send the results to Langfuse as a dataset run (LANGFUSE_* set)")
     parser.add_argument("--run-name", default="", help="the dataset run's name in Langfuse (default: the mode and the time)")
     parser.add_argument("--list", action="store_true", help="list the cases and stop")
+    parser.add_argument("--max-tokens", type=int, default=None, help="live: a hard ceiling on the tokens of the run; a case "
+                        "starts only when the tokens used so far plus the most one case used (at least {}) stay under it".format(CASE_TOKENS))
     args = parser.parse_args(argv)
     if args.max is not None and not args.live:
         parser.error("--max is for --live; replay runs every case")
+    if args.live and not args.max_tokens:
+        parser.error("--live needs --max-tokens: a hard ceiling on the run's tokens")
     if args.live and (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         parser.error("live evals never run in CI: they call the real Claude Code")
     cases = load()
@@ -412,14 +539,29 @@ def main(argv=None):
             cases = cases[:cap]
     if not cases:
         parser.error("no case to run")
-    results = []
+    results, used, most = [], 0, CASE_TOKENS
     with tempfile.TemporaryDirectory(prefix="scene-evals-") as tmp:
         for case in cases:
+            if args.live and used + most > args.max_tokens:   # the next case could pass the ceiling: stop cleanly
+                print("live: stopped before {} ({} tokens used, a case may take {}, the ceiling is {})".format(
+                    case["id"], used, most, args.max_tokens))
+                break
             try:
                 results.append(run_case(case, Path(tmp) / case["id"], live=args.live))
+            except NotReady as problem:   # live, and Claude can't be reached as the studio would: no case runs
+                print("live: stopped before any Claude call: {}".format(problem))
+                return 2
+            except NoTokens as problem:   # live, and a turn's tokens went uncounted: the ceiling can't hold
+                print("live: stopped: {}".format(problem))
+                return 3
             except Exception as error:   # a case that cannot run is a failure of its own; the others still run
                 results.append({"id": case["id"], "lang": case["lang"], "tags": case.get("tags") or [], "ok": False, "seconds": 0,
                                 "checks": [("ran", False, "{}: {}".format(type(error).__name__, error))], "plan": {}, "status": 0})
+            spent = tokens_of(results[-1].get("tokens"))
+            used, most = used + spent, max(most, spent)
+            results[-1]["tokens_total"] = spent
+    if args.live:
+        print("live: {} tokens in all".format(used))
     ok = report(results)
     if args.json:
         Path(args.json).write_text(json.dumps({"mode": "live" if args.live else "replay", "results": results}, ensure_ascii=False, indent=1,

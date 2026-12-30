@@ -31,12 +31,15 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+.library-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   align-content: start;
 }
 .library-tile {
+  width: 100%;
   display: grid;
   gap: 4px;
   padding: 6px;

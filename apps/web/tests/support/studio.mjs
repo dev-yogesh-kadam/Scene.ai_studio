@@ -1,7 +1,12 @@
 // Starts a studio of its own for the smoke and end-to-end tests: this working tree's backend, with a throwaway
 // PostgreSQL database of its own (scripts/testdb.py makes it beside SCENE_TEST_DATABASE_URL's; stop() drops it), a
-// folder of its own and ports of its own. It has no model provider (none is set up for the tests now); never a real
-// provider, never anyone's real data.
+// folder of its own and ports of its own. Never a real provider, never anyone's real data.
+//
+// `fake` (Task 44): the studio is started by backend/tests/fake_studio.py instead of `python -m scene`: the same
+// studio, with the tests' fake model provider (backend/tests/fake_models.py, studio_models.py's models: pictures,
+// videos, sounds) added in-process. It refuses any database scripts/testdb.py did not make. `fake` is the fake's
+// control (seconds, fail_share, silent, lose_share, prices: see fake_studio.py); `studio.control({...})` changes it
+// while the studio runs. Without `fake` the studio has no model provider.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -20,9 +25,17 @@ export const PORT_BASE = Number(process.env.SCENE_TEST_PORT_BASE || 8100);
 
 /**
  * Start the studio. Resolves when it answers. `stop()` ends it.
- * @param {{port?: number, consolePort?: number, dir?: string}} options
+ * @param {{port?: number, consolePort?: number, dir?: string, config?: object, fake?: object | boolean}} options
+ *   `config`: settings of this test's own on top (a short idle_minutes, idle-signout.spec.ts). `fake`: start it with
+ *   the tests' fake model provider (true, or its control values).
  */
-export async function startStudio({ port = PORT_BASE + 81, consolePort = PORT_BASE + 90, dir } = {}) {
+export async function startStudio({
+  port = PORT_BASE + 81,
+  consolePort = PORT_BASE + 90,
+  dir,
+  config: extra = {},
+  fake = false,
+} = {}) {
   const home = dir || mkdtempSync(join(tmpdir(), 'scene-smoke-'));
   const database = testDatabase('create');
   mkdirSync(home, { recursive: true });
@@ -58,6 +71,7 @@ export async function startStudio({ port = PORT_BASE + 81, consolePort = PORT_BA
         agent_model: 'claude-opus-5-5',
         // a build of its own (E2E_WEB_DIST), so a test run never builds into the folder the live studio serves
         ...(process.env.E2E_WEB_DIST ? { web_dist_dir: process.env.E2E_WEB_DIST } : {}),
+        ...extra,
       },
       null,
       2,
@@ -67,7 +81,11 @@ export async function startStudio({ port = PORT_BASE + 81, consolePort = PORT_BA
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SCENE_')));
   env.SCENE_CONFIG = config;
   env.PYTHONUNBUFFERED = '1';
-  const server = spawn(PYTHON, ['-m', 'scene'], { cwd: join(REPO, 'backend'), env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const controlFile = join(home, 'fake-control.json');
+  const control = (values) => writeFileSync(controlFile, JSON.stringify(values || {}));
+  if (fake) control(fake === true ? {} : fake);
+  const args = fake ? [join('tests', 'fake_studio.py'), '--control', controlFile] : ['-m', 'scene'];
+  const server = spawn(PYTHON, args, { cwd: join(REPO, 'backend'), env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   server.stdout.on('data', (d) => (log += d));
   server.stderr.on('data', (d) => (log += d));
@@ -102,6 +120,8 @@ export async function startStudio({ port = PORT_BASE + 81, consolePort = PORT_BA
     database,
     log: () => log,
     stop,
+    /** The fake provider's control, replaced whole (fake studios only). */
+    control,
   };
 }
 

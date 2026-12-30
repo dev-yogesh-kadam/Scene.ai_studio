@@ -385,6 +385,8 @@ async def menu_of(state, project, pinned, step, user_id=None, prices=False):
     history = await offload(_history, state) if prices else None   # the past jobs every estimate reads: read once
 
     async def one(entry):
+        if entry.get("locked"):   # Task 34: a paid model this organization can't use now: shown locked, never built or priced
+            return {"locked": entry["locked"]}
         if entry["id"] == current:
             return {"credits": step.get("credits")} if prices else {}
         async with gate:

@@ -1,6 +1,7 @@
 """Canvas placement (placement.py): numbered shots, boards made by name on first use, stacks of re-renders on a board;
 and the resolutions an admin switches off for a kind or a workflow (credits.allowed_resolutions, fit_resolution)."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
 import asyncio
 import json
 
@@ -150,7 +151,7 @@ def test_placement_is_the_project_owners_and_goes_with_the_project(client, tmp_p
     assert client.get("/api/library/placement?project=999").status_code == 404
     row = client.app.state.db.one("SELECT user_id FROM boards WHERE kind = 'placement' AND project_id = ?", (film,))
     assert row["user_id"] == me["id"]
-    client.delete("/api/projects/%d" % film)
+    delete_for_good(client, film)
     assert client.app.state.db.one("SELECT 1 FROM boards WHERE kind = 'placement' AND project_id = ?", (film,)) is None
 
 

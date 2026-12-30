@@ -53,7 +53,9 @@ function movedFrames(was: Map<Key, Where>, mine: Layout) {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function mergeLayouts(base: Layout, mine: Layout, theirs: Layout): Layout {
+/** `renumberTheirs`: of two different new rows with one number, theirs gets a new number and mine keeps it (a copy
+ *  put back as `theirs`, the board everyone sees as `mine`: putBackLayout). */
+export function mergeLayouts(base: Layout, mine: Layout, theirs: Layout, { renumberTheirs = false } = {}): Layout {
   const was = places(base);
   const now = places(mine);
   const baseRows = new Map(base.rows.map((r) => [r.id, r]));
@@ -65,12 +67,17 @@ export function mergeLayouts(base: Layout, mine: Layout, theirs: Layout): Layout
   // same new row made on both pages (the same number and name, frames in common: both placed the same result) is one.
   let top = Math.max(0, theirs.count, mine.count, ...rows.map((r) => r.id), ...mine.rows.map((r) => r.id));
   const renumbered = new Map<number, number>();
+  let grew = false;
   for (const r of mine.rows) {
     if (baseRows.has(r.id) || !theirIds.has(r.id)) continue;
     const their = rows.find((x) => x.id === r.id)!;
     const shared =
       their.name === r.name && (r.keys.some((k) => their.keys.includes(k)) || !r.keys.length || !their.keys.length);
-    if (!shared) renumbered.set(r.id, ++top);
+    if (!shared) {
+      grew = true;
+      if (renumberTheirs) their.id = ++top;
+      else renumbered.set(r.id, ++top);
+    }
   }
   const idOf = (id: number) => renumbered.get(id) ?? id;
 
@@ -126,7 +133,12 @@ export function mergeLayouts(base: Layout, mine: Layout, theirs: Layout): Layout
     else picks[key] = mine.picks[key];
   }
 
-  return { rows, count: Math.max(theirs.count, mine.count, renumbered.size ? top : 0), picks };
+  return { rows, count: Math.max(theirs.count, mine.count, grew ? top : 0), picks };
 }
 
 export const sameLayout = (a: Layout, b: Layout) => same(a, b);
+
+/** A layout kept in this browser put back on the board (reliableSave's putBack): the board's newer changes win, and of
+ *  two new shots with one number, the board's keeps it (others see it already) and the copy's gets a new one. */
+export const putBackLayout = (copyBase: Layout, board: Layout, copyNow: Layout) =>
+  mergeLayouts(copyBase, board, copyNow, { renumberTheirs: true });

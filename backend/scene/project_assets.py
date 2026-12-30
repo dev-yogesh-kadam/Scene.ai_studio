@@ -26,7 +26,8 @@ from .db import as_everyone
 
 KIND = "assets"
 NAME = "Assets"
-MODULES_ONLY = "kind = 'module'"   # the rows of `projects` that are modules (a project's own canvas, Module 1, too)
+# the rows of `projects` that are modules (a project's own canvas, Module 1, too), not one in Recently deleted (trash.py)
+MODULES_ONLY = "(kind = 'module' AND deleted IS NULL)"
 
 VIDEO_HERE = ("Videos are made in a module. Assets keeps characters, places, props, voices and scripts: "
               "open a module of this project to make a video.")
@@ -49,7 +50,8 @@ GROUPS = (("character", "Characters"), ("background", "Locations"), ("prop", "Pr
 
 def modules_only(alias=""):
     """MODULES_ONLY for a table named `alias` in a query ("m" -> "m.kind = 'module'")."""
-    return (alias + "." if alias else "") + MODULES_ONLY
+    a = alias + "." if alias else ""
+    return "({0}kind = 'module' AND {0}deleted IS NULL)".format(a)
 
 
 def kind_of(db, project_id):
@@ -134,7 +136,7 @@ def step_problem(step):
     """Why a step of the agent's plan may not be made in Assets, or None: no shots, clips, cuts, motion or films."""
     if not isinstance(step, dict):
         return VIDEO_HERE
-    if any(step.get(key) for key in ("assemble", "motion", "edit", "sound", "shot", "film")):
+    if any(step.get(key) for key in ("assemble", "motion", "edit", "sound", "shot", "film", "page")):
         return VIDEO_HERE
     if str(step.get("kind") or "") in ("video", "motion", "upscaler", "edit"):
         return VIDEO_HERE
@@ -154,7 +156,7 @@ def _lane_kind(workflow):
 
 
 # The agent's planned tools that make or cut a video (agent.py: EDIT_TOOLS, MOTION_TOOLS, ASSEMBLE_TOOL, SOUND_TOOL).
-VIDEO_PLAN_TOOLS = ("trim", "split", "join", "motion", "overlay", "assemble", "sound")
+VIDEO_PLAN_TOOLS = ("trim", "split", "join", "motion", "overlay", "assemble", "sound", "page")   # "page": Task 59
 
 
 def tool_problem(proposed):

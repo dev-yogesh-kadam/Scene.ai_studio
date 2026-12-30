@@ -26,6 +26,8 @@ type Listed = {
   email: string;
   name: string;
   files: number;
+  /** Task 33: offered by the agent in a chat and sent with the person's click */
+  agent?: boolean;
 };
 export type BugReports = {
   connected: boolean;
@@ -116,6 +118,7 @@ export function BugReportsCard({ b }: { b: BugReports }) {
           r.email,
           <span key="t" className={s.title}>
             {r.title}
+            {r.agent && <span className={css('pill')}> Reported with the agent</span>}
           </span>,
           r.type,
           ago(r.created),
@@ -151,6 +154,7 @@ async function openReport(id: number, maySend: boolean, refresh: () => Promise<v
           title={
             <>
               {report.number}: {report.title} {status(report)}
+              {report.agent && <span className={css('pill')}>Reported with the agent</span>}
             </>
           }
           onClose={() => close()}

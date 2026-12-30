@@ -6,6 +6,7 @@ import { useLocation } from 'react-router';
 import { listProjects } from '@scene/shared/api/projects';
 import type { ProjectRow } from '@scene/shared/types/api';
 import { placeIds } from '../place';
+import { visitingRef } from '../orgs';
 
 /** The project (and module) the address names, from the projects list; null on a page that names none. */
 export function useOpenProject() {
@@ -14,7 +15,7 @@ export function useOpenProject() {
   const ref = ids.module || ids.project;
   const projects = useQuery({
     queryKey: ['projects'],
-    queryFn: () => listProjects().then((found) => found.projects),
+    queryFn: () => listProjects(visitingRef()).then((found) => found.projects),
     enabled: !!ref,
   });
   const rows = projects.data ?? [];

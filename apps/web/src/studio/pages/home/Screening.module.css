@@ -573,3 +573,12 @@
     scroll-snap-align: start;
   }
 }
+/* Task 33: no project to see yet in a started organization: one quiet line (and New project) */
+.none {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+.projects > :global(.btn) {
+  justify-self: start;
+}

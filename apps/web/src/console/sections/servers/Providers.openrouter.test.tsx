@@ -1,4 +1,4 @@
-// The OpenRouter card's list of its video models and its Offer all to everyone / Admins only buttons (api/providers.py,
+// The OpenRouter card's (on its page in APIs & servers, Task 35A) list of its video models and its Offer all to everyone / Admins only buttons (api/providers.py,
 // openrouter_audience). The dialog is mocked: what it asks is kept, and it answers yes.
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -13,7 +13,8 @@ vi.mock('../../../common/components/Dialog', () => ({
   askText: vi.fn(async () => null),
 }));
 
-import { ProvidersPart } from './Providers';
+import { MemoryRouter } from 'react-router';
+import { ProviderPage } from './Providers';
 import { catalogWords, type CatalogModel, type Provider, type ProviderKey, type ProvidersData } from './providerWords';
 
 const MODELS: CatalogModel[] = [
@@ -115,7 +116,11 @@ describe('the OpenRouter models on its card', () => {
 
   it('counts them and lists each, with why one is not offered', () => {
     serve();
-    render(<ProvidersPart data={DATA(MODELS)} refresh={async () => undefined} />);
+    render(
+      <MemoryRouter>
+        <ProviderPage data={DATA(MODELS)} provider={DATA(MODELS).providers[0]} refresh={async () => undefined} />
+      </MemoryRouter>,
+    );
     const card = screen.getByTestId('openrouter-card');
     expect(within(card).getByText('2 of 3 video models offered · admins only. Paid per clip.')).toBeTruthy();
     const list = within(card).getByTestId('openrouter-models');
@@ -131,7 +136,11 @@ describe('the OpenRouter models on its card', () => {
       "Offer all 33 OpenRouter video models to everyone? Each clip anyone makes on them is paid from the studio's OpenRouter balance, in US dollars.";
     const opened = MODELS.map((m) => ({ ...m, audience: m.offered ? ('everyone' as const) : m.audience }));
     const sent = serve({ status: 409, body: { detail: words } }, { status: 200, body: DATA(opened) });
-    render(<ProvidersPart data={DATA(MODELS)} refresh={async () => undefined} />);
+    render(
+      <MemoryRouter>
+        <ProviderPage data={DATA(MODELS)} provider={DATA(MODELS).providers[0]} refresh={async () => undefined} />
+      </MemoryRouter>,
+    );
     await user.click(screen.getByTestId('openrouter-everyone'));
     await screen.findByTestId('openrouter-admins');
     expect(asked).toEqual([words]);
@@ -148,7 +157,11 @@ describe('the OpenRouter models on its card', () => {
     const refused =
       'Not opened: set a price at or above cost first. Veo 3.1: 300 credits a second at 720p is below its cost of 352.0.';
     const sent = serve({ status: 400, body: { detail: refused } });
-    render(<ProvidersPart data={DATA(MODELS)} refresh={async () => undefined} />);
+    render(
+      <MemoryRouter>
+        <ProviderPage data={DATA(MODELS)} provider={DATA(MODELS).providers[0]} refresh={async () => undefined} />
+      </MemoryRouter>,
+    );
     await user.click(screen.getByTestId('openrouter-everyone'));
     await vi.waitFor(() => expect(asked).toEqual([refused])); // said, never asked as a question to confirm
     expect(sent).toHaveLength(1);
@@ -158,7 +171,11 @@ describe('the OpenRouter models on its card', () => {
     const user = userEvent.setup();
     const opened = MODELS.map((m) => ({ ...m, audience: 'everyone' as const }));
     const sent = serve({ status: 200, body: DATA(MODELS) });
-    render(<ProvidersPart data={DATA(opened)} refresh={async () => undefined} />);
+    render(
+      <MemoryRouter>
+        <ProviderPage data={DATA(opened)} provider={DATA(opened).providers[0]} refresh={async () => undefined} />
+      </MemoryRouter>,
+    );
     await user.click(screen.getByTestId('openrouter-admins'));
     expect(sent.map((s) => s.body)).toEqual([{ audience: 'admins', what: 'video' }]);
     expect(catalogWords(opened)).toBe('2 of 3 video models offered · offered to everyone. Paid per clip.');
@@ -189,7 +206,11 @@ describe('the OpenRouter models on its card', () => {
     const words =
       "Offer all 1 OpenRouter picture models to everyone? Each one anyone makes on them is paid from the studio's OpenRouter balance, in US dollars.";
     const sent = serve({ status: 409, body: { detail: words } }, { status: 200, body: DATA(all) });
-    render(<ProvidersPart data={DATA(all)} refresh={async () => undefined} />);
+    render(
+      <MemoryRouter>
+        <ProviderPage data={DATA(all)} provider={DATA(all).providers[0]} refresh={async () => undefined} />
+      </MemoryRouter>,
+    );
     const card = screen.getByTestId('openrouter-card');
     expect(
       within(card).getByText('2 of 3 video and 1 of 2 picture models offered · admins only. Paid per clip or picture.'),

@@ -190,6 +190,12 @@ async def _assemble(settings, item, target, node_path, tmp_dir):
             await offload(item, clip["id"])
         except media.MediaError:
             missing.append(clip.get("name") or "Clip {}".format(n + 1))
+    ending = settings.get("end_video") or None   # Task 59: a finished video that closes the film (an ad's designed ending)
+    if ending:
+        try:
+            await offload(item, ending["id"])
+        except media.MediaError:
+            missing.append(ending.get("name") or "The ending")
     if missing:
         from .plans import cut_not_ready
         raise media.MediaError(cut_not_ready(missing))
@@ -201,7 +207,10 @@ async def _assemble(settings, item, target, node_path, tmp_dir):
             if parts and (clip.get("fade") or len(parts) == 1 and settings.get("title")):
                 fades.add(len(parts))
             parts.append((await offload(item, clip["id"]), clip["start"], clip["end"]))
-        if settings.get("end"):
+        if ending:   # crossfaded in exactly as the built-in end card is
+            fades.add(len(parts))
+            parts.append((await offload(item, ending["id"]), 0.0, 0.0))
+        elif settings.get("end"):
             fades.add(len(parts))
             parts.append((await card(settings["end"], "end"), 0.0, 0.0))
         joined = between("joined")
@@ -219,7 +228,15 @@ async def _assemble(settings, item, target, node_path, tmp_dir):
     finally:
         for path in spare:
             path.unlink(missing_ok=True)
-    return dict(await media.probe(target), seconds=seconds, **await _measured(target, lengths, overlaps))
+    measured = await _measured(target, lengths, overlaps)
+    # Task 59: how the title and ending were made, and where the ending is fully in (its start plus the crossfade that
+    # brings it in): the last look's first ending frame is past the mix of the two
+    routes = settings.get("routes") or {}
+    said = {"title_route": routes.get("title") or ("built-in card" if settings.get("title") else ""),
+            "ending_route": routes.get("ending") or ("built-in card" if settings.get("end") else "")}
+    if (ending or settings.get("end")) and measured.get("parts"):
+        said["ending_at"] = round(float(measured["parts"][-1]["start"]) + overlaps.get(len(lengths) - 1, 0.0), 2)
+    return dict(await media.probe(target), seconds=seconds, **measured, **{k: v for k, v in said.items() if v != ""})
 
 
 async def _sound(settings, item, target, node_path, tmp_dir):
@@ -530,7 +547,21 @@ async def _ffmpeg(settings, item, target, tmp_dir):
                      **({"audio": bool(found.get("audio"))} if kind == "video" else {}),
                      "height": found["height"], **({"_name": "{} · {}".format(settings["workflow_title"], name)} if len(names) > 1 else {})})
     each[0]["log"] = made["log"]   # once: what ffmpeg said (a measurement is read from it)
+    if settings.get("end_video") and each[0]["_kind"] == "video":
+        each[0].update(await _ffmpeg_ending(settings, item, each[0]["duration"]))
     return {"seconds": each[0]["duration"], "width": each[0]["width"], "height": each[0]["height"], "files": made["files"], "each": each}
+
+
+async def _ffmpeg_ending(settings, item, length):
+    """Task 59: an ffmpeg final cut that ends on a designed ending (api/film.py kept it as "end_video"): how it was made,
+    and where it is fully in (the film's length less the ending's own). Best-effort: {} when anything cannot be read."""
+    try:
+        ending = settings["end_video"]
+        found = await media.probe(await offload(item, ending["id"], ANY))
+        said = {"ending_at": round(max(0.0, float(length) - float(found["seconds"])), 2)}
+        return dict(said, ending_route=ending["route"]) if ending.get("route") else said
+    except Exception:   # noqa: BLE001 (the ending is only noted: never a reason the cut fails)
+        return {}
 
 
 async def _looks(settings, item, target, node_path, tmp_dir):

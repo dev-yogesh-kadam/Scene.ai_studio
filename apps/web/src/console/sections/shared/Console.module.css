@@ -232,3 +232,24 @@ select.filter {
 .alert.serious .alert-level::before {
   background: var(--status-serious);
 }
+
+/* A tile that opens what it counts (Task 35A: the Agent's Failed tile) */
+.tile-button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-s);
+  min-width: 0;
+}
+.tile-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.tile-button > div {
+  height: 100%;
+}

@@ -1,0 +1,23 @@
+/* One person's page in the console (Task 35A fix 8, it was a side panel): sections at full width, so the
+   Organizations table never scrolls sideways. Colours only from tokens. */
+.user-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.user-page > * {
+  min-width: 0;
+}
+.user-wide {
+  min-width: 0;
+}
+.user-wide table {
+  width: 100%;
+}
+.user-item {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}

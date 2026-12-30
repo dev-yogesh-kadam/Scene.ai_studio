@@ -1,6 +1,7 @@
 """NeuralCore's memory (core.py): a module's memory shared by every tab and member of it and by no other module, the
 tab's own paths, the cast, the asset catalogue with its random ids and lineage, and state references."""
 
+from orgs_help import delete_for_good  # Task 55: a deleted project goes to Recently deleted first
 import pytest
 
 from scene import core, runs
@@ -216,7 +217,7 @@ def test_each_module_has_a_neuralcore_of_its_own(client, monkeypatch):
     assert any("in this module" in m["content"] for m in seen[-1] if m["role"] == "user")
     assert [e["name"] for e in kit.entries(db_of(client), ada["id"], one)] == ["Maya"]
     # deleting module one takes its NeuralCore with it
-    assert client.delete("/api/projects/{}".format(one)).status_code == 200
+    assert delete_for_good(client, one).status_code == 200
     assert db_of(client).one("SELECT 1 FROM assets WHERE id = ?", (maya["id"],)) is None
 
 

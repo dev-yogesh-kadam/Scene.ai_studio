@@ -64,17 +64,28 @@ def _claude_fresh():
 TEST_ORG_CREDITS = 500
 
 
+# Since Task 34 (migration 0049) a new organization starts on "ComfyUI models only". The tests written before make
+# things with the tests' own model provider, which is neither ComfyUI nor a paid API: their organizations are set to
+# Both, as before. A test marked `models_as_made` keeps the choice an organization is made with.
 @pytest.fixture(autouse=True)
 def funded_orgs(request, monkeypatch):
-    if request.node.get_closest_marker("unfunded"):
-        return
     import time as _time
     from scene import orgs
     from scene.db import as_everyone
+    unfunded = bool(request.node.get_closest_marker("unfunded"))
+    as_made = bool(request.node.get_closest_marker("models_as_made"))
+    if unfunded and as_made:
+        return
     made = orgs.create
 
     def create(db, user, name):
         org = made(db, user, name)
+        if not as_made:
+            with as_everyone():
+                db.run("UPDATE organizations SET model_source = 'both' WHERE id = ?", (org["id"],))
+            org = dict(org, model_source="both")
+        if unfunded:
+            return org
         with db.transaction(), as_everyone():
             db.run("UPDATE organizations SET credits = credits + ? WHERE id = ?", (TEST_ORG_CREDITS, org["id"]))
             db.run("INSERT INTO credit_events (user_id, amount, reason, note, created, org_id) VALUES (?, ?, 'admin grant', 'tests', ?, ?)",
@@ -88,6 +99,48 @@ def fresh_claude():
     _claude_fresh()
     yield
     _claude_fresh()
+
+
+@pytest.fixture(autouse=True)
+def skill_pick_not_asked(request, monkeypatch):
+    """Task 37B: the agent picks a skill by the skills' descriptions with a call of its fast model before the message.
+    The tests written before play the model with a script of answers, which that call would take: for them the model is
+    not asked (as when it can't be reached), and the English fallback (skills.wants_video) decides as it did. A test
+    marked `skill_pick` keeps the real Agent.pick_skill (and fakes the model itself)."""
+    if request.node.get_closest_marker("skill_pick"):
+        return
+    from scene import agent as _agent
+
+    async def not_asked(self, *args, **kwargs):
+        raise _agent.AgentError("The skill picker is not asked in this test.")
+    monkeypatch.setattr(_agent.Agent, "pick_skill", not_asked)
+
+
+# The GPU PC (Zoro): its LAN and Tailscale addresses. A test never reaches it unless it is marked real_comfyui or the run
+# asks for it (SCENE_COMFYUI_LIVE=1): real jobs there make real pictures the user sees.
+ZORO_HOSTS = ("192.168.1.38", "100.123.221.34")
+UNROUTABLE_COMFYUI = "http://127.0.0.1:9"
+
+
+@pytest.fixture(autouse=True)
+def no_real_comfyui(request, monkeypatch):
+    """No test reaches the real ComfyUI: the default address and SCENE_COMFYUI_URL point nowhere, and any HTTP request
+    to Zoro is refused before it leaves. (Each test's database is emptied, so the migration's ComfyUI row is gone too.)"""
+    if request.node.get_closest_marker("real_comfyui") or os.environ.get("SCENE_COMFYUI_LIVE") == "1":
+        return
+    import httpx
+    from scene.providers import comfyui
+    monkeypatch.setattr(comfyui, "DEFAULT_URL", UNROUTABLE_COMFYUI)
+    monkeypatch.setenv("SCENE_COMFYUI_URL", UNROUTABLE_COMFYUI)
+
+    def guard(send):
+        def checked(self, request, *args, **kwargs):
+            if request.url.host in ZORO_HOSTS:
+                raise RuntimeError("a test tried to reach the real ComfyUI at {} (mark it real_comfyui)".format(request.url.host))
+            return send(self, request, *args, **kwargs)
+        return checked
+    monkeypatch.setattr(httpx.Client, "send", guard(httpx.Client.send))
+    monkeypatch.setattr(httpx.AsyncClient, "send", guard(httpx.AsyncClient.send))
 
 
 @pytest.fixture(autouse=True)
@@ -259,7 +312,8 @@ def chat_session(agent):
     system prompt, the message, each call and result, and each message after (a plan sent back to be fixed)."""
     told = {}   # a thread's id() -> (the thread, what its session was told)
 
-    async def converse(s, model, system, text, schema, thread, tools, about, finish_now, max_turns, result_chars=8000, web=False):
+    async def converse(s, model, system, text, schema, thread, tools, about, finish_now, max_turns, result_chars=8000, web=False,
+                       why="message"):
         from scene import agent as agent_module
         kept = told.get(id(thread))
         if kept is None or kept[0] is not thread:
@@ -335,7 +389,11 @@ def no_real_slack(request):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "no_models: the test studio is given no provider (the test adds its own)")
+    config.addinivalue_line("markers", "real_comfyui: the test may reach the real ComfyUI on Zoro (no_real_comfyui)")
     config.addinivalue_line("markers", "unfunded: organizations start at 0 credits, as on a real studio (funded_orgs)")
+    config.addinivalue_line("markers", "skill_pick: the agent's real skill picker is asked (skill_pick_not_asked)")
+    config.addinivalue_line("markers", "models_as_made: organizations keep the model choice they are made with "
+                                       "(ComfyUI models only since Task 34), not Both (funded_orgs)")
 
 
 @pytest.fixture

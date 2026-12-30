@@ -29,7 +29,8 @@ def test_the_table_of_who_may_do_what():
     assert staff.may("moderator", "/api/admin/library/3", "DELETE") and not staff.may("moderator", "/api/admin/credits/everyone", "POST")
     assert staff.may("moderator", "/api/admin/users/3/sign-out", "POST") and not staff.may("finance", "/api/admin/users/3/sign-out", "POST")
     assert not staff.may("user", "/api/admin/overview", "GET")
-    assert staff.sections("finance") == ["overview", "jobs", "users", "credits", "projects", "pricing", "economics"]
+    # Task 35A: Credits is the Organizations section's Credit log tab; Projects left the menu (test_console_35a.py)
+    assert staff.sections("finance") == ["overview", "jobs", "users", "organizations", "pricing", "economics"]
     assert "settings" not in staff.sections("support") and staff.sections("admin")[-1] == "settings"
 
 

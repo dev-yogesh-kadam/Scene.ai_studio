@@ -209,3 +209,87 @@
     white-space: normal;
   }
 }
+
+/* Task 32: Add people (AddPeople.tsx) and the Studio admin's mark */
+.roleAbout {
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font: var(--t-footnote);
+  display: grid;
+  gap: var(--sp-1);
+}
+.addProject {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+.addProject label {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.results {
+  display: grid;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+}
+.result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  min-width: 0;
+}
+.result > :last-child:not(button) {
+  flex-basis: 100%;
+}
+.resultWords {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font: var(--t-callout);
+}
+.adminMark {
+  display: inline-block;
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-s);
+  border: 1px solid var(--accent, var(--line-strong));
+  color: var(--accent, var(--fg));
+  font: var(--t-callout);
+  font-weight: 600;
+}
+.headActions {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* Manage team (Task 35): the title and Invite on one line, Invite at the right */
+.teamHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+/* what a person spent in the whole organization, today and this month */
+.spend {
+  display: flex;
+  gap: var(--sp-3);
+  font: var(--t-callout);
+  font-variant-numeric: tabular-nums;
+}
+
+/* where a person's ⋮ would be when nothing about them may be changed: the rows stay aligned */
+.menuSpace {
+  display: inline-block;
+  width: 32px;
+}

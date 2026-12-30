@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { isBusy } from '../common/busy';
 import type { Section } from './sectionList';
-import { useConsole } from './sections/shared/context';
+import { useConsole } from './sections/shared/consoleContext';
 import type { ToastNote } from './Toasts';
 
 type Message = {

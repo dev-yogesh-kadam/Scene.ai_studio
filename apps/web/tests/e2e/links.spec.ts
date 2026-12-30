@@ -4,7 +4,8 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { CONSOLE } from '../../playwright.config';
 import { ACCOUNTS } from './accounts';
-import { project } from './seed';
+import { addGuest } from './db';
+import { orgOf, project } from './seed';
 import { signIn } from './signin';
 import { totp } from './totp';
 import { watch } from './watch';
@@ -35,11 +36,21 @@ async function owner(browser: Browser) {
   return page;
 }
 
-async function addTo(ownerPage: Page, email: string, role = 'viewer') {
-  const added = await ownerPage.request.post(`/api/projects/${place.top.id}/members`, {
-    data: { people: [{ email, role }] },
+async function addTo(_ownerPage: Page, email: string, role = 'viewer') {
+  // added from outside before Task 33 (part 4): a guest keeps the place; a project's Add now takes only its organization's people
+  addGuest(place.top.id, email, role);
+}
+
+/** Someone outside the organization added to it and to the project in one step (Task 33, part 4: a project's Add
+ *  takes only its organization's people), as the share window's Add to organization does: they are told live. */
+async function addToOrgAndProject(ownerPage: Page, email: string, role = 'viewer') {
+  const org = await orgOf(ownerPage);
+  const added = await ownerPage.request.post(`/api/orgs/${org.ref}/people`, {
+    data: { people: [{ email, role: 'viewer' }], project_id: place.top.id, project_role: role },
   });
   expect(added.ok(), await added.text()).toBe(true);
+  const result = ((await added.json()) as { results: { result: string; project?: { added: boolean } }[] }).results[0];
+  expect(result.result === 'added' && result.project?.added).toBe(true);
 }
 
 /** The sign-in form on the page, filled and sent. */
@@ -132,7 +143,7 @@ test('someone outside sees Access required, and the canvas opens when they are a
   await accessRequired(page);
   await expect(page.getByRole('paragraph').getByText(person.email)).toBeVisible();
   const ownerPage = await owner(browser);
-  await addTo(ownerPage, person.email);
+  await addToOrgAndProject(ownerPage, person.email);
   await canvasOpen(page); // no reload: the live connection said the library changed
 });
 
@@ -202,8 +213,13 @@ test('two browsers: a request is approved and the canvas opens by itself; a decl
   await expect(dialog.getByText('From the edit team')).toBeVisible();
   await expect(dialog.getByText("Emails aren't verified. Approve only people you were expecting.")).toBeVisible();
   await expect(dialog.getByLabel('Role for ' + person.email)).toHaveValue('viewer');
-  await dialog.getByRole('button', { name: 'Approve' }).click();
-  await expect(dialog.getByText(person.email)).toBeVisible(); // now in the project's list
+  // not in the organization (Task 33, part 4): Add to organization approves it, in the organization and the project
+  await expect(dialog.getByText(`Asking person is not in `)).toBeVisible();
+  await dialog
+    .getByRole('region', { name: /^Requests/ })
+    .getByRole('button', { name: 'Add to organization' })
+    .click();
+  await expect(dialog.locator('[class*="share-people"]').getByText(person.email)).toBeVisible(); // in the project's list
   await canvasOpen(page); // the first browser, by itself
 
   // a declined request: nothing opens and nothing is said

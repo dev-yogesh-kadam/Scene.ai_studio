@@ -7,12 +7,22 @@ import { Icon, type IconName } from '../../../common/components/Icon/Icon';
 import { popover, s as pop } from '../../../common/components/Popover';
 import { cx } from '../../../common/cx';
 import { loadCatalog } from '../jobs/jobForm';
+import { openLocked } from '../jobs/LockedModel';
 import { EFFORT_NAMES, PERMISSIONS, type AgentChat } from './chat';
 import { claudeInfo, claudeLabel, isFeatured, isNewModel } from './claudeModels';
 import { ModelLogo, splitVersion } from './ModelLogo';
 import s from './Composer.module.css';
-import { CHECK_RESULTS } from './shots';
-import { PIN_KINDS, clearKind, kindOfPin, livePins, pinTabs, togglePin, type PinEntry, type PinTab } from './pins';
+import {
+  PIN_KINDS,
+  choosePin,
+  clearKind,
+  kindOfPin,
+  livePins,
+  onePerKind,
+  pinTabs,
+  type PinEntry,
+  type PinTab,
+} from './pins';
 import { useUserPrefs, userPrefs } from '../../userPrefs';
 import { Segmented } from '../../../common/components/Segmented';
 
@@ -433,8 +443,9 @@ export function ChatMenu({ chat, close }: { chat: ChatModels; close: () => void 
   );
 }
 
-/** An Image / Video / Audio tab: "Agent selects" first, then ComfyUI's, Featured and all models. Ticking keeps the menu
- * open; the chat keeps the pins (chat.setPins). */
+/** An Image / Video / Audio tab: "Agent selects" first, then ComfyUI's, Featured and all models: one choice (radio
+ * rows, Task 33). Choosing another replaces the one chosen; choosing it again goes back to "Agent selects". Choosing
+ * keeps the menu open; the chat keeps the pins (chat.setPins). `pins` is one per kind already (onePerKind). */
 function KindPane({
   tab,
   pins,
@@ -452,23 +463,26 @@ function KindPane({
   const words = search.trim().toLowerCase();
   const chosen = pins.filter((p) => kindOfPin(p) === tab.kind);
   const models = tab.models.filter((m) => !words || `${m.title} ${m.about}`.toLowerCase().includes(words));
-  const comfy = models.filter((m) => m.comfyui);
-  const others = models.filter((m) => !m.comfyui);
+  const comfy = models.filter((m) => m.comfyui && !m.locked);
+  const others = models.filter((m) => !m.comfyui && !m.locked);
+  const locked = models.filter((m) => m.locked); // Task 34: last, gray, a lock; choosing one opens its pop-up
   const featured = others.filter((m) => m.featured);
   const rest = others.filter((m) => !m.featured);
   const icon = (PIN_KINDS.find((k) => k.id === tab.kind)?.icon || 'gem') as IconName;
   const byValue = new Map(tab.models.map((m) => [m.value, m]));
   const list = useRevealCurrent();
   const row = (e: PinEntry) => {
-    const on = pins.includes(e.value);
+    const on = !e.locked && pins.includes(e.value);
     return (
       <button
         key={e.value}
         type="button"
         data-row
-        className={cx(pop['pop-item'], s['pick-row'], on && s.picked)}
-        role="menuitemcheckbox"
+        data-locked={e.locked || undefined}
+        className={cx(pop['pop-item'], s['pick-row'], on && s.picked, e.locked && s['pick-locked'])}
+        role="menuitemradio"
         aria-checked={on}
+        title={e.locked ? 'Needs purchased credits' : undefined}
         data-current={on || undefined}
         onMouseEnter={(ev) => {
           const c = cardAt(e.value, ev.currentTarget);
@@ -478,7 +492,11 @@ function KindPane({
           const c = cardAt(e.value, ev.currentTarget);
           setCard(c?.side ? c : null);
         }}
-        onClick={() => keep(togglePin(pins, e.value))}
+        onClick={() => {
+          if (!e.locked) return keep(choosePin(pins, e.value)); // one a tab (Task 33)
+          close(); // the menu goes; the pop-up says why it can't be chosen (Task 34)
+          void openLocked(e.title, tab.purchase);
+        }}
       >
         <span className={s['pick-tile']} aria-hidden>
           <ModelLogo name={e.title} fallback={icon} />
@@ -488,7 +506,7 @@ function KindPane({
           {splitVersion(e.title)[1] && <span className={s['pick-ver']}>{splitVersion(e.title)[1]}</span>}
           {e.isNew && <span className={cx(s['pin-badge'], s['badge-new'])}>NEW</span>}
         </span>
-        {on && <Icon name="check" />}
+        {e.locked ? <Icon name="lock" className={s['pick-lock']} /> : on && <Icon name="check" />}
       </button>
     );
   };
@@ -522,6 +540,12 @@ function KindPane({
         {featured.map(row)}
         {rest.length > 0 && <div className={s['pick-section']}>All models</div>}
         {rest.map(row)}
+        {locked.length > 0 && (
+          <div className={s['pick-section']} data-testid="pick-locked">
+            {comfy.length + others.length ? 'Need purchased credits' : tab.need || 'These need purchased credits.'}
+          </div>
+        )}
+        {locked.map(row)}
         {!models.length && (
           <p className={s['pin-empty']}>
             {words
@@ -583,7 +607,9 @@ function ModelMenu({
   close: () => void;
   onPins: (next: string[]) => void;
 }) {
-  const [pins, setPinsHere] = useState(chat.chatWorkflows);
+  // a chat from before Task 33 may hold several of one kind: the last chosen of each is shown, and the saved chat is
+  // left as it is until the person changes something here
+  const [pins, setPinsHere] = useState(() => onePerKind(chat.chatWorkflows));
   const [kind, setKind] = useState('chat');
   const [search, setSearch] = useState('');
   const keep = (next: string[]) => {
@@ -612,7 +638,10 @@ function ModelMenu({
     >
       <div className={s['pick-tabs']} role="tablist" aria-label="Kind">
         {all.map((t) => {
-          const count = pins.filter((p) => kindOfPin(p) === t.kind).length;
+          const picked = pins.find((p) => kindOfPin(p) === t.kind);
+          const pickedName = picked
+            ? tabs.find((k) => k.kind === t.kind)?.models.find((m) => m.value === picked)?.title
+            : '';
           const on = t.kind === (tab?.kind || 'chat');
           return (
             <button
@@ -621,12 +650,14 @@ function ModelMenu({
               role="tab"
               tabIndex={-1}
               aria-selected={on}
+              aria-label={picked ? `${t.label}, ${pickedName || 'a model'} chosen` : undefined}
+              title={picked ? `${pickedName || 'A model'} chosen` : undefined}
               className={cx(s['pick-tab'], on && s.on)}
               onClick={() => go(t.kind)}
             >
               <Icon name={t.icon as IconName} />
               {t.label}
-              {count > 0 && <span className={s['pin-count']}>{count}</span>}
+              {picked && <span className={s['pin-dot']} aria-hidden data-testid="pin-dot" />}
             </button>
           );
         })}
@@ -637,7 +668,7 @@ function ModelMenu({
       ) : (
         <ChatPane chat={chat} close={close} search={search} />
       )}
-      <Footer enter={tab ? 'toggle' : 'select'} effort={!tab} tabs={all.length > 1} />
+      <Footer enter="select" effort={!tab} tabs={all.length > 1} />
     </div>
   );
 }
@@ -749,7 +780,10 @@ export function ModelPicker({ chat }: { chat: AgentChat }) {
   const button = useRef<HTMLButtonElement>(null);
   const { models } = chat;
   const effort = chat.effortOf(models.current);
-  const pinned = chat.chatWorkflows.length;
+  // the kinds chosen for this chat (one model each, Task 33), named on the button's label in place of a count
+  const pinnedKinds = PIN_KINDS.filter((k) => chat.chatWorkflows.some((p) => kindOfPin(p) === k.id)).map((k) =>
+    k.label.toLowerCase(),
+  );
   useUserPrefs(); // drawn again when the mode kept on the server changes (Custom chosen in the menu)
   const mode = modeOf(chat);
   const session = chat.env.session;
@@ -765,7 +799,8 @@ export function ModelPicker({ chat }: { chat: AgentChat }) {
   const open = async () => {
     let tabs: PinTab[] = [];
     try {
-      tabs = pinTabs((await loadCatalog()).workflows);
+      const list = await loadCatalog(chat.env.project() || null);
+      tabs = pinTabs(list.workflows, list.models); // Task 34: with the locked models' words
     } catch {
       // no catalog: the Chat tab alone
     }
@@ -784,7 +819,9 @@ export function ModelPicker({ chat }: { chat: AgentChat }) {
   const label =
     `${MODE_NAMES[mode]} mode: ${models.shown(models.current || '')}` +
     (effort ? `, effort ${EFFORT_NAMES[effort] || effort}` : '') +
-    (pinned ? `, ${pinned} chosen for this chat` : ', the agent chooses the rest') +
+    (pinnedKinds.length
+      ? `, ${pinnedKinds.join(' and ')} model chosen for this chat`
+      : ', the agent chooses the rest') +
     (account ? `, on ${account.label}` : '');
   return (
     <button
@@ -804,7 +841,7 @@ export function ModelPicker({ chat }: { chat: AgentChat }) {
           </span>
         ) : null}
       </span>
-      {pinned > 0 && <span className={s['pin-count']}>{pinned}</span>}
+      {pinnedKinds.length > 0 && <span className={s['pin-dot']} aria-hidden data-testid="pin-dot" />}
       <Icon name="down" />
     </button>
   );
@@ -840,28 +877,6 @@ export function PermissionPicker({ chat }: { chat: AgentChat }) {
               {p.id === now.id ? <Icon name="check" /> : <span />}
             </button>
           ))}
-          {/* a failed shot is found by its check: with no checks (CHECK_RESULTS) there is nothing to retry */}
-          {CHECK_RESULTS && (
-            <button
-              type="button"
-              className={pop['pop-item']}
-              role="menuitemcheckbox"
-              aria-checked={chat.retryOnce}
-              onClick={() => {
-                void chat.setRetryOnce(!chat.retryOnce);
-                close();
-              }}
-            >
-              <Icon name="retry" />
-              <span>
-                <b>Retry a failed shot once by itself</b>
-                <span className="muted small">
-                  A shot that fails its check is made again once, charged like any render. Off: you are asked.
-                </span>
-              </span>
-              {chat.retryOnce ? <Icon name="check" /> : <span />}
-            </button>
-          )}
         </>
       ),
       pop['pop-perm'],

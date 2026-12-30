@@ -183,7 +183,7 @@ def skills_here(monkeypatch, tmp_path):
         def here(*args, _real=real, _place=place, **kwargs):
             return _real(*args, **kwargs) if len(args) > _place or "folder" in kwargs else _real(*args, folder=tmp_path, **kwargs)
         monkeypatch.setattr(skills, name, here)
-    (tmp_path / "reel.md").write_text("id: reel\ntitle: Reel\ndescription: Use for reels\n---\n1. Ask the length.", encoding="utf-8")
+    (tmp_path / "reel.md").write_text("id: reel\nowner: Scene.ai Studio\ntitle: Reel\ndescription: Use for reels\n---\n1. Ask the length.", encoding="utf-8")
     return skills
 
 
@@ -221,7 +221,7 @@ def test_the_console_makes_changes_and_deletes_a_skill_and_writes_each_down(clie
     client.post("/api/auth/register", json=ADMIN)
     desk = console(client)
     assert [s["id"] for s in desk.get("/api/admin/skills").json()["skills"]] == ["reel"]
-    made = desk.post("/api/admin/skills", json={"id": "promo", "title": "Promo", "desc": "Use for promos", "text": "1. Ask."})
+    made = desk.post("/api/admin/skills", json={"id": "promo", "title": "Promo", "desc": "Use for promos", "text": "1. Ask.", "owner": "Scene.ai Studio"})
     assert made.status_code == 200 and made.json()["skill"]["id"] == "promo"
     assert desk.post("/api/admin/skills", json={"id": "promo", "title": "Again", "text": "1."}).status_code == 400
     assert desk.put("/api/admin/skills/promo", json={"title": "Promo 2", "text": "1. Ask twice."}).json()["skill"]["title"] == "Promo 2"

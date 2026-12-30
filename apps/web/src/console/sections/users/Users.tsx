@@ -1,13 +1,14 @@
-// The console's Users section: everyone with an account, by name or email, and the drawer of one person.
+// The console's Users section: everyone with an account, by name or email (kept in the address), and the page of one
+// person at /users/12 (Task 35A fix 8: it was a side panel; UserPage.tsx).
 
-import { useState } from 'react';
-import { api } from '../../../common/api';
+import { useLocation, useNavigate } from 'react-router';
 import { Segmented } from '../../../common/components/Segmented';
-import { useConsole, useFilters, useSection } from '../shared/context';
+import { useAddressFilters, useConsole, useSection } from '../shared/context';
 import { ExportLink, Loaded, SearchBox, Table, ago, number } from '../shared/ui';
 import { shownCredits } from '../../../common/format';
-import { UserDrawer, type StaffRole } from './UserDrawer';
+import { UserPage } from './UserPage';
 import { allUsers } from './allUsers';
+import { StudioInvites } from './StudioInvites';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
@@ -27,20 +28,25 @@ export type UserRow = {
   last_job: number | null;
   created: number;
   disabled: number | boolean;
+  /** two-step sign-in on (Task 35 fix 17, from Studio accounts) */
+  mfa_enabled?: number | boolean;
+  last_sign_in?: number | null;
 };
 
 export default function Users() {
+  const location = useLocation();
+  const id = location.pathname.split('/')[2];
+  return id !== undefined && id !== '' ? <UserPage key={id} id={/^\d+$/.test(id) ? Number(id) : 0} /> : <UserList />;
+}
+
+function UserList() {
+  const navigate = useNavigate();
   const { user } = useConsole();
-  const [s, set] = useFilters<{ q: string; show: string }>('users');
-  const [open, setOpen] = useState<number | null>(null);
-  const query = useSection('users', [s.q, s.show], async () => {
-    const list = await allUsers<UserRow>({ q: s.q, show: s.show });
-    const roles = user.role === 'admin' ? (await api<{ roles: StaffRole[] }>('/api/admin/roles')).roles : [];
-    return { list, roles };
-  });
+  const [s, set, search] = useAddressFilters('users', { q: '', show: '' });
+  const query = useSection('users', [s.q, s.show], () => allUsers<UserRow>({ q: s.q, show: s.show }));
   return (
     <Loaded query={query}>
-      {({ list, roles }) => (
+      {(list) => (
         <>
           <div className={css('toolbar')}>
             <SearchBox placeholder="Search name or email" value={s.q} onChange={(q) => set({ q })} />
@@ -60,7 +66,18 @@ export default function Users() {
           </div>
           <div className={css('card')}>
             <Table
-              head={['User', 'Role', 'Used in organizations', 'Old credits', 'Items', 'Jobs', 'Last job', 'Joined']}
+              head={[
+                'User',
+                'Role',
+                'Used in organizations',
+                'Old credits',
+                'Items',
+                'Jobs',
+                'Last job',
+                'Two-step',
+                'Last sign-in',
+                'Joined',
+              ]}
               rows={list.map((u) => [
                 <div key="u">
                   {u.name}
@@ -77,17 +94,20 @@ export default function Users() {
                 number(u.generations),
                 number(u.jobs),
                 ago(u.last_job),
+                u.mfa_enabled ? 'On' : 'Off',
+                u.last_sign_in ? ago(u.last_sign_in) : 'Never',
                 ago(u.created),
               ])}
-              onRow={(i) => setOpen(list[i].id)}
+              onRow={(i) => void navigate('/users/' + list[i].id, { state: { list: search } })}
               empty="No users match."
             />
           </div>
           <p className="muted small" style={{ marginTop: 10 }}>
-            Select a user to see their jobs, use and items, and to manage the account. Nobody has credits of their own:
-            credits are added to an organization, in Organizations.
+            Select a user to open their page: their jobs, use and items, and the account. Nobody has credits of their
+            own: credits are added to an organization, in Organizations.
           </p>
-          {open !== null && <UserDrawer id={open} roles={roles} onClose={() => setOpen(null)} />}
+          {/* Task 35 (fix 17): Studio invite links, from Studio's old Studio accounts page; the Studio admin's only */}
+          {user.role === 'admin' && <StudioInvites />}
         </>
       )}
     </Loaded>

@@ -6,25 +6,22 @@ import { CONSOLE } from '../../playwright.config';
 import { ACCOUNTS } from './accounts';
 import { watch } from './watch';
 
+// The menu after Task 35A (32-console-and-org-pages.md): Credits, Library, Projects, Home page and Sessions went (their
+// addresses open the new place: console-35a.spec.ts), Servers is "APIs & servers".
 const SECTIONS: [string, string][] = [
   ['overview', 'Overview'],
   ['jobs', 'Jobs'],
   ['system', 'System'],
-  ['sessions', 'Sessions'],
   ['users', 'Users'],
   ['organizations', 'Organizations'],
-  ['credits', 'Credits'],
-  ['library', 'Library'],
-  ['projects', 'Projects'],
   ['moderation', 'Moderation'],
   ['pricing', 'Pricing'],
   ['economics', 'Economics'],
   ['workflows', 'Models'],
   ['agent', 'Agent'],
   ['skills', 'Skills'],
-  ['showcase', 'Home page'],
   ['sitemedia', 'Site media'],
-  ['endpoints', 'Servers'],
+  ['endpoints', 'APIs & servers'],
   ['roles', 'Roles'],
   ['audit', 'Audit log'],
   ['settings', 'Settings'],
@@ -48,9 +45,11 @@ test('an admin signs in, lands on the section asked for, and every section opens
 
   for (const [id, label] of SECTIONS) {
     // a link's name may end in its count: System's open alerts (the test studio's Claude connection has no key), Jobs' queue
-    const link = new RegExp(`^${label}(\\s|$)`);
-    await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: link }).click();
-    await expect(page).toHaveURL(new RegExp(`/${id}$`));
+    await page
+      .getByRole('navigation', { name: 'Sections' })
+      .getByRole('link', { name: new RegExp(`^${label.replace('&', '\\&')}(\\s|$)`) })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/${id}(\\?.*)?$`)); // a section's filters and tab may follow in its address
     await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
     await expect(page.locator('main.view .error')).toHaveCount(0);
   }

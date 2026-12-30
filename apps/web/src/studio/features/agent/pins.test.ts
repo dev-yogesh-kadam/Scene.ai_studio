@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkflowRow } from '../jobs/jobForm';
-import { aboutOf, clearKind, livePins, pinTabs, secondsOf, togglePin } from './pins';
+import { aboutOf, choosePin, clearKind, livePins, onePerKind, pinTabs, secondsOf } from './pins';
 
 const ROWS: WorkflowRow[] = [
   {
@@ -87,11 +87,23 @@ describe('the workflows for a chat', () => {
     expect(secondsOf('Up to 22 s')).toBe('');
   });
 
-  it('are ticked one by one, and "Agent selects" clears a kind', () => {
-    let pins = togglePin([], 'video/@seedance_2_5');
-    pins = togglePin(pins, 'image/@nano-banana-pro');
+  // Changed on purpose in Task 33: one model at a time in each tab (several ticks a tab before)
+  it('are one a kind: choosing another replaces it, the chosen one again or "Agent selects" clears it', () => {
+    let pins = choosePin([], 'video/@seedance_2_5');
+    pins = choosePin(pins, 'image/@nano-banana-pro'); // one image and one video together: a film needs both
+    expect(pins).toEqual(['video/@seedance_2_5', 'image/@nano-banana-pro']);
+    expect(choosePin(pins, 'video/@kling')).toEqual(['image/@nano-banana-pro', 'video/@kling']); // replaced
+    expect(choosePin(pins, 'video/@seedance_2_5')).toEqual(['image/@nano-banana-pro']); // again: the agent selects
     expect(clearKind(pins, 'video')).toEqual(['image/@nano-banana-pro']);
-    expect(togglePin(pins, 'video/@seedance_2_5')).toEqual(['image/@nano-banana-pro']);
+  });
+
+  it('of an older chat with several of one kind, keep the one chosen last of each', () => {
+    const old = ['video/@a', 'image/@x', 'video/@b', 'image/@y', 'video/@a'];
+    expect(onePerKind(old)).toEqual(['image/@y', 'video/@a']);
+    expect(onePerKind(['video/@a', 'video/@b', 'video/@c', 'video/@d'])).toEqual(['video/@d']);
+    // changing something then starts from that one alone
+    expect(choosePin(['video/@a', 'video/@b', 'video/@c', 'video/@d'], 'image/@x')).toEqual(['video/@d', 'image/@x']);
+    expect(onePerKind([])).toEqual([]);
   });
 });
 
@@ -104,5 +116,43 @@ describe('livePins', () => {
   });
   it('keeps the pins when no model could be listed', () => {
     expect(livePins(['video/@video_lipsync'], pinTabs([]))).toEqual(['video/@video_lipsync']);
+  });
+});
+
+describe('locked paid models (Task 34)', () => {
+  const comfy: WorkflowRow = { id: 'video/@h3', kind: 'video', title: 'H3', source: 'comfyui', provider: true };
+  const locked = (row: WorkflowRow): WorkflowRow => ({ ...row, locked: 'purchase' });
+  const models = {
+    org: 'Kite Films',
+    ref: 'ORGabcdefghijklm',
+    choice: 'comfyui' as const,
+    none_left: {},
+    locked: ['video/@seedance_2_5', 'audio/@music'],
+    need_credits: { music: 'These need purchased credits.' },
+    purchase: { title: 'Purchase credits to use this model', text: '{model} is a paid model.', ask: 'Ask the Owner.' },
+  };
+  const rows = [locked(ROWS[0]), comfy, locked(ROWS[3])];
+
+  it('are listed after the models it can use, flagged, with the words of the pop-up and the line of an empty kind', () => {
+    const tabs = pinTabs(rows, models);
+    const video = tabs.find((t) => t.kind === 'video')!;
+    expect(video.models.map((m) => [m.value, m.locked])).toEqual([
+      ['video/@h3', false],
+      ['video/@seedance_2_5', true],
+    ]);
+    expect(video.purchase?.title).toBe('Purchase credits to use this model');
+    const audio = tabs.find((t) => t.kind === 'audio')!;
+    expect(audio.models.every((m) => m.locked)).toBe(true);
+    expect(audio.need).toBe('These need purchased credits.');
+  });
+
+  it('are never a pin: an old pin to one is dropped', () => {
+    const tabs = pinTabs(rows, models);
+    expect(livePins(['video/@seedance_2_5', 'video/@h3'], tabs)).toEqual(['video/@h3']);
+    expect(livePins(['audio/@music'], pinTabs([locked(ROWS[3])], models))).toEqual([]);
+  });
+
+  it('change nothing where every model may be used (Both)', () => {
+    expect(pinTabs(ROWS).flatMap((t) => t.models).some((m) => m.locked)).toBe(false);
   });
 });

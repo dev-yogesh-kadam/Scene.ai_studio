@@ -1,6 +1,7 @@
 // The bar of the selection: for one frame, icon buttons Info (the viewer), Re-run, Share and Download, and a "more"
 // menu with Reuse seed and Add to NeuralCore; a viewer gets Info, Share and Download; several frames, their count and
-// Download. When every selected frame was moved freely, "Put back in its place" too (a NeuralCore file alone gets
+// Download. The More menu also sets the frames' state (Task 57: Ready for review, Request changes, Approve, Set to
+// Draft), what the person's project role allows, for one frame or several; two pictures or two videos get Compare. When every selected frame was moved freely, "Put back in its place" too (a NeuralCore file alone gets
 // only that). It is part of the canvas, drawn in the world layer with the frames (Board.tsx), so pan and zoom carry it
 // and nothing places it by script: one place, directly under the selected frame's line of facts (BAR_GAP below it), and
 // one size, as wide as the frame (FRAME) and BAR_H high in canvas units, at every zoom. Several frames: under the
@@ -12,6 +13,7 @@ import { Icon, type IconName } from '../../../common/components/Icon/Icon';
 import { popover, s as pop } from '../../../common/components/Popover';
 import { cx } from '../../../common/cx';
 import { seedOf, type Item } from '../../../common/media/item';
+import { ACTION, choices, type State } from '../../../common/media/approval';
 import { KIT } from '../../words';
 import type { Camera } from './camera';
 import { BAR_MIN_ZOOM, barBox, barFrame, type Key, type Spot } from './geometry';
@@ -36,7 +38,18 @@ type Props = {
   onKeep: (item: Item) => void;
   onShare: (item: Item) => void;
   onPutBack?: () => void; // not for a viewer
+  role?: string; // the person's role in the project: which states the More menu offers (Task 57)
+  onState?: (items: Item[], state: State) => void;
+  onCompare?: (pair: [Item, Item]) => void;
 };
+
+const STATE_ICON: Record<State, IconName> = { draft: 'back', review: 'eye', changes: 'pencil', approved: 'check' };
+
+/** Two pictures or two videos: what Compare shows side by side. */
+export const comparable = (chosen: Item[]): chosen is [Item, Item] =>
+  chosen.length === 2 &&
+  chosen[0].kind === chosen[1].kind &&
+  (chosen[0].kind === 'image' || chosen[0].kind === 'video');
 
 const made = (item: Item) => !/^(edit|upload)\//.test(item.workflow);
 
@@ -50,7 +63,7 @@ function Tool({ icon, label, title, onClick }: { icon: IconName; label: string; 
 
 type MoreRow = { icon: IconName; label: string; hint: string; title: string; run: () => void };
 
-export function Selection({ camera, chosen, keys, spots, project, hidden, readOnly = false, ...act }: Props) {
+export function Selection({ camera, chosen, keys, spots, project, hidden, readOnly = false, role, ...act }: Props) {
   // only crossing BAR_MIN_ZOOM draws it again: pan and zoom move it with the world, not by script
   const near = useSyncExternalStore(camera.subscribe, () => camera.cam.k >= BAR_MIN_ZOOM - 1e-6);
   const placed = keys.map((key) => spots.get(key)).filter((spot) => spot !== undefined);
@@ -79,6 +92,29 @@ export function Selection({ camera, chosen, keys, spots, project, hidden, readOn
       title: `Keep it in this project's ${KIT} under a name`,
       run: () => act.onKeep(one),
     });
+  const pair = comparable(chosen) ? chosen : null;
+  if (pair && act.onCompare)
+    more.push({
+      icon: 'layers',
+      label: 'Compare',
+      hint: '',
+      title: 'Side by side: zoom, pan and play together, and what differs between them',
+      run: () => act.onCompare?.(pair),
+    });
+  if (project && act.onState)
+    for (const state of choices(readOnly ? 'viewer' : role, chosen))
+      more.push({
+        icon: STATE_ICON[state],
+        label: ACTION[state],
+        hint: chosen.length > 1 ? String(chosen.length) : '',
+        title:
+          state === 'approved'
+            ? 'Approve: the final take of its shot. Approved work is locked until a Manager unlocks it'
+            : state === 'draft'
+              ? 'Back to Draft (unlocks approved work)'
+              : ACTION[state],
+        run: () => act.onState?.(chosen, state),
+      });
   const openMore = (anchor: HTMLElement) =>
     popover(anchor, (close) =>
       more.map((row, i) => (
@@ -163,7 +199,7 @@ export function Selection({ camera, chosen, keys, spots, project, hidden, readOn
           type="button"
           className={s['context-btn']}
           aria-label="More"
-          title="More: reuse the seed, add to NeuralCore"
+          title={one ? 'More: reuse the seed, add to NeuralCore, review' : 'More: review, compare'}
           aria-haspopup="menu"
           onClick={(e) => openMore(e.currentTarget)}
         >

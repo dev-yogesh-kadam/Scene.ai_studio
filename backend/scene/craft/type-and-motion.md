@@ -48,7 +48,7 @@ model draws.
   brand's mark.
 
 ## In the studio
-- Single pages: render_html with the html-scenes skill. Brand motion and projects: brand-motion and hyperframes skills.
+- Single pages: render_html with the html-scenes skill. Brand motion and projects: motion-graphics and hyperframes skills.
 - Look at the review sheets and the phone view before showing the user.
 
 ## Traps
@@ -57,4 +57,4 @@ model draws.
 - Type over a busy picture with no contrast.
 - Type asked of a video model ("a sign that reads OPEN 24 HOURS" in a clip).
 
-See also: `skills/html-scenes.md`, `skills/motion-graphics.md`, `skills/brand-motion.md`, `skills/hyperframes.md`.
+See also: `skills/html-scenes.md`, `skills/motion-graphics.md`, `skills/hyperframes.md`.

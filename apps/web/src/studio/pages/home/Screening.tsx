@@ -5,7 +5,7 @@
 // own projects, each with where it stands and a progress line; then the work an admin picked, when there is any.
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import type { ProjectRow } from '@scene/shared/types/api';
 import { openDialog } from '../../../common/components/Dialog';
 import { Icon } from '../../../common/components/Icon/Icon';
@@ -15,8 +15,9 @@ import { cx } from '../../../common/cx';
 import { useCalm } from '../../../common/hooks/useAppearance';
 import { usePlace, type SiteItem } from '../../../common/siteMedia';
 import { EmptyCover } from '../../features/projects/ProjectCover';
-import type { Org } from '../../orgs';
-import { lastPlace } from '../../place';
+import { projectDialog } from '../../features/projects/projectDialog';
+import { isViewer, mayCreate, viewOnly, type Org } from '../../orgs';
+import { lastPlace, placePath } from '../../place';
 import { Player } from '../video/Player';
 import { usePlansAndJobs } from './Continue';
 import { projectStates } from './continueCards';
@@ -62,14 +63,18 @@ export function ScreeningRoom({ org, rows, waiting }: { org: Org | null; rows: P
           box.current?.focus();
         }}
       />
-      {org ? (
+      {org && !mayCreate(org.role) ? (
+        <p className={'notice ' + s.older} role="note" data-testid="view-only">
+          {viewOnly(org.name)}
+        </p>
+      ) : org ? (
         <Bar org={org} prompt={prompt} setPrompt={setPrompt} box={box} />
       ) : (
         <p className={'notice ' + s.older} role="note">
           You are looking at older projects. Pick an organization in your account menu to make something.
         </p>
       )}
-      <Projects rows={rows} />
+      <Projects rows={rows} org={org} />
       <MadeRow items={picked} />
     </div>
   );
@@ -275,6 +280,7 @@ function Bar({
           ref={box}
           className={s.prompt}
           aria-label="Prompt"
+          data-keep-typed=""
           rows={1}
           maxLength={PROMPT_MAX}
           placeholder="Describe a shot, or a whole film for the agent…"
@@ -387,10 +393,41 @@ function KindButton({ kind, setKind }: { kind: Kind | null; setKind: (k: Kind | 
 
 // ---------------------------------------------------------------- your projects
 
-function Projects({ rows }: { rows: ProjectRow[] }) {
+/** Task 33: in an organization where someone else made the first thing, this person may have no project to see yet:
+ *  one quiet line and New project (a Viewer, who can't make one, is told how one comes). The older projects: nothing. */
+export function NoProjects({ org }: { org: Org }) {
+  const navigate = useNavigate();
+  const viewer = isViewer(org);
+  return (
+    <section className={s.projects} aria-labelledby="projects-head" data-testid="home-no-projects">
+      <div className={s.head}>
+        <h2 id="projects-head">Your projects</h2>
+      </div>
+      <p className={s.none}>
+        {viewer
+          ? "No projects yet. You'll see a project here when someone adds you to it."
+          : 'No projects yet. A project keeps the shots and the canvas of one piece of work together.'}
+      </p>
+      {!viewer && (
+        <button
+          className="btn small"
+          onClick={() =>
+            void projectDialog().then((made) => {
+              if (made) void navigate(placePath('/project', made));
+            })
+          }
+        >
+          New project
+        </button>
+      )}
+    </section>
+  );
+}
+
+function Projects({ rows, org }: { rows: ProjectRow[]; org: Org | null }) {
   const { plans, jobs } = usePlansAndJobs();
   const states = projectStates(rows, plans, jobs, lastPlace());
-  if (!states.length) return null;
+  if (!states.length) return org ? <NoProjects org={org} /> : null;
   return (
     <section className={s.projects} aria-labelledby="projects-head">
       <div className={s.head}>

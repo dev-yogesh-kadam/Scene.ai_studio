@@ -3,7 +3,7 @@
 // NeuralCore boards, the tools on the left, and a frame for work in progress.
 
 import { expect, test, type Page } from '@playwright/test';
-import { canvasBoard, seedCanvas, type Seeded } from './seed';
+import { canvasBoard, clickEmptyCanvas, seedCanvas, type Seeded } from './seed';
 import { signIn } from './signin';
 import { watch } from './watch';
 
@@ -27,32 +27,41 @@ test.beforeEach(async ({ page }) => {
   await signIn(page);
 });
 
-test('the shots are rows named down the left, a numbered shot first, its takes one stack', async ({ page }) => {
+test('the shots are rows named down the left, a numbered shot first, its takes side by side', async ({ page }) => {
   const problems = watch(page);
   await openCanvas(page);
   await expect(page.getByRole('button', { name: 'Shot 1', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Shot 2', exact: true })).toBeVisible();
   await expect(frame(page, 'Second')).toBeVisible();
-  await expect(frame(page, 'Take B')).toBeVisible(); // the newest take is on top
-  await expect(page.getByTitle('Take A: an earlier take. Click to put it on top.')).toBeAttached();
-  const takes = page.getByRole('group', { name: 'Takes of this shot' });
-  await expect(takes).toContainText('2 / 2');
+  // Task 57: a shot's takes are side by side in its row (no longer one stack), the approved one first, then the
+  // others newest first, each named "Take N of M" (the oldest is take 1)
+  await expect(frame(page, 'Take B')).toBeVisible();
+  await expect(frame(page, 'Take A')).toBeVisible();
+  await expect(page.getByText('Take 2 of 2', { exact: true })).toBeVisible();
+  await expect(page.getByText('Take 1 of 2', { exact: true })).toBeVisible();
+  const newest = (await frame(page, 'Take B').boundingBox())!;
+  const older = (await frame(page, 'Take A').boundingBox())!;
+  expect(newest.x).toBeLessThan(older.x);
+  expect(Math.abs(newest.y - older.y)).toBeLessThan(2); // one row
+  await expect(page.getByRole('group', { name: 'Takes of this shot' })).toHaveCount(0); // no stack to step through
 
-  // The earlier take goes on top, and stays there: the choice is saved with the layout.
-  await takes.getByRole('button', { name: 'The earlier take' }).click();
-  await expect(page.getByRole('group', { name: 'Takes of this shot' })).toContainText('1 / 2');
-  await expect
-    .poll(async () => (await canvasBoard(page, seeded.id)).picks?.['shot:1']?.key)
-    .toBe(seeded.items['Take A']);
-  await page.reload();
-  await expect(page.getByRole('group', { name: 'Takes of this shot' })).toContainText('1 / 2', { timeout: 15_000 });
-  await page.getByRole('group', { name: 'Takes of this shot' }).getByRole('button', { name: 'The later take' }).click();
-  await expect(page.getByRole('group', { name: 'Takes of this shot' })).toContainText('2 / 2');
-  await expect
-    .poll(async () => (await canvasBoard(page, seeded.id)).picks?.['shot:1']?.key)
-    .toBe(seeded.items['Take B']);
+  // The approved take comes first: Take A approved goes left of the newer Take B; back to draft, B is first again
+  // (put back whatever happens, for the tests after this one)
+  const setState = (state: string) =>
+    page.request.put(`/api/library/${seeded.items['Take A']}/state`, { data: { state } });
+  const aFirst = async () =>
+    (await frame(page, 'Take A').boundingBox())!.x < (await frame(page, 'Take B').boundingBox())!.x;
+  try {
+    const approved = await setState('approved');
+    expect(approved.ok(), await approved.text()).toBe(true);
+    await expect.poll(aFirst, { timeout: 15_000 }).toBe(true);
+  } finally {
+    const back = await setState('draft');
+    expect(back.ok(), await back.text()).toBe(true);
+  }
+  await expect.poll(aFirst, { timeout: 15_000 }).toBe(false);
 
-  // The saved layout keeps its shape: rows of keys, a count, the picks.
+  // The saved layout keeps its shape: rows of keys and a count (no picks: a shot's takes are no longer one stack).
   const board = await canvasBoard(page, seeded.id);
   expect(board.rows!.map((r) => [r.shot ?? null, r.keys.length])).toEqual([
     [1, 2],
@@ -76,7 +85,11 @@ test('a click selects, the bar over the selection acts on it, Escape lets go', a
   await frame(page, 'Second').click();
   await expect(page.getByRole('button', { name: 'Info', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add to NeuralCore' })).toBeVisible();
+  // Task 57: Add to NeuralCore is in the selection bar's More menu
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Add to NeuralCore' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem', { name: 'Add to NeuralCore' })).toBeHidden();
   await frame(page, 'Take B').click({ modifiers: ['Shift'] });
   await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Download 2' })).toBeVisible();
@@ -100,13 +113,22 @@ test('Enter or a double click opens the viewer, with the takes of a stack under 
   await page.keyboard.press('Escape');
 });
 
-test('0 zooms to 100%, 1 fits everything, and the zoom shows on the bar', async ({ page }) => {
+test('0 zooms to 100%, 1 fits everything (Shift+0 and Shift+1 too), and the zoom shows on the bar', async ({
+  page,
+}) => {
   await openCanvas(page);
-  const zoom = page.getByTitle('Zoom to 100% (0)');
+  const zoom = page.getByTitle('Zoom to 100% (Shift + 0)');
   const fitted = await zoom.textContent();
+  // the agent's message box has the cursor as the canvas opens: a click on the canvas first, as a person does
+  await clickEmptyCanvas(page);
   await page.keyboard.press('0');
   await expect(zoom).toHaveText('100%');
   await page.keyboard.press('1');
+  await expect(zoom).toHaveText(fitted!);
+  // the same with Shift (the shortcut sheet's keys)
+  await page.keyboard.press('Shift+0');
+  await expect(zoom).toHaveText('100%');
+  await page.keyboard.press('Shift+1');
   await expect(zoom).toHaveText(fitted!);
   await page.getByRole('button', { name: 'Fit', exact: true }).click();
   await expect(zoom).toHaveText(fitted!);
@@ -140,7 +162,7 @@ test('the library drawer lists the work, by kind and by name, and closes', async
   await expect(drawer).toBeVisible();
   await expect(drawer.getByText('Second', { exact: true }).first()).toBeVisible();
   await expect(drawer.getByText('On this canvas').first()).toBeVisible();
-  await drawer.getByRole('searchbox', { name: 'Search the library' }).fill('take');
+  await drawer.getByRole('textbox', { name: 'Search the library' }).fill('take'); // a text box since Task 26
   await expect(drawer.getByText('Second', { exact: true })).toBeHidden();
   await expect(drawer.getByText('Take A', { exact: true }).first()).toBeVisible();
   await drawer.getByRole('button', { name: 'Videos' }).click();

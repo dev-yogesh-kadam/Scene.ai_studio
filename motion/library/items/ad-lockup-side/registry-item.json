@@ -1,0 +1,29 @@
+{
+  "name": "ad-lockup-side",
+  "type": "hyperframes:component",
+  "title": "Lockup Side",
+  "description": "Lockup: the product on one side and its words on the other (kicker, a drawn accent rule, name, line, small legal line); in 9:16 the product goes above and the words below. The product settles, the words rise in masks and hold. Slots: plate (a shot or a picture), product (a cut-out picture), logo (optional picture).",
+  "tags": ["ad", "lockup", "end card", "packshot", "product", "name", "legal", "side by side", "slots"],
+  "duration": 4,
+  "license": "The studio's own (Task 61).",
+  "families": ["lockup"],
+  "fits": ["any"],
+  "needs": ["a product picture", "words", "a video plate"],
+  "seconds": [3, 8],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "kicker", "type": "string", "label": "Small words above the name (empty hides them)", "default": "New"},
+    {"id": "name", "type": "string", "label": "Product name", "default": "Aurel Cold Brew"},
+    {"id": "line", "type": "string", "label": "Line under the name (empty hides it)", "default": "Slow-steeped. Served cold."},
+    {"id": "legal", "type": "string", "label": "Small legal line (empty hides it)", "default": ""},
+    {"id": "side", "type": "enum", "label": "Where the product stands", "default": "left", "options": ["left", "right"]},
+    {"id": "font", "type": "enum", "label": "Font", "default": "Playfair Display", "options": ["Playfair Display", "Fraunces", "DM Serif Display", "Inter", "Montserrat", "Space Grotesk"]},
+    {"id": "ink", "type": "color", "label": "Colour of the words", "default": "#f6f0e6"},
+    {"id": "accent", "type": "color", "label": "Accent (the rule, the drawn product)", "default": "#a3542b"},
+    {"id": "ground", "type": "color", "label": "Ground (and the scrim behind the words)", "default": "#16130f"},
+    {"id": "at", "type": "number", "label": "When the move starts (s)", "default": 0.2, "min": 0, "max": 4}
+  ],
+  "files": [
+    {"path": "ad-lockup-side.html", "target": "compositions/ad/ad-lockup-side.html", "type": "hyperframes:composition"}
+  ]
+}

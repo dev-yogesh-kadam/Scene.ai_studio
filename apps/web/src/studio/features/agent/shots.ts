@@ -4,14 +4,10 @@
 import type { Job, Run, Spent, Step, Take } from './types';
 import { plainModelName, resolutionLabel } from '../../../common/media/item';
 
-export const MAX_RETAKES = 3; // under "Allow all" a failed shot is made again up to this many times; then the best goes on
-export const REVIEW_WITHIN = 24 * 3600 * 1000; // a shot finished longer ago than this is not reviewed when the panel opens
-// Whether the agent looks at the pictures and clips it made (a check by its model of each, then retakes offered).
-// Off since 2026-11-12, by the user's choice: a finished shot is done; nothing waits on a check. The server's
-// background check is off with it (backend/scene/aftercare.py REVIEW_PICTURES).
-export const CHECK_RESULTS = false;
-export const REVIEW_TIMEOUT = 120_000; // a check that has not come back by then is given up, never left holding its place
-export const REVIEWS_AT_ONCE = 3; // a batch is checked together, a few at a time so the studio's other calls get through
+// Task 50: the browser checks nothing. The server checks a shot that can be compared (its NeuralCore references, the
+// shot it continues) in the background; the panel only shows the verdict kept with the item, in words (reviewWord).
+export { NOTE_KINDS, noteShown, referenceOf, reviewNotes, reviewWord } from '../../../common/media/reviewWords';
+
 export const KEPT = 60; // how many turns an agent tab keeps
 export const RECALLED = 40; // how many earlier turns are sent along (the server keeps the newest that fit its budget)
 export const LONG_REPLY = 700; // a reply longer than this is folded to a few lines, with Show more
@@ -25,24 +21,11 @@ export const GO =
 export const takesOf = (step: Step): Take[] => [step, ...(step.earlier || []), ...(step.take2 ? [step.take2] : [])];
 export const retakesOf = (step: Step) => takesOf(step).length - 1;
 
-/** How far a checked take is from what was asked: major faults count most, then minor; unchecked is worst. */
-const faults = (take: Take) => {
-  if (!take.review) return Infinity;
-  const count = (level: string) => (take.review?.checks || []).filter((c) => c.level === level).length;
-  return (take.review.passed ? 0 : 1000 * Math.max(1, count('major'))) + count('minor');
-};
-
-/** The best take made: the fewest faults, the newer of two as good. */
-export const bestTake = (step: Step) =>
-  takesOf(step)
-    .filter((t) => t.made)
-    .reduce<Take | null>((best, t) => (!best || faults(t) <= faults(best) ? t : best), null);
-
 /** Whether a step has a line under its grid: a retake being made, or takes to pick from. */
 export const reviewShown = (step: Step) =>
   (!!step.take2 && !step.take2.made) || takesOf(step).filter((t) => t.made).length > 1;
 
-/** The pictures and clips a plan generates: what the agent checks. */
+/** The pictures and clips a plan generates. */
 export const shotsOf = (run: Run) =>
   run.steps.filter((s) => !s.skipped && s.settings && (s.kind === 'image' || s.kind === 'video'));
 
@@ -150,16 +133,15 @@ export function planCount(run: Run, kindOnly = false) {
   return `${n} ${kind ? (kind === 'sound' ? (n === 1 ? 'sound' : 'sounds') : kind + (n === 1 ? '' : 's')) : n === 1 ? 'generation' : 'generations'}`;
 }
 
+/** Task 57B: a step that would make an approved shot again and has no yes on the card: not made, not priced. */
+export const held = (step: Step) => !!step.approved_shot && step.remake_yes !== step.approved_shot.item;
+
 export const recount = (run: Run) => {
-  run.total = run.steps.reduce((sum, s) => sum + (s.skipped ? 0 : s.credits || 0), 0);
+  run.total = run.steps.reduce((sum, s) => sum + (s.skipped || held(s) ? 0 : s.credits || 0), 0);
 };
 
 /** The questions of a turn, one or several, as one list. */
 export const questionsOf = (run: Run) => (run.question ? [run.question] : run.questions || []);
-
-/** The shots of a plan whose check found a problem and that wait for the user's word. */
-export const flagged = (run: Run) =>
-  shotsOf(run).filter((s) => s.review && !s.review.passed && !s.take2 && !s.kept && s.retake);
 
 /** The video shots of a plan that can be drawn as stills first. */
 export const eligible = (run: Run) =>

@@ -16,7 +16,7 @@ import { s as pop } from '../../common/components/Popover';
 import { Segmented } from '../../common/components/Segmented';
 import { tabTitle } from '../../common/format';
 import { MOTIONS, THEMES, useAppearance } from '../../common/hooks/useAppearance';
-import { useJobs, useStudioLive } from '../live';
+import { useBusyJobs, useStudioLive } from '../live';
 import { PAGES, SIDEBAR_PAGES } from '../pages';
 import { CreditBadge } from '../features/credits/credits';
 import { OrgButton, OrgCard, OrgLinks, OrgList } from '../orgs';
@@ -24,6 +24,7 @@ import { pageOf, placeIds, placePath } from '../place';
 import { consoleAddress, opensConsole, useSession } from '../session';
 import { Crumbs, CrumbsProvider, useTrailState } from './crumbs';
 import { Announcer } from './Announcer';
+import { InviteAskNotice } from '../pages/organization/InviteAskNotice';
 import { moduleName, useOpenProject } from './openProject';
 import menu from './ProjectMenu.module.css';
 import { Announcement, ShellTopBars } from './ShellBars';
@@ -81,7 +82,7 @@ export function AppShell() {
     setOpen(null);
   }
   const open: Open = (railed && chosen === 'pages') || (!railed && chosen === 'org') ? null : chosen;
-  const active = useJobs().filter((j) => j.status === 'queued' || j.status === 'running').length;
+  const active = useBusyJobs(); // drawn again when the number changes, not for each step of a job
 
   const panels: Record<Exclude<Open, null>, [RefObject<HTMLDivElement | null>, RefObject<HTMLElement | null>]> = {
     pages: [pagesMenu, pagesButton],
@@ -222,6 +223,8 @@ export function AppShell() {
           <PageTitle at={at} />
           <Outlet />
         </main>
+        {/* a request to invite, told to the Owner and Managers (Task 33): quiet, in the corner */}
+        <InviteAskNotice />
       </div>
       <ShellTopBars />
       <Announcement />
@@ -460,19 +463,7 @@ function AccountMenu({
             <span className="grow">{p.label}</span>
           </Link>
         ))}
-        {/* Studio accounts (was Manage team): every account and Studio invites, for Studio admins only. Organizations are
-          run from their own settings, never from here. */}
-        {user.role === 'admin' && !user.viewing && (
-          <Link
-            to="/settings/team"
-            role="menuitem"
-            className={pop['pop-item'] + (location.pathname.startsWith('/settings/team') ? ' ' + pop.on : '')}
-            onClick={onPick}
-          >
-            <Icon name="people" />
-            <span className="grow">Studio accounts</span>
-          </Link>
-        )}
+        {/* Studio accounts left Studio (Task 35, fix 17): accounts and Studio invites are the console's Users. */}
         {/* The admin console is a site of its own, on its own port and sign-in: it opens in a tab of its own. */}
         {opensConsole(user) && (
           <a

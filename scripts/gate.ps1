@@ -92,7 +92,7 @@ $Plan = @(
   @{ Name = 'evals';      Dir = "$Root/backend";  Exe = $Python; Args = @('-m', 'evals.run', '--json', "$LogDir/evals.json") }
   @{ Name = 'build';      Dir = $Root;            Exe = 'npm';   Args = @('run', 'build', '-w', 'apps/web') }
   @{ Name = 'playwright'; Dir = "$Root/apps/web"; Exe = 'npx';   Args = @('playwright', 'test') }
-  @{ Name = 'smoke';      Dir = $Root;            Exe = 'node';  Args = @('apps/web/tests/smoke/smoke.mjs', '--fake-comfy') }
+  @{ Name = 'smoke';      Dir = $Root;            Exe = 'node';  Args = @('apps/web/tests/smoke/smoke.mjs') }
   @{ Name = 'models';     Dir = $Root;            Exe = $Python; Args = @('scripts/check_models.py'); OptIn = $true }
 )
 

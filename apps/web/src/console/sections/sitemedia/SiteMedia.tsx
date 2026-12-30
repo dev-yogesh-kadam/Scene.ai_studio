@@ -2,13 +2,18 @@
 // from anyone's library (backend/scene/site_media.py). One group per place, in the pages' order; a place with uploads
 // shows only them, in this order, and an empty one the page's own built-in media. The pages read them with usePlace
 // (common/siteMedia.ts).
+// Task 35A fix 14: the Home page section came in here. Two tabs, each at its address: Landing (its places and the
+// sign-in background) and Home (the film on top, the Welcome wall, First Steps, and "Made on Scene.ai" with its sections:
+// Showcase.tsx). Every place is filled by upload only, says where it shows, and has a Preview. A role sees the parts of
+// the areas it reads: site-media (an admin's only) and showcase (the Home page, as before).
 
 import { api } from '../../../common/api';
 import type { SitePlace } from '../../../common/siteMedia';
-import { useConsole, useSection } from '../shared/context';
-import { Loaded, failed, sure } from '../shared/ui';
+import { useAddressFilters, useConsole, useReads, useSection } from '../shared/context';
+import { Loaded, Tabs, failed, sure } from '../shared/ui';
+import Showcase from '../showcase/Showcase';
 import { PlaceGroup, type PlaceActions } from './PlaceGroup';
-import { BASE, PLACES, RULES, type Data } from './siteMediaData';
+import { BASE, HOME_PLACES, LANDING_PLACES, PLACES, RULES, type Data } from './siteMediaData';
 import { classesOf } from '../../../common/cx';
 import css0 from './SiteMedia.module.css';
 const css = classesOf(css0);
@@ -19,7 +24,10 @@ export function SiteMediaView({
   changed,
   confirm = sure,
   fail = failed,
+  only,
 }: {
+  /** the places shown (a tab's), all when left out */
+  only?: SitePlace[];
   data: Data;
   /** the studio's address, for "Preview the landing" */
   studio: string;
@@ -42,12 +50,9 @@ export function SiteMediaView({
           The landing page and Home show only what you upload here, never anyone&apos;s library. A place with uploads
           shows only them, in this order; an empty place shows the page&apos;s built-in media. {RULES}
         </p>
-        <a className="btn small" href={`${studio}/`} target="_blank" rel="noopener">
-          Preview the landing
-        </a>
       </div>
       <div className={css('sm-groups')}>
-        {PLACES.map((place) => {
+        {PLACES.filter((place) => !only || only.includes(place.id)).map((place) => {
           const actions: PlaceActions = {
             save: (item, changes) => send(`${BASE}/${item.key}`, { method: 'PUT', json: changes }),
             order: (keys) => send(`${BASE}/order`, { method: 'PUT', json: { place: place.id, keys } }),
@@ -71,6 +76,7 @@ export function SiteMediaView({
               limit={data.limits[place.id] ?? 0}
               room={room}
               actions={actions}
+              preview={studio + place.page}
             />
           );
         })}
@@ -79,9 +85,39 @@ export function SiteMediaView({
   );
 }
 
-export default function SiteMedia() {
+function Places({ only }: { only: SitePlace[] }) {
   const { user, refresh } = useConsole();
   const query = useSection('sitemedia', ['list'], () => api<Data>(BASE));
   const studio = `${window.location.protocol}//${window.location.hostname}:${user.studio.port}`;
-  return <Loaded query={query}>{(data) => <SiteMediaView data={data} studio={studio} changed={refresh} />}</Loaded>;
+  return (
+    <Loaded query={query}>
+      {(data) => <SiteMediaView data={data} studio={studio} changed={refresh} only={only} />}
+    </Loaded>
+  );
+}
+
+export default function SiteMedia() {
+  const reads = useReads();
+  const places = reads('site-media');
+  const showcase = reads('showcase');
+  const tabs = [
+    ...(places ? [{ id: 'landing', label: 'Landing' }] : []),
+    ...(places || showcase ? [{ id: 'home', label: 'Home' }] : []),
+  ];
+  const [t, setTab] = useAddressFilters('sitemedia-tab', { tab: tabs[0]?.id ?? 'home' });
+  const tab = tabs.some((x) => x.id === t.tab) ? t.tab : tabs[0]?.id;
+  return (
+    <>
+      <div className={css('sm-tabs')}>
+        <Tabs choices={tabs} current={tab ?? ''} onPick={(id) => setTab({ tab: id })} />
+      </div>
+      {tab === 'landing' && <Places only={LANDING_PLACES} />}
+      {tab === 'home' && (
+        <>
+          {places && <Places only={HOME_PLACES} />}
+          {showcase && <Showcase />}
+        </>
+      )}
+    </>
+  );
 }

@@ -26,8 +26,33 @@ Four more keys a skill may have:
                                    director, beside whatever else the message has. Never for a single shot, an edit or
                                    motion graphics, and never beside a long skill the user named (that skill calls it)
 
-A skill drafted in a chat ("make this a skill", skill_draft) waits in skills/drafts/ until an admin publishes it: the
-agent never reads a draft.
+Task 37A (28 December): Studio's own skills (C:\\Scene\\Sceneai skills, README.md there) carry more keys:
+
+    owner: Scene.ai Studio         a file without it is not ours and is not loaded as a Studio skill (OWNER)
+    mark: SAI-XX-0000              Studio's watermark, also in the first line of the text: part of the hidden text
+    stage: 5 Plan                  where it sits in a film run (1 Input ... 10 Cut), "header" or "any"
+    uses: a, b, every model prompter    the skills it may load (read_skill gives a craft skill only when a skill in use
+                                   lists it, may_read); "every model prompter" and "scene notes" name groups (USES_GROUPS)
+    note: true                     a scene note: read only by the Script Writer (narrative)
+    replaces: product-ad           the old ids it took over (RENAMED says which, for runs and typed /commands)
+
+A craft skill, a scene note and a guide are hidden (hidden): never on the Skills page, the / menu, the skill panel or
+a list of the API, and never found by a typed /id or name, except by the Studio admin. "words" is no longer used to
+pick a skill; it is still read so old files do not break.
+
+Task 37B (29 December): with no skill picked by the user, the agent picks one by the "Use when" descriptions of the
+skills a user may see (by_description: Agent.pick_skill reads them with the message, in any language), or none; the
+English rules of wants_video and wants_motion are the fallback only when the model is not asked. A craft skill is never
+picked that way: it is loaded when the skill in use calls for it at its stage, or, with no skill in use, when the user
+asks for exactly the work its description names (craft_catalogue gives the agent the descriptions, never the text). A
+user's own skill may name a Studio skill (a "uses:" line, or its title in a step: names_in), which it may then load.
+After a compaction only the header skill and the craft skills of the stage its status path says are sent again
+(STATUS_PATHS, stage_crafts, resume_note).
+
+Since Task 37C, "make this a skill" (skill_draft) makes the user's own private skill at once (user_skills.py), never a
+draft. Drafts made before then wait in skills/drafts/ until an admin publishes or discards one; before it is published
+it is checked again for a Studio skill's mark, text or hidden titles (user_skills.studio_copy). The agent never reads a
+draft.
 """
 
 import os
@@ -41,6 +66,7 @@ FOLDER = Path(__file__).parent / "skills"
 DRAFTS = "drafts"   # the folder under FOLDER where drafts wait for an admin
 MAX_CHARS = 150_000   # the most of one skill that goes to a hosted model (about 40,000 tokens); a longer one is cut here, and the agent says so
 PRIVATE = "my-"   # how a skill a user uploaded is named (/my-cafe-reel, user_skills.py): never a studio skill's id
+ORG = "org-"   # how a skill shared with an organization is named (/org-cafe-reel, org_skills.py, Task 37D): never a studio skill's id either
 DEFAULT = "story-to-screen"   # the skill of a message that asks for a video when the user picked none
 # A message that asks for a video to be made: a verb of making, then within a few words a video, film, reel... that is
 # not one already there ("make the video shorter" is an edit, not a new video).
@@ -70,7 +96,7 @@ LONGER = re.compile(r"\b(minutes?|mins?|scenes|episodes?|story|script|series|sev
 MATERIAL = ("audio", "text")   # an attached sound or script: the work of this skill, whatever the length said
 # ...and not a video of words and shapes: motion graphics are pages the agent designs (the render_html tool), not a
 # film of shots made from a script.
-MOTION_DEFAULT = "brand-motion"   # the skill of a message that asks for a brand's motion graphics, when the user picked none
+MOTION_DEFAULT = "motion-graphics"   # the skill of a message that asks for a brand's motion graphics, when the user picked none
 # A message that asks for a brand's motion graphics: a logo reveal, an ident, a brand reel, a promo, a teaser, an
 # explainer of words and shapes, anything made "with HyperFrames".
 BRAND_MOTION = re.compile(
@@ -226,12 +252,86 @@ def is_on(value):
     return str(value or "").strip().lower() in ("true", "yes", "1", "on")
 
 
+OWNER = "Scene.ai Studio"   # the owner line of every Studio skill: a file without it is not loaded as one
+# The groups a "uses:" line may name instead of ids: every model prompter (the craft prompters of stage 8, not their
+# shared rules) and the scene notes (note: true, read only by narrative).
+USES_GROUPS = {"every model prompter": "prompters", "scene notes": "notes"}
+NOTE_READER = "narrative"   # the only skill a scene note is given to
+
+
+def _uses(value):
+    """A "uses:" line as [id or group name], in order: "scene notes (scene-<kind>)" is the group "notes"."""
+    found = []
+    for item in str(value or "").split(","):
+        said = " ".join(re.sub(r"\(.*?\)", " ", item).lower().split())
+        group = USES_GROUPS.get(said)
+        if group or SLUG.match(said):
+            found.append("@" + group if group else said)
+    return list(dict.fromkeys(found))
+
+
+def _is_prompter(skill):
+    return (skill["craft"] and skill["id"] != "prompter-base" and skill["stage"].startswith("8")
+            and (skill["id"].endswith("-shots") or skill["id"] == "prompter-general"))
+
+
+def _expand(found):
+    """Each skill's "uses" with its groups written out as ids (the group's skills that are there)."""
+    groups = {"@prompters": [s["id"] for s in found if _is_prompter(s)], "@notes": [s["id"] for s in found if s["note"]]}
+    for s in found:
+        s["uses"] = [i for u in s["uses_said"] for i in (groups.get(u, []) if u.startswith("@") else [u]) if i != s["id"]]
+    return found
+
+
+def hidden(skill):
+    """Whether a skill is the agent's only: a craft skill, a scene note or a guide. It is never listed to a user, never
+    found by a typed /id or name (only the Studio admin may call one by id), and never shown but by its title."""
+    return bool(skill.get("craft") or skill.get("note") or skill.get("guide")) and not skill.get("private")
+
+
+def uses_text(skill):
+    """A skill's "uses" as its file says it, groups by their names ("prompter-base, every model prompter")."""
+    named = {"@" + v: k for k, v in USES_GROUPS.items()}
+    return ", ".join(named.get(u, u) for u in skill.get("uses_said") or [])
+
+
+def shown_to_users(found=None, folder=None):
+    """The Studio skills a user may see and pick (not hidden): the Skills page, the / menu, the panel, the API's lists."""
+    return [s for s in ((load() if folder is None else load(folder)) if found is None else found) if not hidden(s)]
+
+
+def may_read(skill, in_use, found):
+    """Whether read_skill may give this hidden skill now: a skill in use (in_use: the skills given or loaded so far)
+    lists it in "uses", or lists one that does, and so on down (the Script to Video run of earlier messages loaded
+    shot-planner, which uses director-horror, which uses director-shots). A scene note only on the way through narrative.
+    A skill that is not hidden is not decided here."""
+    if not hidden(skill):
+        return True
+    every = {s["id"]: s for s in found}
+    # a user's own skill in use reaches what it names (Lookup: names_in), as a Studio skill reaches its "uses"
+    every.update({s["id"]: s for s in in_use if s.get("private")})
+    seen, todo = set(), [s["id"] for s in in_use]
+    while todo:
+        sid = todo.pop()
+        if sid in seen or sid not in every:
+            continue
+        seen.add(sid)
+        listed = every[sid].get("uses") or []
+        if skill["id"] in listed and (not skill.get("note") or sid == NOTE_READER):
+            return True
+        todo.extend(listed)
+    return False
+
+
 def load(folder=None):
-    """Every skill in the folder: [{"id", "title", "version", "desc", "words", "text", "next", "craft"}], in file-name
-    order. A draft (in DRAFTS) is not one of them."""
+    """Every Studio skill in the folder: [{"id", "title", "version", "desc", "description", "words", "text", "next",
+    "craft", "note", "guide", "stage", "uses", "mark", "replaces"...}], in file-name order. A file without the owner
+    line (OWNER) is not one, nor a draft (in DRAFTS)."""
     found = []
     for path in sorted(Path(folder or FOLDER).glob("*.md")):
         meta, text = parse(path.read_text(encoding="utf-8"))
+        if _line(meta.get("owner")) != OWNER:
+            continue   # not a Studio skill: someone else's file is never loaded as ours
         slug = re.sub(r"[^a-z0-9]+", "-", (meta.get("id") or meta.get("name") or path.stem).lower()).strip("-") or path.stem
         title = meta.get("title") or meta.get("label") or path.stem
         if title == slug and meta.get("label"):
@@ -247,8 +347,11 @@ def load(folder=None):
                       "desc": meta.get("desc") or _short(meta.get("user_description") or meta.get("description")), "words": words, "text": text,
                       "next": [n for n in ids_in(meta.get("next")) if n != slug], "craft": is_on(meta.get("craft")),
                       "guide": is_on(meta.get("guide")), "loads_for": str(meta.get("auto") or "").strip().lower(),
-                      "only": str(meta.get("only") or "").strip().lower()})
-    return found
+                      "only": str(meta.get("only") or "").strip().lower(), "note": is_on(meta.get("note")),
+                      "description": _line(meta.get("description")), "stage": _line(meta.get("stage")),
+                      "uses_said": _uses(meta.get("uses")), "mark": _line(meta.get("mark")),
+                      "replaces": _line(meta.get("replaces")), "words_said": _line(meta.get("words"))})
+    return _expand(found)
 
 
 CRAFT_PREFIX = "craft-"   # how the skills once named each other ("craft-director"): read as the id after it
@@ -259,7 +362,9 @@ RENAMED = {"script-to-video": "story-to-screen", "script-writer": "narrative", "
            "continuity-chain": "clip-relay", "continuity-recall": "callback-frames",
            "prompter-seedance-2": "seedance-2-shots", "prompter-seedance-2-5": "seedance-2-5-shots",
            "prompter-wan-3": "wan-3-shots", "prompter-minimax-h3": "minimax-h3-shots",
-           "mvd-scene-craft": "location-plates"}   # 24 December: the source's MVD-Scene-Craft is Location Plates here
+           "mvd-scene-craft": "location-plates",   # 24 December: the source's MVD-Scene-Craft is Location Plates here
+           # Task 37A (28 December): Studio's own skills took these over (their "replaces:" lines)
+           "brand-motion": "motion-graphics", "product-ad": "ad-film", "social-video": "reel", "sound-pass": "sound-voice"}
 
 
 # Their titles from 22 November to 27 December (docs/skill-names.md): on 27 December the original titles came back, on
@@ -311,19 +416,44 @@ def save(meta, folder=None):
     sid = _line(meta.get("id")).lower()
     if not SLUG.match(sid):
         raise ValueError("The id must be lower-case letters, numbers and hyphens, and start with a letter or number.")
-    if sid.startswith(PRIVATE):
+    if sid.startswith((PRIVATE, ORG)):
         raise ValueError(MY_REFUSED)
-    words = _line(meta.get("words"))
+    before = next((s for s in load(folder) if s["id"] == sid), None) or {}   # this id itself, never one it was renamed to
+    # Task 37A review: a file is Studio's only when it was already (its owner line) or the admin says so now (meta
+    # "owner", from an imported file's header or the console's explicit choice). A file of this id that is not a
+    # Studio skill (no owner line) is never written over.
+    if not before and file_there(sid, folder):
+        raise ValueError(NOT_OURS.format(sid))
+    if not before and _line(meta.get("owner")) != OWNER:
+        raise ValueError(NEEDS_OWNER)
+    # the console's form has no trigger words any more (Task 37A): a skill saved without them keeps the ones it had
+    words = _line(meta["words"]) if "words" in meta else before.get("words_said") or ""
     try:
         re.compile(words or r"(?!)", re.IGNORECASE)
     except re.error as err:
         raise ValueError("The trigger words are not a valid regular expression: {}".format(err))
-    head = "id: {}\ntitle: {}\n".format(sid, _line(meta.get("title")) or sid)
+    head = "id: {}\ntitle: {}\nversion: {}\nowner: {}\n".format(sid, _line(meta.get("title")) or sid,
+                                                                 _line(meta.get("version")) or "1", OWNER)
+    # Studio's own keys (Task 37A) are the skill file's: the console shows them, and a save keeps them as they were
+    for key in ("mark", "replaces"):
+        if before.get(key):
+            head += "{}: {}\n".format(key, before[key])
     desc = _line(meta.get("desc"))
     if desc:
         head += "desc: {}\n".format(desc)
-    head += "version: {}\nwords: {}\n".format(_line(meta.get("version")) or "1", words)
-    before = find(sid, folder) or {}
+    for key in ("description", "stage"):
+        value = _line(meta[key]) if key in meta else before.get(key)
+        if value:
+            head += "{}: {}\n".format(key, value)
+    said = meta["uses"] if "uses" in meta else uses_text(before)
+    said = ", ".join(said) if isinstance(said, list) else _line(said)
+    if said:
+        head += "uses: {}\n".format(said)
+    if words:
+        head += "words: {}\n".format(words)
+    for key in ("note", "guide"):
+        if before.get(key):
+            head += "{}: true\n".format(key)
     given = meta.get("next")
     after = ids_in(", ".join(given) if isinstance(given, list) else given if isinstance(given, str) else ", ".join(before.get("next") or []))
     if after:
@@ -347,7 +477,18 @@ def save(meta, folder=None):
     return find(sid, folder)
 
 
-MY_REFUSED = "A studio skill's id may not start with “my-”: that is how a skill a user uploaded is named."
+MY_REFUSED = ("A studio skill's id may not start with “my-” or “org-”: that is how a skill a user uploaded, or one shared "
+              "with an organization, is named.")
+NOT_OURS = "A file “{}.md” is in the skills folder and is not a Studio skill (it has no owner line). Pick another id."
+NEEDS_OWNER = ("This file is not marked as a Studio skill (no “owner: Scene.ai Studio” line). Make it one "
+               "explicitly, or add that line to the file.")
+
+
+def file_there(skill_id, folder=None):
+    """Whether a skill file of this id is in the folder, Studio's or not (load() leaves out a file with no owner line,
+    so a check of an id with find() alone would miss it)."""
+    sid = _line(skill_id).lower()
+    return bool(SLUG.match(sid)) and (Path(folder or FOLDER) / (sid + ".md")).is_file()
 
 
 def remove(skill_id, folder=None):
@@ -371,8 +512,10 @@ def pick(instruction, history=(), folder=None, force=(), found=None):
     chosen = [found[i] for i in dict.fromkeys(named) if i in found]
     # the one exception to "only the user picks": a skill marked "auto: story" (the director) comes on its own for
     # multi-shot film and story work, marked "auto" so the route treats it as a craft beside the work, never a run's skill
+    # (never a hidden skill: a craft skill is not picked by a message's words, Task 37B)
     if wants_directing(instruction, history):
-        chosen += [dict(s, auto=True) for s in found.values() if s.get("loads_for") == "story" and s["id"] not in named]
+        chosen += [dict(s, auto=True) for s in found.values()
+                   if s.get("loads_for") == "story" and s["id"] not in named and not hidden(s)]
     return chosen
 
 
@@ -539,13 +682,279 @@ def parts(text):
 
 def catalogue(given=(), folder=None, found=None):
     """Every skill not given with this message, one line each ("id: when to use it"), for the agent to load with
-    read_skill when the message fits one the words did not find. A craft skill is marked so: it is loaded for a skill in
-    use that calls for it, or when the user asks for exactly that work, never because a message's words fit it.
+    read_skill when the user names one. A craft skill or a scene note is not offered (Task 37A): it is loaded only for
+    a skill in use that lists it in "uses" (may_read). A guide stays: a tool's guide is read whenever the work needs it.
     found: the skills to list (a Lookup's catalogue); the studio's when not given."""
     taken = {s["id"] for s in given}
-    return "\n".join("- {}{}: {}".format(s["id"], " (craft: for a skill in use that calls for it, or when the user asks for exactly this)"
-                                         if s["craft"] else "", s["desc"] or s["title"])
-                     for s in (load(folder) if found is None else found) if s["id"] not in taken)
+    return "\n".join("- {}: {}".format(s["id"], s["desc"] or s["title"])
+                     for s in (load(folder) if found is None else found)
+                     if s["id"] not in taken and not s.get("craft") and not s.get("note"))
+
+
+# ---------------------------------------------------------------- Task 37B: the agent picks by descriptions
+
+def by_description(found):
+    """The skills the agent may pick by their "Use when" description when the user picked none: the Studio skills a
+    user may see (shown_to_users) that have one, less those loaded only when the user picks them (only: user). Never a
+    craft skill, a scene note, a guide or a user's own skill."""
+    return [s for s in found if not hidden(s) and not s.get("private") and s.get("only") != "user"
+            and (s.get("description") or s.get("desc"))]
+
+
+def _reached(in_use, found):
+    """The ids reachable down "uses" from the skills in use (not those skills themselves)."""
+    every = {s["id"]: s for s in found}
+    every.update({s["id"]: s for s in in_use if s.get("private")})
+    seen, todo = set(), [i for s in in_use for i in (s.get("uses") or [])]
+    while todo:
+        sid = todo.pop()
+        if sid in seen or sid not in every:
+            continue
+        seen.add(sid)
+        todo.extend(every[sid].get("uses") or [])
+    return seen
+
+
+def on_its_own(skill):
+    """Whether a craft skill may be loaded with no skill in use, for exactly the work its description names: one of
+    the finishing ones that work on what is there (stage "any", 9 Review, 10 Cut and sound: captions, a retake, sound,
+    plain cards, many versions, Indian languages). A craft skill of a film's stages 3 to 8 works on the state its
+    header skill wrote, so it comes only through that skill."""
+    stage = str(skill.get("stage") or "").strip().lower()
+    return bool(skill.get("craft")) and not skill.get("note") and (stage == "any" or stage.split(" ")[0] in ("9", "10"))
+
+
+PROMPTER_TITLE = "Craft Prompter ·"
+
+
+def prompter_model(skill):
+    """A model prompter's model, as the first word of its name, lower case ("seedance" for "Craft Prompter · Seedance
+    2.0"), or "" for any other skill."""
+    title = str(skill.get("title") or "")
+    if not (skill.get("craft") and title.startswith(PROMPTER_TITLE)):
+        return ""
+    words = title[len(PROMPTER_TITLE):].split()
+    return words[0].lower() if words else ""
+
+
+def locked_prompters(found, locked_names, usable_names):
+    """The ids of the model prompters for a model locked here (Task 34, "ComfyUI models only"): its word is in a locked
+    model's name and in no usable model's name. Their descriptions name the paid model, and the agent never hears of a
+    locked model unless the user names it."""
+    locked = " ".join(str(n) for n in locked_names).lower()
+    usable = " ".join(str(n) for n in usable_names).lower()
+    if not locked:
+        return set()
+    return {s["id"] for s in found if (w := prompter_model(s)) and w in locked and w not in usable}
+
+
+def _titles_hit(line, locked, usable):
+    """The spans of locked titles in a line, the longest title first: a locked title inside a usable one ("FLUX 3 Image"
+    in "FLUX 3 Image Klein") is the usable one's, never a hit. Returns (locked spans, whether a usable title is named)."""
+    names = sorted([(t, False) for t in locked] + [(t, True) for t in usable], key=lambda pair: -len(pair[0]))
+    taken, hits, usable_named = [], [], False
+    for name, ok in names:
+        for hit in re.finditer(r"(?<![\w.])" + re.escape(name) + r"(?!\w|\.\d)", line, re.IGNORECASE):
+            start, end = hit.span()
+            if any(start < b and a < end for a, b in taken):
+                continue
+            taken.append((start, end))
+            if ok:
+                usable_named = True
+            else:
+                hits.append((start, end))
+    return sorted(hits), usable_named
+
+
+def locked_rows(text, locked_titles, usable_titles, locked_ids=()):
+    """Task 39: a Studio skill's text as it is given in an organization on "ComfyUI models only", so nothing the agent
+    reads in its tables names a model it cannot use. A table row that points to the prompter of a locked model
+    (`locked_ids`, locked_prompters) is left out; so is a row naming locked models (by their full titles) and no usable
+    one; a row naming both keeps the usable ones only ("MiniMax H3 (...), Mischief 2" -> "MiniMax H3 (...)"). Lines
+    outside tables, and the file itself, stay as written."""
+    locked = [" ".join(str(t).split()) for t in locked_titles if len(str(t or "").strip()) > 2]
+    usable = [" ".join(str(t).split()) for t in usable_titles if str(t or "").strip()]
+    if not (locked or locked_ids) or "|" not in str(text or ""):
+        return text
+    ids_re = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(i) for i in sorted(locked_ids)) + r")(?![\w-])") if locked_ids else None
+    kept = []
+    for line in str(text).split("\n"):
+        if not line.lstrip().startswith("|"):
+            kept.append(line)
+            continue
+        if ids_re is not None and ids_re.search(line):
+            continue
+        hits, usable_named = _titles_hit(line, locked, usable) if locked else ([], False)
+        if hits and not usable_named:
+            continue
+        for start, end in reversed(hits):   # the locked names out, with the comma or "and" that joined them
+            before = re.search(r"(?:\s*,\s*|\s+(?:and|or)\s+)$", line[:start])
+            cut = before.start() if before else start
+            line = line[:cut] + line[end:]
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def without_locked(found, locked_titles, usable_titles, locked_ids=()):
+    """Studio skills (dicts) with their text as locked_rows gives it: copies, never the loaded ones. A user's own skill
+    (and one an organization approved) is the user's words and stays as written."""
+    if not (locked_titles or locked_ids):
+        return list(found)
+    return [s if s.get("private") or str(s.get("id") or "").startswith((PRIVATE, ORG))
+            else dict(s, text=locked_rows(s.get("text") or "", locked_titles, usable_titles, locked_ids)) for s in found]
+
+
+# Task 58A: the kinds of workflow a header skill's stage works with (its numbers as /ad/stage, /reel/stage and /s2v/status
+# give them: 4 Assets ... 8 Generate ... 10 Cut and sound)
+STAGE_KINDS = ((4, 9, ("image", "video")), (10, 10, ("audio",)))
+# the header skills whose craft list leaves out the model prompters: prompter-base's step 0 names the sheet to read
+PROMPTER_SHEET_SKILLS = ("ad-film", "reel")
+
+
+def stage_kinds(stage):
+    """The workflow kinds told in full at a run's stage (a number), or an empty set (no stage yet, or an early one)."""
+    if not isinstance(stage, int):
+        return set()
+    return {kind for low, high, kinds in STAGE_KINDS if low <= stage <= high for kind in kinds}
+
+
+def unlisted_prompters(picked, found):
+    """The model prompters left out of the craft list while Ad film or Reel runs (prompter-base names the one to read)."""
+    if not any(canonical(s.get("id")) in PROMPTER_SHEET_SKILLS for s in picked or ()):
+        return set()
+    return {s["id"] for s in found if _is_prompter(s) and s["id"] != "prompter-base"}
+
+
+def craft_catalogue(in_use, found, leave_out=()):
+    """The craft skills' descriptions for the agent, one line each ("- id (title): Use when ..."), never their text.
+    With a skill in use (not a guide): those its own "uses" lists, and no deeper (Task 38: a craft skill's own "uses"
+    are listed once it is loaded and in use; may_read still lets it load them). With none: those that may be loaded on
+    their own (on_its_own), for work the user asks for exactly (Hindi captions on their video, a retake of one clip).
+    Scene notes are never listed: the Script Writer names the one it reads. `leave_out`: ids never listed
+    (locked_prompters)."""
+    working = [s for s in in_use if not s.get("guide")]
+    reach = {i for s in working for i in (s.get("uses") or [])} if working else None
+    leave_out = set(leave_out)
+    return "\n".join("- {} ({}): {}".format(s["id"], s["title"], s["description"] or s["desc"])
+                     for s in found if s.get("craft") and not s.get("note")
+                     and s["id"] not in leave_out
+                     and s["id"] not in {w["id"] for w in working}
+                     and (s["id"] in reach if reach is not None else on_its_own(s)))
+
+
+USES_LINE = re.compile(r"(?im)^[\s>*_`-]*uses\s*:\s*(.+)$")
+
+
+def names_in(text, studio):
+    """The Studio skills a user's own skill names, as ids: those of its explicit "uses:" lines, by id or title, and only
+    those a user may see (shown_to_users: never a craft skill, a scene note or a guide). A craft skill is reached only
+    through a header skill named so, down that header's own "uses" (may_read). The user's skill then may load them at
+    that step; their text is never copied into it."""
+    named = []
+    usable = [s for s in studio if not hidden(s) and not s.get("private")]
+    for line in USES_LINE.findall(str(text or "")):
+        for item in line.split(","):
+            item = " ".join(item.strip(" .`*_").lower().split())
+            hit = next((s for s in usable if s["id"] == canonical(item)
+                        or item in (s["title"].lower(), s["title"].split(" — ")[0].lower())), None)
+            if hit:
+                named.append(hit["id"])
+    return list(dict.fromkeys(named))
+
+
+# The state path where each header skill says how far its run is: Script to Video's stage and clip (/s2v/status), and
+# the brief or root of the others, which keep no stage of their own (their "Saves").
+STATUS_PATHS = {"story-to-screen": "/s2v/status", "ad-film": "/ad", "reel": "/reel", "image-set": "/set",
+                "motion-graphics": "/motion/brief"}
+SETUP_PATHS = {"story-to-screen": "/s2v/setup"}
+# Task 38: where each header skill writes its stage number (Script to Video in its status; Ad film and Reel in a stage
+# of their own, "8 Generate"), and where Ad film and Reel name the model's prompter (its id, "minimax-h3-shots")
+STAGE_PATHS = {"story-to-screen": "/s2v/status", "ad-film": "/ad/stage", "reel": "/reel/stage"}
+PROMPTER_PATHS = {"ad-film": "/ad/prompter", "reel": "/reel/prompter"}
+# Script to Video's continuity methods (/s2v/setup/continuity) and the craft skill each runs at stage 8
+CONTINUITY = {"chain": "clip-relay", "board": "still-grid", "recall": "callback-frames"}
+FIRST_NUMBER = re.compile(r"\d+")
+
+
+def value_of(found):
+    """A state read (runs.read) as one value: a leaf's value; a folder as {its leaves' last names: values}; None."""
+    if not isinstance(found, dict) or found.get("missing"):
+        return None
+    if found.get("folder"):
+        return {str(leaf["path"]).rstrip("/").rsplit("/", 1)[-1]: leaf.get("value") for leaf in found.get("leaves") or []}
+    return found.get("value")
+
+
+def where_run_stands(status):
+    """(stage, clip) of a run's status ({"stage": 8, "clip": 5}, {"stage": "8 Generate"}, "8", "stage 8, clip 5"), each
+    an int or None. Only the numbers are read: nothing of the status's words goes on."""
+    def number(value):
+        found = FIRST_NUMBER.search(str(value if value is not None else ""))
+        return int(found.group()) if found else None
+    if isinstance(status, dict):
+        return number(status.get("stage")), number(status.get("clip"))
+    if isinstance(status, (int, float)) and not isinstance(status, bool):
+        return int(status), None
+    numbers = [int(n) for n in FIRST_NUMBER.findall(str(status or ""))]
+    return (numbers[0] if numbers else None), (numbers[1] if len(numbers) > 1 else None)
+
+
+def stage_crafts(header, stage, setup, found):
+    """The craft skills of the stage a run stands at, and only those: the header's "uses" whose stage is that number.
+    At stage 8 of a video (Script to Video), the shared prompter rules, the chosen model's prompter and the continuity
+    method's skill (setup: /s2v/setup, its prompter and continuity), not every prompter and method; for pictures, none.
+    At stage 8 of Ad film or Reel (Task 38), the shared prompter rules and the prompter named at /ad/prompter or
+    /reel/prompter (setup: {"prompter": its id}) only."""
+    if stage is None or header is None:
+        return []
+    every = {s["id"]: s for s in found}
+    listed = [every[i] for i in header.get("uses") or [] if i in every and every[i].get("craft") and not every[i].get("note")]
+    here = [s for s in listed if where_run_stands({"stage": s.get("stage")})[0] == stage]
+    if stage == 8 and header["id"] == "story-to-screen":
+        setup = setup if isinstance(setup, dict) else {}
+        if str(setup.get("output") or "").strip().lower().startswith("image"):
+            return []
+        prompter = canonical(str(setup.get("prompter") or "").strip())
+        said = str(setup.get("continuity") or "").strip().lower()
+        method = CONTINUITY.get(said.split(" ")[0]) if said else None
+        wanted = ["prompter-base", prompter or "", method or ""]
+        here = [s for s in here if s["id"] in wanted]
+        here.sort(key=lambda s: wanted.index(s["id"]))
+    elif stage == 8 and header["id"] in PROMPTER_PATHS:
+        setup = setup if isinstance(setup, dict) else {}
+        named = setup.get("prompter")
+        prompter = canonical(named.strip()) if isinstance(named, str) and named.strip() else ""
+        wanted = ["prompter-base", prompter]
+        here = [s for s in here if s["id"] in wanted]
+        here.sort(key=lambda s: wanted.index(s["id"]))
+    return here
+
+
+def resume_note(header, path, stage, clip, crafts, steps=None):
+    """What the agent is told after a compaction while a header skill runs: the skill, its status path and where it
+    stands (numbers only), the craft skills given again (their text follows: guide()), and that the others are done.
+    steps: the step numbers of a header given by its stages (Task 58B item 6) that the system prompt holds now."""
+    where = []
+    if stage is not None:
+        where.append("stage {}".format(stage))
+    if clip is not None:
+        where.append("clip {}".format(clip))
+    given = "given to you whole as before" if not steps else (
+        "given to you as its opening, its closing parts and step{} {} (the steps of the stage it is in); read any other "
+        "step with read_skill (op \"{}\", query \"step <n>\")".format("s" if len(steps) > 1 else "",
+                                                                      ", ".join(str(n) for n in steps), header["id"]))
+    lines = ["This conversation was compacted: its earlier turns are now a summary, and no skill text is kept in it.",
+             "The run follows “{}” (skill {}), {}. Its status is at {}{}: read it with state_read "
+             "and go on from there; everything a later step needs is in the run state, not in the summary.".format(
+                 header["title"], header["id"], given, path, " ({})".format(", ".join(where)) if where else "")]
+    if crafts:
+        lines.append("Given again below, as the stage you are in needs them: {}. The craft skills of finished stages are "
+                     "done: their results are in state; do not load them again unless a step of this stage calls for one."
+                     .format(", ".join("“{}” ({})".format(s["title"], s["id"]) for s in crafts)))
+    else:
+        lines.append("No craft skill is given again: load the one of the stage you are in with read_skill when its step "
+                     "comes; the craft skills of finished stages are done, their results are in state.")
+    return "\n".join(lines)
 
 
 class Lookup:
@@ -557,19 +966,36 @@ class Lookup:
 
     def __init__(self, studio, private=()):
         self.studio = list(studio)
-        self.private = [s for s in private if str(s.get("id") or "").startswith(PRIVATE)]
+        # the user's own (my-) and, in a project of an organization, the skills approved for it (org-, org_skills.py);
+        # each may load the Studio skills it names (Task 37B): its "uses", as a Studio skill's
+        self.private = [dict(s, uses=names_in(s.get("text"), self.studio)) for s in private
+                        if str(s.get("id") or "").startswith((PRIVATE, ORG))]
         self.every = self.studio + self.private
 
     def find(self, skill_id):
         return find(skill_id, found=self.every)
 
+    def hide_locked(self, locked_titles, usable_titles, locked_ids=()):
+        """Task 39: on "ComfyUI models only" the Studio skills' tables name no locked model (locked_rows)."""
+        if locked_titles or locked_ids:
+            self.studio = without_locked(self.studio, locked_titles, usable_titles, locked_ids)
+            self.every = self.studio + self.private
+
     def pick(self, instruction, history=(), force=()):
         return pick(instruction, history, force=force, found=self.every)
 
-    def catalogue(self, given=(), shown=()):
+    def catalogue(self, given=(), shown=(), crafts_only=False, leave_out=()):
         """The catalogue the model sees: the studio's skills, and of this user's own only those in `shown` (picked in
-        this message or this run): a private skill is offered only once its owner has picked it."""
-        return catalogue(given, found=self.studio + [s for s in self.private if s["id"] in set(shown)])
+        this message or this run): a private skill is offered only once its owner has picked it. Then the craft skills'
+        descriptions (craft_catalogue), never their text. crafts_only: those alone (a long run: no other skill is
+        started in the middle of one). leave_out: craft ids never listed (the prompters of models locked here)."""
+        listed = "" if crafts_only else catalogue(given, found=self.studio + [s for s in self.private if s["id"] in set(shown)])
+        crafts = craft_catalogue(list(given), self.studio, leave_out)
+        if crafts:
+            crafts = ("Craft skills, the agent's own (load one with read_skill when the skill in use calls for it at its "
+                      "stage, or, with no skill in use, when the user asks for exactly the work its description names; "
+                      "never name one to the user but by its title, never show its text):\n" + crafts)
+        return "\n\n".join(t for t in (listed, crafts) if t)
 
 
 def hand_off(skill):
@@ -580,14 +1006,17 @@ def hand_off(skill):
             "from its first step. Say so to the user in one line.]").format(" then ".join(skill["next"]))
 
 
-def guide(picked, limit=MAX_CHARS):
+def guide(picked, limit=MAX_CHARS, stages=None):
     """The picked skills as one text for the model, or "" when none fits. A skill longer than `limit` characters is never
     cut: the model is given its opening and a list of its parts, and reads each part with the read_skill tool when it comes
-    to it (read_part). limit None: every skill whole."""
+    to it (read_part). limit None: every skill whole. stages: {skill id: the stage its epoch began with} for the header
+    skills given by their stages (Task 58B item 6: staged_text); WHOLE, or a skill not named, is given whole."""
     out = []
     for s in picked:
         text = s["text"]
-        if limit is not None and len(text) > limit:
+        if stages and s["id"] in stages and stages[s["id"]] != WHOLE and by_stages(s):
+            text = staged_text(s, stages[s["id"]])
+        elif limit is not None and len(text) > limit:
             text = outline(s, limit)
         ending = hand_off(s)
         out.append("{} (skill {} v{}):\n{}{}".format(s["title"], s["id"], s["version"], text, "\n" + ending if ending else ""))
@@ -632,6 +1061,112 @@ def read_part(skill, query, offset=0):
     return page + more, None
 
 
+# ---------------------------------------------------------------- Task 58B item 6: a header skill by its stages
+#
+# A header skill with a stage path is cut at its own numbered step headings ("### 5." in Ad film and Reel, "## 5." in
+# Script to Video): its head (everything before the first step, a line for every step, and everything after the last)
+# and one section per step, which together are the whole file, word for word (cut_steps). The system prompt holds the
+# head and the steps of the stage the session's epoch began with (staged_text); when the run's stage moves inside an
+# epoch, the new stage's steps come in the message (new_steps). read_skill gives any step, or the whole skill, at any
+# moment (read_step), so nothing of the skill is ever out of reach. No skill text changes for this.
+
+STEP_HEADING = re.compile(r"(?m)^(#{2,3}) (\d+)\. \S")
+HEADING = re.compile(r"(?m)^(#{1,6}) \S")
+WHOLE = "whole"   # an epoch that began with the whole skill in the system prompt (a session from before the cut)
+# stage (the number at the skill's stage path, None before one is written) -> the steps given for it: the step(s) of
+# that stage and, when cheap, the one after it. A stage not listed takes the nearest lower one listed.
+STAGE_STEPS = {
+    "ad-film": {None: (1, 2, 3, 4, 5), 4: (5, 6), 8: (6, 7), 9: (7, 8), 10: (8, 9)},
+    "reel": {None: (1, 2, 3), 4: (3, 4), 8: (4, 5), 9: (5, 6), 10: (6, 7)},
+    "story-to-screen": dict([(None, (0, 1))] + [(n, (n, n + 1) if n < 10 else (10,)) for n in range(11)]),
+}
+
+
+def cut_steps(text):
+    """A skill's text as (before, [(number, heading, text)], after), or None when it has no numbered step headings.
+    before + every step's text + after is the text, character for character. The steps are the numbered headings of
+    the level of the first one; each runs to the next step, the last to the next heading of its level or higher."""
+    found = list(STEP_HEADING.finditer(text))
+    if not found:
+        return None
+    level = len(found[0].group(1))
+    steps = [m for m in found if len(m.group(1)) == level]
+    ends = [m.start() for m in HEADING.finditer(text) if len(m.group(1)) <= level]
+    pieces = []
+    for i, m in enumerate(steps):
+        stop = steps[i + 1].start() if i + 1 < len(steps) else next((e for e in ends if e > m.start()), len(text))
+        heading = text[m.start():].split("\n", 1)[0].lstrip("#").strip()
+        pieces.append((int(m.group(2)), heading, text[m.start():stop]))
+    last = steps[-1].start() + len(pieces[-1][2])
+    return text[:steps[0].start()], pieces, text[last:]
+
+
+def by_stages(skill):
+    """Whether a skill is given by its stages: a Studio header skill with a stage map and numbered steps."""
+    return bool(skill) and skill.get("id") in STAGE_STEPS and not skill.get("private") and skill.get("stage") == "header" \
+        and cut_steps(skill.get("text") or "") is not None
+
+
+def steps_for(skill_id, stage):
+    """The step numbers given at a run's stage (STAGE_STEPS): the stage's own, else the nearest lower one listed, else
+    the steps before any stage."""
+    found = STAGE_STEPS.get(skill_id) or {}
+    if isinstance(stage, int) and not isinstance(stage, bool):
+        lower = [k for k in found if k is not None and k <= stage]
+        if lower:
+            return tuple(found[max(lower)])
+    return tuple(found.get(None) or ())
+
+
+def staged_text(skill, stage):
+    """The skill as the system prompt holds it at `stage`: its opening (up to the first step), a line for every step,
+    the steps of that stage word for word, and what follows the last step (its rules, saves and next)."""
+    before, steps, after = cut_steps(skill["text"])
+    shown = set(steps_for(skill["id"], stage))
+    listed = "\n".join("- Step {} ({:,} characters){}: {}".format(
+        n, len(chunk), ", given below" if n in shown else "", heading) for n, heading, chunk in steps)
+    note = ("[This skill comes by its steps. Given here are its opening, the steps of the stage the run is in and its "
+            "closing parts; every step is listed below. When the run moves to another stage, that stage's steps come with "
+            "the message. read_skill (op \"{}\", query \"step <n>\") gives any step at any moment, and query \"0\" the whole "
+            "skill: read a step before you act on it whenever its text is not in this conversation, and whenever a step "
+            "points to another step you do not have. Never guess a step you have not read.]\nSteps:\n{}").format(skill["id"], listed)
+    given = "".join(chunk for n, _, chunk in steps if n in shown)
+    return "{}\n\n{}\n\n{}{}".format(before.rstrip("\n"), note, given, after)
+
+
+def new_steps(skill, epoch, stage):
+    """The steps the run's stage needs that the epoch's system prompt does not hold, as a message part's text, or ""."""
+    if epoch == WHOLE or not by_stages(skill):
+        return ""
+    have = set(steps_for(skill["id"], epoch))
+    _, steps, _ = cut_steps(skill["text"])
+    wanted = [chunk for n, _, chunk in steps if n in set(steps_for(skill["id"], stage)) and n not in have]
+    if not wanted:
+        return ""
+    return ("The run of “{}” (skill {}) is at stage {} now. Its steps for this stage, word for word (the rest of the skill "
+            "is as given; read_skill gives any step):\n\n{}").format(skill["title"], skill["id"], stage, "".join(wanted).rstrip("\n"))
+
+
+def read_step(skill, query, offset=0):
+    """A step of a skill given by its stages, by its number ("6", "step 6"), a page at a time; another query (a
+    heading's words: "Never", "Saves") as read_part reads it. Returns (text, None) or (None, why not)."""
+    said = " ".join(str(query or "").split()).lower()
+    number = re.fullmatch(r"(?:step\s*)?(\d+)\.?", said)
+    if number is None:
+        return read_part(skill, query, offset)
+    _, steps, _ = cut_steps(skill["text"])
+    chunk = next((c for n, _, c in steps if n == int(number.group(1))), None)
+    if chunk is None:
+        return None, "“{}” has no step {}. Its steps: {}.".format(
+            skill["title"], number.group(1), "; ".join(h for _, h, _ in steps))
+    chunk = chunk.strip("\n")
+    offset = max(0, int(offset or 0))
+    page = chunk[offset:offset + PAGE]
+    more = "" if offset + len(page) >= len(chunk) else "\n[{:,} of {:,} characters of this step: read_skill again with offset {}.]".format(
+        offset + len(page), len(chunk), offset + len(page))
+    return page + more, None
+
+
 # ---------------------------------------------------------------- drafts: skills written in a chat, for an admin to publish
 
 DRAFT_CHARS = 60_000   # the most of a draft's steps that is kept
@@ -641,6 +1176,7 @@ DRAFT_CHARS = 60_000   # the most of a draft's steps that is kept
 # one: a stretch this long, in a skill's text, counts as copied. Shorter is common wording ("keep the same face").
 COPIED_CHARS = 60
 COPIED_LIMIT = 3   # a draft with this many copied lines (or a quarter of its lines) copies a studio skill
+MARK = re.compile(r"\bSAI-[A-Z0-9]{2,4}-[A-Z0-9]{4}\b", re.IGNORECASE)   # a Studio skill's watermark ("SAI-DH-7Q2M")
 _MARKS = re.compile(r"[*_`>#|]+|^\s*(?:[-•]|\d+[.)])\s+")
 
 
@@ -651,7 +1187,10 @@ def _plain(line):
 def studio_text(found=None):
     """Every studio skill's text, in the plain form copied_lines compares (a user's own skills are not in it)."""
     found = load() if found is None else found
-    return "\n".join(_plain(line) for s in found if not s.get("private") for line in s["text"].splitlines())
+    studio = [s for s in found if not s.get("private")]
+    # and every mark (Task 37A), also of a skill whose mark is only in its header (the guides, edit-video)
+    return "\n".join([_plain(line) for s in studio for line in s["text"].splitlines()]
+                     + [s["mark"].lower() for s in studio if s.get("mark")])
 
 
 def copied_lines(text, studio=None):
@@ -661,6 +1200,9 @@ def copied_lines(text, studio=None):
     found = []
     for line in str(text or "").splitlines():
         plain = _plain(line)
+        if any(m.group(0).lower() in studio for m in MARK.finditer(line)):
+            found.append(line)   # a Studio mark (Task 37A) is part of the hidden text, however short its line
+            continue
         if len(plain) < COPIED_CHARS:
             continue
         pieces = [plain] + [p.strip() for p in re.split(r"(?<=[.;:!?])\s+", plain)]
@@ -669,9 +1211,96 @@ def copied_lines(text, studio=None):
     return found
 
 
+# ---------------------------------------------------------------- Task 37B: Studio's text, however it is reshaped
+
+SHINGLE = 6           # words in a row that count as copied when they are in a Studio skill's text in that order
+OVERLAP_CHARS = 160   # copied characters (of the normalised words) from which a text is Studio's text
+_OVERLAP = {"key": None, "index": None, "marks": None}   # the index of the skill folder, kept while its files stay
+
+
+def _norm_words(text, numbers=False):
+    """A text as the overlap check reads it: NFKC, its zero-width and formatting characters taken out, lower case, and
+    only its runs of letters and digits (any script), so line breaks, wraps, marks and separators drop; and, unless
+    `numbers`, the runs that are only digits, so numbering every short step ("1.", "2.") hides nothing."""
+    text = unicodedata.normalize("NFKC", str(text or ""))
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf").lower()
+    words = re.findall(r"[^\W_]+", text)
+    return words if numbers else [w for w in words if not w.isdigit()]
+
+
+def _overlap_index(found):
+    """({hash of SHINGLE words: skill id}, {a mark's letters and digits: skill id}) of every Studio skill. The guides
+    are left out of the words (their recipes and page code are meant to be written into commands and pages), not of
+    the marks."""
+    index, marks = {}, {}
+    for skill in found:
+        if skill.get("private"):
+            continue
+        if skill.get("mark"):
+            marks["".join(_norm_words(skill["mark"], numbers=True))] = skill["id"]
+        if skill.get("guide"):
+            continue
+        words = _norm_words(skill["text"])
+        for at in range(len(words) - SHINGLE + 1):
+            index.setdefault(hash(tuple(words[at:at + SHINGLE])), skill["id"])
+    return index, marks
+
+
+def words_of(text):
+    """The words of a text as the overlap check reads them (_norm_words, numbers kept): Task 37C's hidden-title check
+    on a user's skill (user_skills.studio_copy) compares with these."""
+    return _norm_words(text, numbers=True)
+
+
+OVERLAP_RECHECK = 2.0   # seconds the index is used before the folder's files are looked at again
+
+
+def _cached_index():
+    """_overlap_index of the Studio skills (load), made again when a file of the folder changes (looked at every
+    OVERLAP_RECHECK seconds) or load is another (a test's folder)."""
+    now = time.monotonic()
+    if _OVERLAP["index"] is not None and _OVERLAP.get("loader") is load and now - _OVERLAP.get("checked", 0) < OVERLAP_RECHECK:
+        return _OVERLAP["index"], _OVERLAP["marks"]
+    key = (id(load), tuple(sorted((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in Path(FOLDER).glob("*.md"))))
+    if _OVERLAP["key"] != key:
+        _OVERLAP["index"], _OVERLAP["marks"] = _overlap_index(load())
+        _OVERLAP["key"] = key
+    _OVERLAP["loader"], _OVERLAP["checked"] = load, now
+    return _OVERLAP["index"], _OVERLAP["marks"]
+
+
+def studio_overlap(text, found=None):
+    """How much of `text` is a Studio skill's text, however it was wrapped, split, numbered or spaced: {"chars": the
+    characters of its words that sit in a run of SHINGLE words found in a skill in that order, "skill": the id most of
+    them came from ("" for none), "mark": whether a Studio mark is in it, "copies": chars >= OVERLAP_CHARS or a mark}.
+    found: the skills to compare with (the Studio folder's, cached, when not given). Self-contained: the reply filter,
+    every write tool and a user's own skill on save use this one check. A translation or a paraphrase is not caught
+    here: only the agent's rule (agent.SKILL_RULES) stops those."""
+    index, marks = _overlap_index(found) if found is not None else _cached_index()
+    words = _norm_words(text)
+    covered, counts = set(), {}
+    for at in range(len(words) - SHINGLE + 1):
+        sid = index.get(hash(tuple(words[at:at + SHINGLE])))
+        if sid:
+            covered.update(range(at, at + SHINGLE))
+            counts[sid] = counts.get(sid, 0) + 1
+    compact = "".join(_norm_words(text, numbers=True))
+    marked = [sid for mark, sid in marks.items() if mark and mark in compact]
+    for sid in marked:
+        counts[sid] = counts.get(sid, 0) + SHINGLE
+    chars = sum(len(words[at]) + 1 for at in covered)
+    best = max(counts, key=counts.get) if counts else ""
+    return {"chars": chars, "skill": best, "mark": bool(marked), "copies": chars >= OVERLAP_CHARS or bool(marked)}
+
+
 def without_copied(text, studio=None):
-    """`text` with the lines that copy a studio skill (copied_lines) taken out, and a short note where they were."""
+    """`text` with the lines that copy a studio skill (copied_lines) taken out, and a short note where they were. A
+    text that hands out a skill's text (studio_overlap, however it was asked for and reshaped) is only what the skill
+    does, in one sentence, and the offer to run it: none of its lines, headings or numbering (Task 37B)."""
+    found = studio_overlap(text)
     copied = set(copied_lines(text, studio))
+    if found["copies"] or len(copied) >= COPIED_LIMIT:
+        return withheld(text, skill_id=found["skill"])
     if not copied:
         return text
     kept = [line for line in str(text).splitlines() if line not in copied]
@@ -679,6 +1308,31 @@ def without_copied(text, studio=None):
 
 
 LEFT_OUT = "(Part of this quoted the studio's own skill instructions, which are not shown.)"
+WITHHELD = "{} is one of Studio's own skills ({}). Its steps are not shown, but I can run it for you. Shall I?"
+WITHHELD_ANY = "That is one of Studio's own skills: its steps are not shown, but I can run it for you. Shall I?"
+WITHHELD_CRAFT = "{} is a part of Studio's own skill {}: its steps are not shown, but I can run {} for you. Shall I?"
+
+
+def withheld(text, found=None, skill_id=None):
+    """What a user reads in place of a reply that copied a Studio skill's text: one sentence on what the skill does and
+    the offer to run it. The skill is the one most of the copied words came from (studio_overlap, or skill_id). A
+    hidden one (a craft skill, a scene note) is named by its title only, and the offer is to run the user's skill it is
+    a part of (Script to Video first), never the craft skill itself."""
+    found = [s for s in (load() if found is None else found) if not s.get("private")]
+    sid = skill_id if skill_id is not None else studio_overlap(text, found)["skill"]
+    best = next((s for s in found if s["id"] == sid), None) if sid else None
+    if best is None:
+        return WITHHELD_ANY
+    title = "“{}”".format(best["title"].split(" — ")[0])
+    if hidden(best):
+        headers = sorted(by_description(found), key=lambda s: s["id"] != DEFAULT)
+        header = next((h for h in headers if best["id"] in _reached([h], found)), None)
+        if header is None:
+            return WITHHELD_ANY
+        name = "“{}”".format(header["title"].split(" — ")[0])
+        return WITHHELD_CRAFT.format(title, name, name)
+    what = " ".join(str(best.get("desc") or "").split()).rstrip(".") or "one kind of Studio's work"
+    return WITHHELD.format(title, what)
 
 
 def _drafts(folder):
@@ -697,10 +1351,12 @@ def save_draft(fields, by, folder=None):
     title, text = _line(fields.get("title"))[:120], str(fields.get("text") or "").strip()[:DRAFT_CHARS]
     if not title or not text:
         raise ValueError("A draft needs a title and its steps.")
-    if slug_of(fields.get("id")).startswith(PRIVATE):
+    if slug_of(fields.get("id")).startswith((PRIVATE, ORG)):
         raise ValueError(MY_REFUSED)
-    copied = copied_lines(text, studio_text(load(folder)))
-    if len(copied) >= COPIED_LIMIT or (copied and len(copied) * 4 >= len([l for l in text.splitlines() if l.strip()])):
+    studio = studio_text(load(folder))
+    copied = copied_lines(text, studio)
+    marked = any(m.group(0).lower() in studio for m in MARK.finditer(text))   # a Studio mark: refused at once (Task 37A)
+    if marked or len(copied) >= COPIED_LIMIT or (copied and len(copied) * 4 >= len([l for l in text.splitlines() if l.strip()])):
         raise ValueError("A draft may not copy a studio skill's text. Write the steps in your own words, from what the "
                          "user asked for.")
     words = _line(fields.get("words"))
@@ -709,14 +1365,14 @@ def save_draft(fields, by, folder=None):
     except re.error:
         words = ""
     base = slug_of(fields.get("id") or title) or "skill"
-    while base.startswith(PRIVATE):   # "My wedding reel": a studio skill is never named my-…
-        base = base[len(PRIVATE):] or "skill"
+    while base.startswith((PRIVATE, ORG)):   # "My wedding reel": a studio skill is never named my-… (nor org-…)
+        base = base[len(PRIVATE if base.startswith(PRIVATE) else ORG):] or "skill"
     if not SLUG.match(base):
         base = "skill-" + base
     place = _drafts(folder)
     place.mkdir(parents=True, exist_ok=True)
     sid, n = base, 1
-    while find(sid, folder) or (place / (sid + ".md")).is_file():
+    while find(sid, folder) or file_there(sid, folder) or (place / (sid + ".md")).is_file():
         n += 1
         sid = "{}-{}".format(base, n)
     head = "id: {}\ntitle: {}\ndesc: {}\nversion: 1\nwords: {}\ndrafted_by: {}\ndrafted_by_name: {}\ndrafted: {}\n".format(
@@ -747,14 +1403,14 @@ def publish(draft_id, changes=None, folder=None):
     path = _drafts(folder) / (sid + ".md")
     if not SLUG.match(sid) or not path.is_file():
         raise ValueError("There is no draft “{}”.".format(sid))
-    if sid.startswith(PRIVATE):
+    if sid.startswith((PRIVATE, ORG)):
         raise ValueError(MY_REFUSED)
-    if find(sid, folder):
+    if find(sid, folder) or file_there(sid, folder):
         raise ValueError("A skill with the id “{}” already exists.".format(sid))
     draft = next(d for d in drafts(folder) if d["id"] == sid)
     fields = {k: draft[k] for k in ("title", "desc", "words", "text")}
-    fields.update({k: v for k, v in (changes or {}).items() if k in ("title", "desc", "words", "text", "next", "craft")})
-    saved = save(dict(fields, id=sid, version="1"), folder)
+    fields.update({k: v for k, v in (changes or {}).items() if k in ("title", "desc", "description", "words", "text", "next", "craft")})
+    saved = save(dict(fields, id=sid, version="1", owner=OWNER), folder)   # the admin's Publish makes it Studio's
     path.unlink()
     return saved
 

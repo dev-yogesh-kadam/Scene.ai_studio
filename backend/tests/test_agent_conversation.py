@@ -55,7 +55,7 @@ def test_a_plan_comes_with_what_the_agent_did_and_thought(client, monkeypatch):
     said = [(e["type"], e.get("icon"), e.get("text")) for e in plan["activity"]]
     assert ("activity", "book", "Opened NeuralCore: 1 entry") in said
     assert ("activity", "look", "Looked at 2 new pictures") in said
-    assert ("activity", "skill", "An ad, a promo or a product video · you picked it") in said   # Task 29 Fix 14
+    assert ("activity", "skill", "Ad film · you picked it") in said   # Task 29 Fix 14
     assert ("activity", "skip", "Left out “Bad”: there is no workflow “video/nope” it can use") in said
     assert said[-1] == ("activity", "plan", "Checked and priced 1 step")
     thought = next(e for e in plan["activity"] if e["type"] == "thought")

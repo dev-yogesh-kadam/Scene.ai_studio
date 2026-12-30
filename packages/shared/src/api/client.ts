@@ -6,6 +6,8 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public body: unknown = null,
+    /** the answer's headers (X-Scene-Confirm says which question a 409 asks), when there was an answer */
+    public headers: Headers | null = null,
   ) {
     super(message);
   }
@@ -56,11 +58,13 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     throw new ApiError(
       response.status,
       `The studio answered something unexpected (${response.status}). Reload the page.`,
+      null,
+      response.headers,
     );
   }
   const body = await response.json().catch(() => null);
   if (response.status === 401) unauthorized(path);
-  if (!response.ok) throw new ApiError(response.status, reasonOf(response.status, body), body);
+  if (!response.ok) throw new ApiError(response.status, reasonOf(response.status, body), body, response.headers);
   // A slow answer (a model loading) is sent late, after its status: an error then says its status as "failed".
   const failed = (body as { failed?: number } | null)?.failed;
   if (failed) throw new ApiError(failed, reasonOf(failed, body), body);

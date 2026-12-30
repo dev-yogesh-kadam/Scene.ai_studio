@@ -15,15 +15,26 @@ export type Data = {
 };
 export type Field = 'title' | 'sentence' | 'label' | 'note';
 export type FieldInfo = { field: Field; label: string; hint: string };
-export type PlaceInfo = { id: SitePlace; title: string; empty: string; fields: FieldInfo[] };
+/** `page`: the studio's page it shows on (its Preview), `shows`: where, in words (Task 35A fix 14). */
+export type PlaceInfo = {
+  id: SitePlace;
+  title: string;
+  empty: string;
+  fields: FieldInfo[];
+  page: '/' | '/home' | '/signin';
+  shows: string;
+};
 
 /** How long each word may be: the server cuts anything longer (site_media.FIELDS). */
 export const FIELD_MOST: Record<Field, number> = { title: 80, sentence: 600, label: 80, note: 120 };
 
-// In the order of the pages: the landing from the top, the sign-in card, then Home.
+// In the order of the pages: the landing from the top, the sign-in card, then Home. The console shows them in two tabs
+// (Task 35A): Landing (the landing and the sign-in background) and Home.
 export const PLACES: PlaceInfo[] = [
   {
     id: 'landing-hero',
+    page: '/',
+    shows: "The landing page, at the top: the hero's scenes.",
     title: 'Landing · hero scenes',
     empty: 'Empty: the landing shows its built-in hero scenes.',
     fields: [
@@ -35,6 +46,8 @@ export const PLACES: PlaceInfo[] = [
   },
   {
     id: 'landing-plan',
+    page: '/',
+    shows: 'The landing page, How it works: the shots of the plan.',
     title: "Landing · How it works: the plan's shots",
     empty: 'Empty: How it works shows its built-in plan shots.',
     fields: [
@@ -44,6 +57,8 @@ export const PLACES: PlaceInfo[] = [
   },
   {
     id: 'landing-takes',
+    page: '/',
+    shows: 'The landing page, How it works: the takes of one shot.',
     title: 'Landing · How it works: takes of one shot',
     empty: 'Empty: How it works shows its built-in takes.',
     fields: [
@@ -53,12 +68,16 @@ export const PLACES: PlaceInfo[] = [
   },
   {
     id: 'landing-same-face',
+    page: '/',
+    shows: 'The landing page: the same face in three shots.',
     title: 'Landing · the same face in three shots',
     empty: 'Empty: the landing shows its built-in three shots of one face.',
     fields: [{ field: 'title', label: 'Title', hint: 'Close-up' }],
   },
   {
     id: 'landing-wall',
+    page: '/',
+    shows: 'The landing page, near the end: the Made on Scene.ai wall.',
     title: 'Landing · Made on Scene.ai wall',
     empty: 'Empty: the wall shows its built-in examples.',
     fields: [
@@ -68,12 +87,16 @@ export const PLACES: PlaceInfo[] = [
   },
   {
     id: 'signin',
+    page: '/signin',
+    shows: 'Behind the sign-in and sign-up cards.',
     title: 'Sign-in and sign-up · background',
     empty: 'Empty: sign-in and sign-up show their built-in background.',
     fields: [],
   },
   {
     id: 'home-hero',
+    page: '/home',
+    shows: 'Home, at the top: the film of the Screening Room, for everyone signed in.',
     title: 'Home · Screening Room hero',
     empty: "Empty: Home's Screening Room shows its built-in films.",
     fields: [
@@ -84,12 +107,16 @@ export const PLACES: PlaceInfo[] = [
   },
   {
     id: 'welcome',
+    page: '/home',
+    shows: 'Home: the Welcome wall a new person sees.',
     title: 'Home · Welcome wall',
     empty: 'Empty: the Welcome wall shows its built-in pictures and clips.',
     fields: [],
   },
   {
     id: 'first-steps',
+    page: '/home',
+    shows: 'Home: the First Steps example cards.',
     title: 'Home · First Steps examples',
     empty: 'Empty: First Steps shows its built-in example cards.',
     fields: [
@@ -185,3 +212,7 @@ export function uploadFile(
     xhr.send(form);
   });
 }
+
+/** The places of each tab of the Site media section (Task 35A fix 14). */
+export const LANDING_PLACES = PLACES.filter((p) => p.page !== '/home').map((p) => p.id);
+export const HOME_PLACES = PLACES.filter((p) => p.page === '/home').map((p) => p.id);

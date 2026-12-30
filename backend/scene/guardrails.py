@@ -25,6 +25,9 @@ with no restart):
   plan card; the default) or block (a "block" flag refuses the plan). One of CHOICES, not a number.
 - creative_auto_review: on (the default) or off: the automatic second opinion of a big job's plan and of a long run's
   shot plan. The studio pays for it (never the user's credits); off saves that Claude usage.
+- shot_reference_check: on (the default) or off: "Check shots against their references" (Task 50, shot_check.py): a
+  picture or clip the agent planned with a NeuralCore character, outfit, product/prop or location, or that continues
+  another shot, is checked in the background against them. The studio pays for it; nothing waits on it.
 
 The quality gates at the end (continuity_gate, variety_gate, hook_gate, video_text_gate) are not limits: each is a
 hint the model gets once before the user sees the plan (quality_hints), never a block.
@@ -127,8 +130,11 @@ def known(key):
 
 # The settings that are one of a few words, not a number: {key: (the words it may be)}, the first listed in
 # CHOICE_DEFAULTS when an admin set nothing.
-CHOICES = {"content_check_mode": ("off", "warn", "block"), "creative_auto_review": ("on", "off")}
-CHOICE_DEFAULTS = {"content_check_mode": "warn", "creative_auto_review": "on"}
+CHOICES = {"content_check_mode": ("off", "warn", "block"), "creative_auto_review": ("on", "off"),
+           "agent_tool_search": ("default", "off", "auto"),   # Task 58A: claude.TOOL_SEARCH
+           "shot_reference_check": ("on", "off")}   # Task 50: shot_check.SWITCH
+CHOICE_DEFAULTS = {"content_check_mode": "warn", "creative_auto_review": "on", "agent_tool_search": "default",
+                   "shot_reference_check": "on"}
 
 
 def choice(db, key):
@@ -381,6 +387,32 @@ def framed_state(found, external, more=""):
     if found.get("folder"):
         return "\n".join(one(leaf) for leaf in found.get("leaves") or []) + more
     return one(found) + more
+
+
+FOLDER_SMALL = 200   # characters of a leaf's value a large folder still gives whole (Task 39B)
+FOLDER_START = 80    # ...and of a larger one, its start
+
+
+def folder_names(found, most):
+    """Task 39B: a folder too large to give whole (more than `most` characters): each leaf's path, its value whole when
+    it is short, else its size and its start (a value written from outside text: its size only), and how to read the
+    ones a step needs. Never more than `most` characters of lines."""
+    lines, used = [], 0
+    for leaf in found.get("leaves") or []:
+        text = json.dumps(leaf.get("value"), ensure_ascii=False)
+        if len(text) <= FOLDER_SMALL and not OUTSIDE_WRITERS.get(str(leaf.get("writer") or "")):
+            line = "{}: {}".format(leaf.get("path"), text)
+        elif OUTSIDE_WRITERS.get(str(leaf.get("writer") or "")):
+            line = "{}: ({:,} characters of outside text)".format(leaf.get("path"), len(text))
+        else:
+            line = "{}: ({:,} characters) {}…".format(leaf.get("path"), len(text), " ".join(text[:FOLDER_START].split()))
+        if used + len(line) > most:
+            lines.append("… and {} more leaves".format(len(found.get("leaves") or []) - len(lines)))
+            break
+        lines.append(line)
+        used += len(line)
+    return ("This folder is large, so here are its leaves first (short values whole). Read the ones this step needs by "
+            "their paths, up to 8 in one state_read with \"paths\":\n" + "\n".join(lines))
 
 
 def answer_problem(content):

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { madeByModel } from './db';
+import { addGuest, madeByModel } from './db';
 import { project } from './seed';
 import { signIn } from './signin';
 import { watch } from './watch';
@@ -63,14 +63,11 @@ test.beforeAll(async ({ browser }) => {
   await page.context().close();
 });
 
-test('someone in the project sees the video with its project, model and prompt', async ({ browser, page }) => {
+test('someone in the project sees the video with its project, model and prompt', async ({ page }) => {
   const problems = watch(page);
   const person = await someone(page, 'Member person');
-  const ownerPage = await owner(browser);
-  const added = await ownerPage.request.post(`/api/projects/${place.id}/members`, {
-    data: { people: [{ email: person.email, role: 'viewer' }] },
-  });
-  expect(added.ok()).toBe(true);
+  // added from outside before Task 33 (part 4): a guest keeps the place; a project's Add now takes only its organization's people
+  addGuest(place.id, person.email, 'viewer');
   await page.goto(`/v/${place.pid}`);
   await expect(heading(page)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText('MiniMax H3')).toBeVisible();

@@ -172,6 +172,10 @@ test('the model picker: workflows ticked on a kind tab are kept and go with the 
 }) => {
   const problems = watch(page);
   const sent: Record<string, unknown>[] = [];
+  // the answer given here has no turn on the server: its turn's routes are answered here too (as in
+  // project-assets-b.spec.ts and agent-drafts.spec.ts)
+  await page.route(/\/api\/agent\/turns\/[^/?]+\/kept$/, (route) => route.fulfill({ json: { first: true } }));
+  await page.route(/\/api\/agent\/turns\/[^/?]+$/, (route) => route.fulfill({ json: { turn: null } }));
   await page.route('**/api/agent/plan', (route) => {
     sent.push(route.request().postDataJSON() as Record<string, unknown>);
     return route.fulfill({
@@ -183,20 +187,24 @@ test('the model picker: workflows ticked on a kind tab are kept and go with the 
   });
   await openWith(page, 'Agent knobs', []);
 
-  // the mode button: no preset fits these models, so Custom is open: the Chat tab first, then a tab for each kind
-  await page.getByRole('button', { name: /^Custom mode: .*the agent chooses the rest$/ }).click();
+  // the mode button: everyone starts on Pro (Task 17); Custom is opened in its menu: the Chat tab first, then a tab
+  // for each kind
+  await page.getByRole('button', { name: /^Pro mode: .*the agent chooses the rest$/ }).click();
+  const custom = page.getByRole('menuitemradio', { name: /^Custom/ });
+  if ((await custom.getAttribute('aria-expanded')) !== 'true') await custom.click();
   const menu = page.getByRole('menu').first();
   await expect(menu.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   await menu.getByRole('tab', { name: /Video/ }).click();
-  const first = menu.getByRole('menuitemcheckbox').first();
+  // Task 33: one model a tab, so its rows are radios after "Agent selects"
+  // (the kind's own list: the modes Lite, Pro, Ultra and Custom above it are radios too)
+  const models = (m: typeof menu) =>
+    m.locator('[class*="pin-list"] [role="menuitemradio"]').filter({ hasNotText: 'Agent selects' });
+  const first = models(menu).first();
   await expect(first).toHaveAttribute('aria-checked', 'false');
   await first.click();
-  await expect(page.getByRole('menu').first().getByRole('menuitemcheckbox').first()).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
+  await expect(models(page.getByRole('menu').first()).first()).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: /^Custom mode: .*1 chosen for this chat$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Custom mode: .*video model chosen for this chat$/ })).toBeVisible();
 
   await box(page).click();
   await page.keyboard.type('Make it');
@@ -204,8 +212,8 @@ test('the model picker: workflows ticked on a kind tab are kept and go with the 
   await expect(page.getByText('Ok.', { exact: true })).toBeVisible({ timeout: 15_000 });
   expect(sent.at(-1)!.workflows).toHaveLength(1);
 
-  // no retry switch under the permission while the agent checks no results (shots.ts CHECK_RESULTS): a failed shot is
-  // found by its check, so there is nothing to retry by itself
+  // no retry switch under the permission: the browser checks nothing and nothing is made again by itself (Task 50:
+  // the server checks a shot that can be compared; the panel only shows its verdict)
   await page.getByRole('button', { name: /Generation permission/ }).click();
   await expect(page.getByRole('menuitemcheckbox', { name: /Retry a failed shot/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -248,7 +256,8 @@ test('a plan waits above the box: a step opens, a step is left out, Stop turns i
   await expect(page.getByRole('button', { name: 'Approve 2 image generations' })).toBeVisible();
   await expect(page.getByText('Waiting for your approval · 2 images')).toBeVisible();
   await expect(box(page)).toBeHidden(); // the plan's card has the box
-  await expect(page.getByRole('button', { name: /Generate all/ })).toContainText('80');
+  // the plan's 80 stored units are 8 credits (Task 8: 1 credit = 10 stored units)
+  await expect(page.getByRole('button', { name: /Generate all/ })).toHaveText(/^Generate all\s*·\s*8$/);
 
   await page.getByRole('button', { name: 'Show the whole step' }).first().click();
   await expect(page.getByTitle('Aspect ratio').first()).toBeVisible(); // each step's pills are shown now, opened or not
@@ -309,7 +318,7 @@ test('what a plan made shows as results, with thumbs and a way to the canvas', a
 });
 
 test('a failed check asks about a retake on a card; Keep it ends it', async ({ page }) => {
-  test.skip(true, 'The agent checks no results since 2026-11-12 (agent/shots.ts CHECK_RESULTS): no retake card.');
+  test.skip(true, 'Task 50: no retake card; a clear problem is a note under its shot (agent/checkNote.test.tsx).');
   const id = seeded.items.Second;
   await openWith(page, 'Agent check', [
     run({
@@ -384,36 +393,48 @@ test('the permission and the model are chosen under the box, kept for the user, 
       permission: string;
     };
   const place = await openWith(page, 'Agent pick', []);
-  await page.getByRole('button', { name: /Generation permission: Always ask/ }).click();
-  await page.getByRole('menuitemradio', { name: /Allow all/ }).click();
-  await expect(page.getByRole('button', { name: /Generation permission: Allow all/ })).toBeVisible();
-  await expect.poll(async () => (await kept()).permission).toBe('all'); // the user's, on the server
+  // the user's choices go back as they were even when a step below fails (else the files after this one start with
+  // "Allow all" and a model the studio doesn't have)
+  const putBack = () =>
+    page.request.put('/api/agent/preferences', {
+      data: { permission: 'always', model: null, effort: { 'claude-a': 'low' } },
+    });
+  try {
+    await page.getByRole('button', { name: /Generation permission: Always ask/ }).click();
+    await page.getByRole('menuitemradio', { name: /Allow all/ }).click();
+    await expect(page.getByRole('button', { name: /Generation permission: Allow all/ })).toBeVisible();
+    await expect.poll(async () => (await kept()).permission).toBe('all'); // the user's, on the server
 
-  await page.getByRole('button', { name: /claude-a/ }).click();
-  await page.getByRole('menuitemradio', { name: /claude-a/ }).hover(); // its card, with the effort buttons
-  await page.getByRole('radio', { name: 'High' }).click();
-  await expect.poll(async () => (await kept()).effort['claude-a']).toBe('high');
-  await page.getByRole('button', { name: /claude-a/ }).click();
-  await page.getByRole('menuitemradio', { name: /claude-b/ }).click();
-  await expect(page.getByRole('button', { name: /claude-b/ })).toBeVisible();
-  await expect.poll(async () => (await kept()).model).toBe('claude-b');
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('scene.agent')))).toEqual([]);
+    await page.getByRole('button', { name: /claude-a/ }).click();
+    await page.getByRole('menuitemradio', { name: /claude-a/ }).hover(); // its card, with the effort buttons
+    await page.getByRole('radio', { name: 'High' }).click();
+    await expect.poll(async () => (await kept()).effort['claude-a']).toBe('high');
+    // the menu stays open on the model's card (its "Effort for claude-a" button is a button too): closed, then the mode
+    // button opens it again
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /mode: claude-a/ }).click();
+    await page.getByRole('menuitemradio', { name: /claude-b/ }).click();
+    await expect(page.getByRole('button', { name: /mode: claude-b/ })).toBeVisible();
+    await expect.poll(async () => (await kept()).model).toBe('claude-b');
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('scene.agent')))).toEqual([]);
 
-  // Another browser of the same user: the same choices
-  const other = await browser.newPage();
-  await signIn(other);
-  await other.route('**/api/agent/status', status);
-  await other.goto(`/canvas/${place.ref}`);
-  await other.getByRole('complementary', { name: 'Make something' }).getByRole('button', { name: 'Agent' }).click();
-  await expect(other.getByRole('button', { name: /Generation permission: Allow all/ })).toBeVisible({
-    timeout: 15_000,
-  });
-  await expect(other.getByRole('button', { name: /claude-b/ })).toBeVisible();
-  await other.close();
-  // back as they were, for the tests after this one
-  await page.request.put('/api/agent/preferences', {
-    data: { permission: 'always', model: null, effort: { 'claude-a': 'low' } },
-  });
+    // Another browser of the same user: the same choices
+    const other = await browser.newPage();
+    await signIn(other);
+    await other.route('**/api/agent/status', status);
+    await other.goto(`/canvas/${place.ref}`);
+    // the panel's tabs are a strip beside it; the Agent tab may already be showing (pressed again it closes)
+    const agentTab = other.getByRole('toolbar', { name: 'Panel' }).getByRole('button', { name: 'Agent', exact: true });
+    await expect(agentTab).toBeVisible({ timeout: 15_000 });
+    if ((await agentTab.getAttribute('aria-pressed')) !== 'true') await agentTab.click();
+    await expect(other.getByRole('button', { name: /Generation permission: Allow all/ })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(other.getByRole('button', { name: /mode: claude-b/ })).toBeVisible();
+    await other.close();
+  } finally {
+    await putBack(); // back as they were, for the tests after this one
+  }
 
   await box(page).click();
   await page.keyboard.type('/');

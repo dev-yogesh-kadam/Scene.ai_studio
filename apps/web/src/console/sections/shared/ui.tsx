@@ -4,6 +4,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { ask } from '../../../common/components/Dialog';
+import { Icon } from '../../../common/components/Icon/Icon';
+import { Segmented } from '../../../common/components/Segmented';
+import { Link, useLocation } from 'react-router';
 import { Still } from '../../../common/components/Still';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
@@ -227,5 +230,44 @@ export function Pager({
         Older
       </button>
     </div>
+  );
+}
+
+/** A section's tabs (Task 35A), each at an address of its own (the section keeps the tab in its address). Nothing is
+ *  drawn for one tab alone. */
+export function Tabs({
+  choices,
+  current,
+  onPick,
+}: {
+  choices: { id: string; label: ReactNode }[];
+  current: string;
+  onPick: (id: string) => void;
+}) {
+  if (choices.length < 2) return null;
+  return (
+    <nav className={css('console-tabs')} aria-label="Tabs" data-testid="section-tabs">
+      <Segmented choices={choices} current={current} onPick={onPick} />
+    </nav>
+  );
+}
+
+/** The link back from a page that was a side panel (Task 35A) to its list, with the search and filters it had: kept
+ *  in the page's history entry (`state.list`, or `state.back` with `backLabel` from another page), so a refresh keeps
+ *  them too. */
+export function BackTo({ path, label }: { path: string; label: string }) {
+  const location = useLocation();
+  const state = location.state as { list?: string; back?: string; backLabel?: string; backState?: unknown } | null;
+  if (state && typeof state.back === 'string' && state.back.startsWith('/'))
+    return (
+      <Link className="btn small" to={state.back} state={state.backState} data-testid="back-link">
+        <Icon name="arrowleft" /> {state.backLabel || label}
+      </Link>
+    );
+  const kept = state && typeof state.list === 'string' && state.list.startsWith('?') ? state.list : '';
+  return (
+    <Link className="btn small" to={path + kept} data-testid="back-link">
+      <Icon name="arrowleft" /> {label}
+    </Link>
   );
 }

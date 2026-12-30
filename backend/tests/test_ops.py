@@ -242,9 +242,12 @@ def test_a_part_of_the_schedule_that_fails_stops_neither_the_others_nor_the_sche
 
 
 def test_the_schedule_looks_every_hour_and_the_studio_starts_it(tmp_path):
-    assert backup.CHECK_EVERY <= 3600
+    """Task 43 changed this test: the studio no longer makes a copy before its first page (it was `backup.attempt(*copies)`
+    in the start). The schedule it starts makes it, about a minute after the start."""
+    assert backup.CHECK_EVERY <= 3600 and 30 <= backup.FIRST_WAIT <= 120
     main = (ROOT / "backend" / "scene" / "main.py").read_text(encoding="utf-8")
-    assert "backup.run_forever(" in main and "backup.attempt(*copies)" in main
+    assert "backup.run_forever(" in main and "first_wait=settings.backup_first_wait" in main
+    assert "backup.attempt(" not in main and "backup.make(" not in main   # no copy before the first page
 
 
 def test_the_files_copied_with_the_backups_include_the_kits_uploads(client):

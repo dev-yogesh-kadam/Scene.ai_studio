@@ -183,6 +183,12 @@ async def read_upload(upload):
 REFERENCES = "references"   # the storage kind (storage.py) the files are kept in
 
 
+def reference_name(filename, data):
+    """The name keep_reference keeps this file under (a hash of its content and its own name): known before it is kept,
+    so a job can be checked and priced before anything is stored (studio.create_job, Task 41)."""
+    return "{}{}_{}".format(UPLOAD_PREFIX, hashlib.sha1(data).hexdigest()[:10], safe_name(filename)[:200])
+
+
 async def keep_reference(store, filename, data, db=None, user_id=None):
     """Keep a file a job uses as an input in the studio's own storage (`store`, app.state.storage) and return the name
     the job calls it by. No provider is asked: the file is sent to the one that makes the job when it starts
@@ -190,7 +196,7 @@ async def keep_reference(store, filename, data, db=None, user_id=None):
     overwrite each other, and the same file kept twice is kept once. With `db` and `user_id`, the name is remembered as
     that user's, so they and nobody else can use it again (see owns_upload)."""
     from .db import offload
-    name = "{}{}_{}".format(UPLOAD_PREFIX, hashlib.sha1(data).hexdigest()[:10], safe_name(filename)[:200])
+    name = reference_name(filename, data)
     if not await offload(store.exists, REFERENCES, name):
         await offload(store.save, REFERENCES, name, data)
     if db is not None and user_id is not None:

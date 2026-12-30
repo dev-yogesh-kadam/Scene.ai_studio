@@ -201,6 +201,7 @@ export const MessageBox = forwardRef<BoxHandle, Props>(function MessageBox(
       className={s['agent-input']}
       contentEditable={!waiting}
       suppressContentEditableWarning
+      data-keep-typed=""
       role="textbox"
       aria-multiline="true"
       aria-label="Message"

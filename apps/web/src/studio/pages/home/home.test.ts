@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Job, ProjectRow } from '@scene/shared/types/api';
 import { hueOf } from '../../features/projects/ProjectCover';
+import { isViewer, showsFirstSteps } from '../../orgs';
 import { continueCards, projectStates, whereOf, type PlanRow } from './continueCards';
 import { KINDS, briefOf, firstName, greeting, kindOf, nameFrom } from './kinds';
 
@@ -42,9 +43,9 @@ describe('what Home hands the Scene Director', () => {
   it('each kind is a studio skill, and Music video is left out (no skill makes one)', () => {
     expect(KINDS.map((k) => [k.label, k.skill])).toEqual([
       ['Film', 'story-to-screen'],
-      ['Ad', 'product-ad'],
+      ['Ad', 'ad-film'],
       ['Explainer', 'motion-graphics'],
-      ['Logo reveal', 'brand-motion'],
+      ['Logo reveal', 'motion-graphics'],
     ]);
     expect(kindOf('music')).toBeNull();
   });
@@ -52,9 +53,9 @@ describe('what Home hands the Scene Director', () => {
   it('the brief is the prompt, and the kind picked with its skill named as a person names one', () => {
     expect(briefOf('  A lighthouse at dawn  ')).toBe('A lighthouse at dawn');
     const brief = briefOf('A lighthouse at dawn', kindOf('logo'));
-    expect(brief).toBe('A lighthouse at dawn\n\nKind: Logo reveal. Use the /brand-motion skill.');
+    expect(brief).toBe('A lighthouse at dawn\n\nKind: Logo reveal. Use the /motion-graphics skill.');
     // the studio's /skill pattern (api/workspace.py SLASH): a /id standing on its own
-    expect(brief.match(/(?:^|(?<=\s))\/([a-z0-9][a-z0-9-]*)(?=\s|$)/)?.[1]).toBe('brand-motion');
+    expect(brief.match(/(?:^|(?<=\s))\/([a-z0-9][a-z0-9-]*)(?=\s|$)/)?.[1]).toBe('motion-graphics');
     expect(briefOf('x'.repeat(5000), kindOf('film')).length).toBeLessThanOrEqual(4000);
   });
 
@@ -197,5 +198,20 @@ describe('covers of empty projects', () => {
     expect(hueOf('Snow day')).not.toBe(hueOf('Night Run'));
     expect(hueOf('Snow day')).toBeGreaterThanOrEqual(0);
     expect(hueOf('Snow day')).toBeLessThan(360);
+  });
+});
+
+// Task 33 part 1: the organization's yes or no, not the person's; a Viewer (Task 32) never gets the steps
+describe('first steps', () => {
+  it('show only while nobody has made anything in the organization', () => {
+    expect(showsFirstSteps({ role: 'owner', started: false })).toBe(true);
+    expect(showsFirstSteps({ role: 'member' })).toBe(true);
+    expect(showsFirstSteps({ role: 'member', started: true })).toBe(false); // someone else made the first image
+    expect(showsFirstSteps({ role: 'admin', started: true })).toBe(false);
+  });
+  it('never show to a Viewer, who makes nothing', () => {
+    expect(isViewer({ role: 'viewer' })).toBe(true);
+    expect(isViewer({ role: 'member' })).toBe(false);
+    expect(showsFirstSteps({ role: 'viewer', started: false })).toBe(false);
   });
 });

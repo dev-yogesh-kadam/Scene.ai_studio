@@ -1,17 +1,19 @@
 // The admin console: a site of its own beside the studio, on its own port, with its own sign-in (email, password, and
 // the second step when it is on). Only an admin (or a staff role) can sign in. One section per address.
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
-import { RouterProvider, createBrowserRouter } from 'react-router';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { BrowserRouter } from 'react-router';
 import { api, setOnUnauthorized } from '../common/api';
-import { AuthForm, type AuthMode } from '../common/components/AuthForm';
-import { OverlayHost } from '../common/components/OverlayHost';
-import { SignInSet } from '../common/landing/SignInSet';
 import { LinkClicks } from '../common/LinkClicks';
 import { ConsoleShell } from './ConsoleShell';
-import { FIRST, SECTIONS } from './sectionList';
-import type { ConsoleUser } from './sections/shared/context';
+import { Failsafe } from './Failsafe';
+import { FIRST, part, sectionAt } from './sectionList';
+import type { ConsoleUser } from './sections/shared/consoleContext';
+
+// Loaded when needed (Task 45): the sign-in page only when signed out (opened: a failure reloads, preloadError.ts); the
+// query client (queryHost.tsx) with the first section, the sign-in page or the overlays.
+const ConsoleSignIn = part(() => import('./ConsoleSignIn')).Component;
+const Overlays = lazy(() => import('./queryHost'));
 
 const here = () => location.pathname.replace(/\/+$/, '') || '/';
 
@@ -20,6 +22,8 @@ function Root() {
   const [message, setMessage] = useState('');
 
   useEffect(() => {
+    // The section under the address is fetched at once, beside the sign-in check (Task 45: each section loads alone).
+    sectionAt(here())?.preload();
     api<ConsoleUser>('/api/console/me').then(
       (me) => {
         if (here() === '/signin' || here() === '/') history.replaceState(null, '', FIRST);
@@ -50,75 +54,28 @@ function Root() {
   }, []);
 
   if (user === undefined) return null;
-  if (!user) return <ConsoleSignIn message={message} onSignedIn={setUser} />;
+  if (!user)
+    return (
+      <Suspense fallback={null}>
+        <ConsoleSignIn message={message} onSignedIn={setUser} />
+      </Suspense>
+    );
   return <ConsoleShell user={user} onSignOut={() => void signOut()} />;
 }
 
-/** Sign in: email and password, then the authenticator code when the account has two-step sign-in on. */
-function ConsoleSignIn({ message, onSignedIn }: { message: string; onSignedIn: (user: ConsoleUser) => void }) {
-  const [mode, setMode] = useState<AuthMode>('login');
-  // A section's address opened before signing in is where signing in lands.
-  const [wanted] = useState(() =>
-    SECTIONS.some((s) => '/' + s.id === '/' + (here().split('/')[1] || '')) ? here() : FIRST,
-  );
-  useEffect(() => {
-    document.title = 'Admin console · Scene.ai';
-    if (here() !== '/signin') history.replaceState(null, '', '/signin');
-  }, []);
-  return (
-    <SignInSet
-      heading={
-        <>
-          Admin
-          <br />
-          <b>console.</b>
-        </>
-      }
-      sub="The queue, the model providers, users, credits and pricing of the studio. For its admins only."
-      points={['Its own address, apart from the studio', 'Its own sign-in', 'Every change goes into the audit log']}
-      tag={mode === 'code' ? 'Two-step' : 'Admin sign-in'}
-    >
-      {message && mode === 'login' && <p className="error notice">{message}</p>}
-      <AuthForm
-        mode={mode}
-        onMode={setMode}
-        info={{ first_run: false, signup_open: false }}
-        loginPath="/api/console/login"
-        copy={{
-          title: 'Admin sign-in',
-          sub: 'With the email and password of an admin account of the studio.',
-          codeSub: 'Enter the 6-digit code your authenticator app shows for Scene.ai, or one of your recovery codes.',
-          emailAutocomplete: 'username',
-        }}
-        onSignedIn={(user) => {
-          history.replaceState(null, '', wanted);
-          onSignedIn(user as unknown as ConsoleUser);
-        }}
-      />
-    </SignInSet>
-  );
-}
-
-const router = createBrowserRouter([
-  {
-    path: '*',
-    element: (
-      <>
-        <LinkClicks />
-        <Root />
-      </>
-    ),
-  },
-]);
-
-// A section shows what is true now: asked each time it opens or is drawn again, and once only.
-const client = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false } } });
-
 export function App() {
   return (
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-      <OverlayHost />
-    </QueryClientProvider>
+    <>
+      <BrowserRouter>
+        <LinkClicks />
+        {/* createBrowserRouter's error page went with it (Task 45): an error shows a message and Reload */}
+        <Failsafe where="console">
+          <Root />
+        </Failsafe>
+      </BrowserRouter>
+      <Suspense fallback={null}>
+        <Overlays />
+      </Suspense>
+    </>
   );
 }

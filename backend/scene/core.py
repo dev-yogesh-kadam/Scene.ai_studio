@@ -518,7 +518,7 @@ def record_of(row, key, sources=None):
               "prompt": str(settings.get("prompt") or _first_prompt(settings))[:1500], "shows": row["about"],
               "filename": name, "mime_type": mime, "url": "/api/library/{}/file".format(row["id"]),
               "duration": context.get("duration"), "size": row["size"],
-              "review": review.get("summary") or ("passed" if review.get("passed") else review.get("problem") or ""),
+              "review": review.get("summary") or ("passed" if review.get("passed") else _unanswered(review)),
               "rating": {1: "liked", -1: "disliked"}.get(row["rating"], ""), "run": row["run"] or "",
               "made": _when(row["created"]), "facts": _facts(row)}
     return {k: v for k, v in record.items() if v not in (None, "", {}) or k in ("id", "name", "kind", "origin")}
@@ -535,6 +535,16 @@ def _when(seconds):
 def _first_prompt(settings):
     values = settings.get("values") if isinstance(settings.get("values"), dict) else {}
     return next((v for v in values.values() if isinstance(v, str) and len(v) > 20), "")
+
+
+def _unanswered(review):
+    """A failed verdict's line in the catalogue: its problem, and whether the user answered it (Task 50)."""
+    if not review.get("problem"):
+        return ""
+    word = (review.get("answer") or {}).get("word") if isinstance(review.get("answer"), dict) else None
+    said = {"keep": " (the user kept it as it is)", "retake": " (the user asked for it to be made again)",
+            "reference": " (the user made it the new reference)"}.get(word, " (not answered by the user yet)")
+    return review["problem"] + said
 
 
 def _json(text):

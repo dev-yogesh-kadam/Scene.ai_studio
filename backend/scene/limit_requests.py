@@ -117,7 +117,7 @@ def _scope_row(db, org, user, period, project_id):
 
 def _ask_scope(db, credits_api, org, user, period, amount, note, project_id):
     amount, note = _amount(amount), _clean_note(note)
-    if org["role"] in ("owner", "admin"):
+    if org["role"] == "owner":
         raise HTTPException(409, "You can set this credit limit yourself: Set credit limit, on the project page or in Analytics.")
     row, limit, used, name = _scope_row(db, org, user, period, project_id)
     if limit is None:
@@ -201,18 +201,22 @@ def _shown(row, credits_api=None, org=None, db=None):
 
 
 def for_deciding(db, credits_api, org, user):
-    """The waiting requests this person may decide in `org` (the Owner: everyone's; an Admin: Members', and everyone's
-    about a module's or project's limit), oldest first, each with the asker's limits and use now and what would still
-    stop them. Nobody sees their own here."""
-    if org["role"] not in ("owner", "admin"):
+    """The waiting requests this person may decide in `org` (the Owner, or a Studio admin there: everyone's), oldest
+    first, each with the asker's limits and use now and what would still stop them. Nobody sees their own here."""
+    if org["role"] != "owner":
         return []
-    roles = ("admin", "member") if org["role"] == "owner" else ("member",)
+    roles = ("admin", "manager", "member", "viewer")
     with as_everyone():
         rows = db.all("SELECT r.*, u.name, u.email, m.role FROM limit_requests r JOIN organization_members m "
                       "ON m.org_id = r.org_id AND m.user_id = r.user_id JOIN users u ON u.id = r.user_id "
                       "WHERE r.org_id = ? AND r.state = 'waiting' AND r.user_id <> ? AND (r.project_id IS NULL AND m.role = ANY(?) "
-                      "OR r.project_id IS NOT NULL) ORDER BY r.updated, r.id", (org["id"], user["id"], list(roles)))
+                      "OR r.project_id IS NOT NULL) " + GONE_PLACE + "ORDER BY r.updated, r.id", (org["id"], user["id"], list(roles)))
     return [_shown(r, credits_api, org, db) for r in rows]
+
+
+# A request about a module's or project's limit is not shown while that place is in Recently deleted (trash.py, Task 55).
+GONE_PLACE = ("AND (r.project_id IS NULL OR NOT EXISTS (SELECT 1 FROM projects q LEFT JOIN projects t ON t.id = q.parent_id "
+              "WHERE q.id = r.project_id AND (q.deleted IS NOT NULL OR t.deleted IS NOT NULL))) ")
 
 
 def mine(db, org_id, user_id):
@@ -231,7 +235,7 @@ def mine_places(db, org_id, user_id):
     with as_everyone():
         rows = db.all("SELECT DISTINCT ON (r.project_id, r.period) r.*, u.name AS decided_by_name FROM limit_requests r "
                       "LEFT JOIN users u ON u.id = r.decided_by WHERE r.org_id = ? AND r.user_id = ? AND r.project_id IS NOT NULL "
-                      "ORDER BY r.project_id, r.period, r.updated DESC, r.id DESC", (org_id, user_id))
+                      + GONE_PLACE + "ORDER BY r.project_id, r.period, r.updated DESC, r.id DESC", (org_id, user_id))
     rows.sort(key=lambda r: (r["state"] != "waiting", -float(r["updated"].timestamp() if hasattr(r["updated"], "timestamp") else r["updated"])))
     return [_shown(r, db=db) for r in rows]
 
@@ -250,16 +254,14 @@ def counts(db, user_id):
                       "JOIN limit_requests r ON r.org_id = me.org_id AND r.state = 'waiting' "
                       "AND r.user_id <> me.user_id "
                       "JOIN organization_members m ON m.org_id = r.org_id AND m.user_id = r.user_id "
-                      "WHERE me.user_id = ? AND (r.project_id IS NULL AND (me.role = 'owner' AND m.role <> 'owner' OR me.role = 'admin' AND m.role = 'member') "
-                      "OR r.project_id IS NOT NULL AND me.role IN ('owner', 'admin')) "
+                      "WHERE me.user_id = ? AND me.role = 'owner' AND (r.project_id IS NOT NULL OR m.role <> 'owner') "
                       "GROUP BY me.org_id", (user_id,))
     return {r["org_id"]: r["n"] for r in rows}
 
 
 def deciders(db, org_id, role, scope=False):
-    """Who decides a request of someone with `role`: the Owner, and for a Member the Admins too; for a module's or a
-    project's limit (`scope`), the Owner and the Admins."""
-    wanted = ("owner", "admin") if role == "member" or scope else ("owner",)
+    """Who decides a request: the Owner (Task 32: the Admins are gone; a Studio admin is not told)."""
+    wanted = ("owner",)
     with as_everyone():
         return [r["user_id"] for r in db.all("SELECT user_id FROM organization_members WHERE org_id = ? AND role = ANY(?)",
                                              (org_id, list(wanted)))]
@@ -292,14 +294,12 @@ def decide(db, credits_api, org, actor, request_id, choice, amount=None, limit=N
             raise HTTPException(404, NO_SUCH)
         if request["state"] != "waiting":
             raise HTTPException(409, DECIDED)
-        if actor["id"] not in by:
-            raise HTTPException(404, orgs.NO_SUCH)
+        acting = "owner" if actor["id"] in by and by[actor["id"]]["role"] == "owner" else orgs._actor_role(db, org["id"], actor["id"])
         if asker not in by:
             raise HTTPException(409, "They are no longer in this organization.")
         member = by[asker]
-        if not orgs.may_set_limit(by[actor["id"]]["role"], member["role"]):
-            raise HTTPException(403, "Only the Owner decides an Admin's request." if member["role"] == "admin"
-                                else "Ask the Owner or an Admin: they decide requests.")
+        if not orgs.may_set_limit(acting, member["role"]):
+            raise HTTPException(403, "Ask the Owner: they decide requests.")
         period = request["period"]
         before = after = until = None
         if choice != "decline":
@@ -353,9 +353,8 @@ def _decide_scope(db, credits_api, org, actor, request_id, choice, amount, limit
             raise HTTPException(404, NO_SUCH)
         if request["state"] != "waiting":
             raise HTTPException(409, DECIDED)
-        if actor["id"] not in by:
-            raise HTTPException(404, orgs.NO_SUCH)
-        if by[actor["id"]]["role"] not in ("owner", "admin"):
+        acting = "owner" if actor["id"] in by and by[actor["id"]]["role"] == "owner" else orgs._actor_role(db, org["id"], actor["id"])
+        if acting != "owner":
             raise HTTPException(403, module_limits.ONLY_ADMINS)
         asker = request["user_id"]
         if asker not in by:

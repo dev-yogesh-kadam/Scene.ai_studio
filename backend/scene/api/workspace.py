@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import hashlib
 import math
 import random
 import re
@@ -13,9 +14,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .. import payer as payer_lock
-from .. import batch as batches, brand as brands, film_templates, layers, project_assets, retouch
+from .. import batch as batches, brand as brands, film_templates, layers, org_skills, project_assets, retouch
 from .. import aftercare, agent, camera, canvas_marks, claude, claude_accounts, claude_takeover, content_check, conversations, core, craft_library, credits, edits, guardrails, internals, kit, library, media, memory, motion, orgs, phonetic, preferences, presets, recall, review, \
     pages, runs, placement, sessions, sharing, sight, skills, sound, traces, turns, user_skills, web
+from .. import shot_check   # Task 50: the review of a shot, against what it was made with
+from .. import board_versions   # Task 40B: earlier versions of a canvas
+from .. import skill_stats   # Task 37E: which skill each turn used, for the console
+from .. import model_cards   # Task 39: the question cards offer only the models usable here
+from .. import rules_on_demand   # Task 39C: rules that come with the work
+from .. import turn_targets   # Task 58B: soft targets for each kind of turn
 from .. import steps as agent_steps   # the module: `steps` is a plan's steps in this file
 from .. import units as credit_units   # Task 8: credits as people (and the model) read them
 from ..db import as_everyone, offload
@@ -27,7 +34,7 @@ from .agent_threads import (  # noqa: F401 (the names are workspace's too: tests
     forget_sessions, row_model)
 from .film_ops import (  # noqa: F401 (the names are workspace's too: plans.py and the tests use them here)
     BUILD_BRIEF_CHARS, BUILD_FILES_CHARS, BUILD_GUIDE_CHARS, BUILD_GUIDES, BUILD_PICTURES, FFMPEG_FIELDS, FILM_WAIT, MAX_CLIPS, MOTION_WORKFLOW,
-    RENDER_FIELDS, _builder_guides, _finished, _motion_review, _hyperframes_guide, _motion_price, _motion_seconds, _named_videos, add_sound,
+    RENDER_FIELDS, _builder_guides, _finished, _motion_review, _hyperframes_guide, _motion_price, _motion_seconds, _named_videos, _ending_video, add_sound,
     assemble, export_timeline, motion_estimate, motion_render, motion_scenes, motion_templates)
 from .deps import COOKIE, allowed as within_limit, costly, current_user, limited, project_ref, refuse_over, user_for_token
 from .studio import fit_resolution, price, unreachable
@@ -53,7 +60,27 @@ def _board_kind(kind):
 MAX_BOARD_BYTES = 2_000_000   # a canvas layout or a tab index
 MAX_TAB_BYTES = 16_000_000    # an agent tab keeps its whole conversation (a film's plans, prompts and checks): kept per turn
 CHECKED_SKILL = 4_000        # a skill longer than this, or one the user named with /command, is checked before the agent plans
+
+
+def _added_part(added, replaced, stopped, agreed):
+    """The message's part for the skills no Studio admin read: the user's own framed as theirs (user_skills.framed),
+    an organization's in their own frame, shared by a member and approved by the organization (org_skills.framed,
+    Task 37D). The limits are the same for both."""
+    own = [s for s in added if not s.get("org_skill")]
+    shared = [s for s in added if s.get("org_skill")]
+    return "\n\n".join(part for part in (
+        user_skills.framed(own, replaced, [(t, w) for _, t, w in stopped], agreed if own or not shared else ""),
+        org_skills.framed(shared, replaced, agreed if shared and not own else "")) if part)
+
+
+def _long(skill):
+    """A skill that is a whole procedure a run follows: longer than CHECKED_SKILL, or a Studio header skill (stage
+    "header": Script to Video, Ad film, Reel, Image set, however short its text)."""
+    return len(skill["text"]) > CHECKED_SKILL or (skill.get("stage") == "header" and not skill.get("private"))
 STATE_PAGE = 25          # leaves of a run's state the agent is given at a time
+READ_REPEATS = ("state_read", "read_skill", "workflow_info", "craft_search", "preset_search")   # Task 58A (find_assets, look: renders land)
+STATE_PATHS = 8           # Task 39B: paths state_read reads in one call ("paths")
+FOLDER_WHOLE = 8000       # Task 39B: a folder state_read gives whole up to this (agent.TOOL_RESULT, where it was cut); past it, its names first
 LIVE_EVERY = 1.0         # seconds between looks at what the agent's tools did while it works
 # A proxy in front of the studio (the Cloudflare tunnel) closes a request that sends nothing for 100 seconds, and a
 # Claude can be quiet longer than that (reading a long skill, many tool calls in one turn). So a slow answer
@@ -84,7 +111,12 @@ STUDIO_ABILITY = (
     "pictures and clips, see-through overlays), drawn to video on this machine, free, a whole motion graphics video with no "
     "script needed. ffmpeg commands the agent writes itself (the ffmpeg tool: any cut, join, transition, grade, "
     "speed, punch-in, overlay, mix, duck, caption or measurement). An asset sheet (CSV of names and image links) attached is "
-    "brought into NeuralCore by itself. Not here: other programs or scripts than these, other models than the workflows listed.")
+    "brought into NeuralCore by itself. NeuralCore, the project's memory, is read and kept by the agent: its brand (the brand "
+    "tool, op show), its saved people, places, products and logos (find_assets, book_save) and notes (save_note). A shot list "
+    "is checked and priced before anything is made (check_shots), and a plan shows its price before it runs. "
+    "Websites read (web_fetch) and captured (site_capture). Studio's own craft skills and guides that a skill lists in its "
+    "\"uses\" (the script writer, the Director, the asset designer, the prompters, review, sound, captions...) are loaded "
+    "with read_skill when their stage comes. Not here: other programs or scripts than these, other models than the workflows listed.")
 
 
 def _usd(state, model, tokens, account=None):
@@ -145,6 +177,13 @@ def _on_canvas(db, owner, project_id):
     return items, files
 
 
+async def tell_canvas(request, project_id, kind, rev):
+    """Everyone in the project: this canvas board is at `rev` now (live.ts: the open canvas loads it)."""
+    said = "canvas_changed" if kind == "canvas" else "canvas_marks_changed"
+    for person in await offload(sharing.people_of, request.app.state.db, project_id):
+        request.app.state.say(person, {said: project_id, "rev": rev})
+
+
 @router.put("/boards/{kind}")
 async def save_board(kind: str, body: dict, request: Request, user: dict = Depends(current_user)):
     _board_kind(kind)
@@ -174,31 +213,28 @@ async def save_board(kind: str, body: dict, request: Request, user: dict = Depen
             return JSONResponse({"detail": str(stale), "rev": stale.rev, "writer": stale.writer}, status_code=409)
         return {"ok": True}
     db = request.app.state.db
-    if kind in CANVAS_KINDS and body.get("rev") is not None:
-        # Two people on one canvas: written only when the copy it started from (`rev`) is still the kept one, in one
-        # statement; a newer kept copy is answered 409 and nothing changes (the page merges and saves again).
-        try:
-            rev = int(body["rev"])
-        except (TypeError, ValueError):
-            raise HTTPException(400, "rev must be a number.")
-        with as_everyone():
-            saved = await db.aone(
-                "INSERT INTO boards (user_id, project_id, kind, data, updated, rev) VALUES (?, NULLIF(?, 0), ?, ?, ?, 1) "
-                "ON CONFLICT(user_id, project_id, kind) DO UPDATE SET data = excluded.data, updated = excluded.updated, "
-                "rev = boards.rev + 1 WHERE boards.rev = ? RETURNING rev",
-                (owner, project_id, kind, data, time.time(), rev))
-            if saved is None:
+    if kind in CANVAS_KINDS:
+        # Two people on one canvas: written only when the copy it started from (`rev`) is still the kept one, the row
+        # locked meanwhile; a newer kept copy is answered 409 and nothing changes (the page merges and saves again).
+        # The copy it replaces is kept as an earlier version of the canvas (board_versions.py, Task 40B).
+        rev = body.get("rev")
+        if rev is not None:
+            try:
+                rev = int(rev)
+            except (TypeError, ValueError):
+                raise HTTPException(400, "rev must be a number.")
+        saved = await offload(board_versions.save, db, owner, project_id, kind, data, rev, user["id"])
+        if saved is None:
+            with as_everyone():
                 kept = await db.aone("SELECT rev FROM boards WHERE user_id = ? AND project_id IS NOT DISTINCT FROM NULLIF(?, 0) AND kind = ?",
                                      (owner, project_id, kind))
-                return JSONResponse({"detail": "The canvas was changed by someone else. Load it again.", "rev": kept and kept["rev"]},
-                                    status_code=409)
-        if project_id:
+            return JSONResponse({"detail": "The canvas was changed by someone else. Load it again.", "rev": kept and kept["rev"]},
+                                status_code=409)
+        if project_id and rev is not None:
             # the layout, or the frames moved freely: each its own message (a page from before free frames reads only
             # the first) and its own rev
-            said = "canvas_changed" if kind == "canvas" else "canvas_marks_changed"
-            for person in await offload(sharing.people_of, db, project_id):
-                request.app.state.say(person, {said: project_id, "rev": saved["rev"]})
-        return {"ok": True, "rev": saved["rev"]}
+            await tell_canvas(request, project_id, kind, saved)
+        return {"ok": True, "rev": saved} if rev is not None else {"ok": True}
     with as_everyone():
         await db.arun(
             "INSERT INTO boards (user_id, project_id, kind, data, updated, rev) VALUES (?, NULLIF(?, 0), ?, ?, ?, 1) "
@@ -248,7 +284,7 @@ async def fork_conversation(body: dict, request: Request, user: dict = Depends(c
     if owner and not project_id:
         raise HTTPException(404, "That conversation has nothing to fork yet.")   # others' work outside a project: none
     # Someone else's chat is copied as the user may read it (internals.Reader: Task 7), never as its owner saw it.
-    shown = (await offload(_reader, state.db, user, owner)).conversation if owner else None
+    shown = (await offload(_reader, state.db, user, owner, project_id)).conversation if owner else None
     try:
         data = await offload(conversations.copy, state.db, user["id"], project_id, source, target, owner, shown)
     except ValueError as error:
@@ -259,10 +295,14 @@ async def fork_conversation(body: dict, request: Request, user: dict = Depends(c
     return {"ok": True, "turns": len(data.get("runs") or [])}
 
 
-def _reader(db, reader, owner_id):
+def _reader(db, reader, owner_id, project_id=0):
     """The filter of `reader` on the agent work of `owner_id` (internals.Reader): another person's private skills
-    named "a private skill", and the rest as the reader's role may see it."""
-    return internals.Reader(reader, owner_id, internals.private_names(db, owner_id) if owner_id != reader["id"] else ())
+    named "a private skill", and the rest as the reader's role may see it. Task 37D: for a reader outside the
+    project's organization (a guest), its /org- skills too (org_skills.hidden_names)."""
+    if owner_id == reader["id"]:
+        return internals.Reader(reader, owner_id, ())
+    names = set(internals.private_names(db, owner_id)) | set(org_skills.hidden_names(db, reader["id"], project_id))
+    return internals.Reader(reader, owner_id, tuple(sorted((n for n in names if len(n) > 1), key=len, reverse=True)))
 
 
 @router.get("/agent/others")
@@ -279,12 +319,11 @@ async def others_conversations(request: Request, project: int = 0, user: dict = 
 
 
 def _sees_emails(db, user, project_id):
-    """Who reads the emails of a project's people beside their names: in an organization's project its Owner and
-    Admins, who manage those people (a Studio admin has no special rights inside an organization, 2.2); in an older
-    project a Studio admin, as before."""
+    """Who reads the emails of a project's people beside their names: in an organization's project its Owner (or a
+    Studio admin) and Managers, who add and manage people (Task 32); in an older project a Studio admin, as before."""
     top, _ = sharing.top_of(db, project_id)
     if top and top.get("org_id"):
-        return orgs.role_of(db, top["org_id"], user["id"]) in ("owner", "admin")
+        return orgs.acting_role(db, top["org_id"], user["id"]) in ("owner", "manager")
     return user.get("role") == "admin"
 
 
@@ -298,14 +337,24 @@ async def others_conversation(owner: int, tab: str, request: Request, project: i
     found = await offload(conversations.read_others, request.app.state.db, owner, project_id, tab) if project_id else None
     if found is None:
         raise HTTPException(404, "No such conversation.")
-    return {"data": (await offload(_reader, request.app.state.db, user, owner)).conversation(found)}
+    return {"data": (await offload(_reader, request.app.state.db, user, owner, project_id)).conversation(found)}
 
 
-def _still_signed_in(db, token, user_id):
-    """Whether the session of a page following a turn is still this user's: not signed out, expired or disabled."""
+def _still_signed_in(db, token, user_id, idle_minutes):
+    """Whether the session of a page following a turn is still this user's: not signed out, expired, idle or disabled."""
     with as_everyone():
-        found = user_for_token(db, token)
+        found = user_for_token(db, token, idle_minutes=idle_minutes)
     return found is not None and found["id"] == user_id
+
+
+def _session_check(request, user):
+    """For a long stream of the user's own (a turn, a plan): whether their session still holds (Task 36: not signed
+    out, idle or disabled), asked now and then while it runs (turns.SESSION_CHECK)."""
+    db, token, idle = request.app.state.db, request.cookies.get(COOKIE), request.app.state.settings.idle_minutes
+
+    async def check():
+        return await offload(_still_signed_in, db, token, user["id"], idle)
+    return check
 
 
 @router.get("/agent/others/{owner}/{tab}/watch", dependencies=[limited("others-watch", 120, 600)])
@@ -329,7 +378,7 @@ async def follow_others_turn(owner: int, tab: str, request: Request, project: in
     row = await held.running_of(owner, project_id, tab) if held is not None else None
     if row is None:
         return _ndjson(_one({"type": "none"}))
-    view = (await offload(_reader, db, user, owner)).view
+    view = (await offload(_reader, db, user, owner, project_id)).view
 
     token = request.cookies.get(COOKIE)
 
@@ -338,7 +387,7 @@ async def follow_others_turn(owner: int, tab: str, request: Request, project: in
             await offload(sharing.require, db, user, project_id, "viewer")
         except HTTPException:
             return False
-        return await offload(_still_signed_in, db, token, user["id"])
+        return await offload(_still_signed_in, db, token, user["id"], request.app.state.settings.idle_minutes)
     return _ndjson(held.follow(row, KEEP_ALIVE, view, allowed, user["id"]))
 
 
@@ -474,7 +523,7 @@ async def get_memory(request: Request, project: int = 0, user: dict = Depends(cu
         await payer_lock.use(state, user, project)
         await memory.describe_missing(state, user["id"], await offload(memory.book, state.db, user["id"], project), limit=6)
     found = await offload(memory.panel, state.db, user["id"], project or None)
-    found["skills"] = [{"id": s["id"], "title": s["title"], "version": s["version"]} for s in skills.load()]
+    found["skills"] = [{"id": s["id"], "title": s["title"], "version": s["version"]} for s in skills.shown_to_users()]
     return found
 
 
@@ -491,10 +540,12 @@ async def list_skills(request: Request, user: dict = Depends(current_user)):
     A studio skill comes as its name and description only (STUDIO_FIELDS): its text, trigger words, hand-ons and craft
     mark are the studio's own, and are read in the admin console (/api/admin/skills), never here."""
     own = await offload(user_skills.mine, request.app.state.db, user["id"])
-    return {"skills": [user_skills.shown(r, with_text=not user.get("viewing")) for r in own] + [
-        dict({k: s[k] for k in STUDIO_FIELDS}, mine=False, aka=skills.aka(s["id"])) for s in skills.load()]}
+    shared = await offload(org_skills.listed, request.app.state.db, user["id"])   # Task 37D: my organizations' (/org-…), names only
+    return {"skills": [user_skills.shown(r, with_text=not user.get("viewing")) for r in own] + shared + [
+        dict({k: s[k] for k in STUDIO_FIELDS}, mine=False, aka=skills.aka(s["id"])) for s in skills.shown_to_users()]}
 
 
+ORG_GONE = "it is no longer an approved skill of this project's organization"   # an /org- skill withdrawn, removed or off (Task 37D)
 STUDIO_FIELDS = ("id", "title", "version", "desc")   # what GET /api/skills says of a studio skill (with "mine": False)
 # and "aka": the other names the menu finds it by (its title before 27 December, its old ids: skills.aka)
 
@@ -506,7 +557,55 @@ DEFAULT_VIDEO = "chosen by Studio, the default for making a video"
 DEFAULT_MOTION = "chosen by Studio, the default for a brand's motion graphics"
 AUTO = "chosen by Studio, for multi-shot story work"
 CHOSEN = "chosen by Studio"
+FITTED = "chosen by the agent: it fits what you asked"   # Task 37B: picked by its "Use when" description
 NO_SKILL = "No skill used"
+
+
+COPY_CHECKED_TOOLS = ("state_write", "book_save", "book_import", "save_note", "memory", "page_write", "page_build",
+                      "page_change", "skill_draft", "motion_template", "motion_batch")
+COPIED_WRITE = ("Not written: it holds Studio's own skill text (its steps, headings or mark). Write your own words and the "
+                "results of the work; a skill's text never goes into the run state, NeuralCore, memory, a page or a draft.")
+
+
+async def _can_spend(state, payer):
+    """Whether the payer may spend a credit now (credits.check: balance, limits, organization), before the skill pick
+    calls a model (Task 37B). The message's own check, later, says why not."""
+    try:
+        await offload(state.credits.check, payer, 1)
+    except Exception:
+        return False
+    return True
+
+
+def _texts_of(value):
+    """Every piece of text in a tool call's fields (strings in lists and objects too), for the copy check."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            if key != "tool":
+                yield from _texts_of(inner)
+    elif isinstance(value, (list, tuple)):
+        for inner in value:
+            yield from _texts_of(inner)
+
+
+def _copy_checked(tool, noted_ok, no, why=None):
+    """A write tool that first refuses a call holding a Studio skill's text (skills.studio_overlap, Task 37B). `why`:
+    the call's own reason, added to the refusal (skill_draft: user_skills.studio_copy, Task 37C)."""
+    async def checked(call):
+        texts = list(_texts_of(call))
+        if texts and skills.studio_overlap("\n".join(texts))["copies"]:
+            noted_ok("skip", "Not written: it held Studio's own skill text")
+            reason = await offload(why, call) if why else None
+            return no("{} {}".format(COPIED_WRITE, reason) if reason else COPIED_WRITE)
+        return await tool(call)
+    return checked
+
+
+def _skill_draft_why(call):
+    """Why a skill_draft call can't be kept, in the words a skill saved on the Skills page is refused with (Task 37C)."""
+    return user_skills.studio_copy(call.get("value"), call.get("text"), call.get("query"))
 
 
 def skill_name(skill):
@@ -533,7 +632,11 @@ async def list_skill_drafts(user: dict = Depends(current_user)):
     """The skills drafted in chats that wait for an admin: an admin sees every one, anyone else their own. They are
     published in the admin console (POST /api/admin/skills/drafts/{id}/publish), never here."""
     found = skills.drafts()
-    return {"drafts": found if _is_admin(user) else [d for d in found if d["by"] == user["id"]], "can_publish": False}
+    if _is_admin(user):
+        return {"drafts": found, "can_publish": False}
+    studio = skills.studio_text()   # every Studio skill's text and mark, the hidden ones too (Task 37A review)
+    return {"drafts": [dict(d, text=skills.without_copied(d["text"], studio)) for d in found if d["by"] == user["id"]],
+            "can_publish": False}
 
 
 @router.post("/skills/drafts/{draft_id}/publish")
@@ -605,49 +708,54 @@ async def agent_review(body: dict, request: Request, user: dict = Depends(curren
 
 
 async def _agent_review(body, request, user):
-    """Have the agent look at a picture or clip it made and check it against its prompt, its reference pictures and
-    the shot before. Body: {"item", "prompt"?, "uses"?: [{"id"} or {"asset"}], "previous"?: item id, "retake"?: bool}.
-    Returns {"verdict", "retake"}: a failed result comes with a retake, priced but not queued, unless "retake" is false.
-    Nothing is charged: a retake is queued only when the user approves it."""
-    state = request.app.state
-    item = await offload(_made_here, state, user, body.get("item"))
-    module = item["project_id"] or 0   # what it is checked against is of its own module, never another's
-    await payer_lock.use(state, user, module)   # the review is a call to Claude: for the module's payer
+    return await shot_check.agent_review(request.app.state, user, body)
 
-    async def own(item_id):
-        return await offload(kit.item_in_module, state.db, user["id"], module, item_id)
-    references = []
-    for use in (body.get("uses") or [])[:review.MAX_REFERENCES * 2] if isinstance(body.get("uses"), list) else []:
-        if not isinstance(use, dict):
-            continue
-        if isinstance(use.get("asset"), int) and use["asset"]:
-            row = await offload(kit.entry_in_module, state.db, user["id"], module, use["asset"])
-            path = row and state.assets_dir / str(row["user_id"]) / row["filename"]
-        else:
-            row = await own(use.get("id"))
-            path = row and await offload(state.outputs.folder, row["user_id"]) / row["filename"]
-        if row and row["kind"] in ("image", "video"):
-            references.append((row["name"], path))
-    if not references and item["project_id"]:   # checked on its own: the project's always-on kit is what it should look like
-        for e in await offload(kit.always, state.db, user["id"], item["project_id"]):
-            path = state.assets_dir / str(user["id"]) / e["filename"]
-            if e["kind"] in ("image", "video") and e["made_from"] != item["id"] and path.is_file():
-                references.append((e["name"], path))
-    before = await own(body.get("previous"))
-    previous = (await offload(state.outputs.folder, before["user_id"]) / before["filename"], before["kind"]) if before and before["kind"] in ("image", "video") else None
-    kept = review.load(item)
-    if kept and kept.get("by") == "auto":   # checked in the background once it was made (aftercare.py): not again
-        verdict = kept
-    else:
-        try:
-            verdict = await aftercare.once(item["id"], review.review_item(state, user["id"], item, str(body.get("prompt") or "")[:4000],
-                                                                          references, previous))
-        except (review.ReviewError, agent.AgentError) as error:
-            raise HTTPException(400, str(error))
-    if verdict.get("retake_job"):   # the background made the retake already, as the user allows
-        return {"verdict": verdict, "retake": None, "retaken": {"job": verdict["retake_job"], "credits": verdict.get("retake_credits") or 0}}
-    retake = await _retake(state, user, item, verdict, before) if body.get("retake", True) and not verdict["passed"] else None
-    return {"verdict": verdict, "retake": retake}
+
+@router.post("/agent/review/answer")
+async def agent_review_answer(body: dict, request: Request, user: dict = Depends(current_user)):
+    """The user's answer to a clear problem under a shot (Task 50): {"item", "answer": "keep" | "retake"}. Kept with the
+    verdict, so the note is not shown, nor raised by the agent, again. "retake" is said when the priced retake is
+    queued (the browser queues it: nothing starts here). A viewer answers nothing."""
+    state = request.app.state
+    item = await offload(_answerable, state, user, body.get("item"))
+    if body.get("answer") not in ("keep", "retake"):
+        raise HTTPException(400, "The answer is keep or retake.")
+    verdict = await offload(shot_check.answer, state.db, user["id"], item, body["answer"])
+    if verdict is None:
+        raise HTTPException(409, "That result has no problem to answer.")
+    return {"verdict": verdict}
+
+
+@router.post("/agent/review/reference")
+async def agent_review_reference(body: dict, request: Request, user: dict = Depends(current_user)):
+    """"Use as new reference" (Task 50), after the user's yes: {"item", "asset"}. The result (a picture) becomes the
+    picture of the NeuralCore entry it was compared with; the old picture stays, as an entry of its own."""
+    state = request.app.state
+    item = await offload(_answerable, state, user, body.get("item"))
+    try:
+        done = await offload(shot_check.use_as_reference, state, user["id"], item["project_id"], item, body.get("asset"))
+    except ValueError as error:
+        raise HTTPException(409, str(error))
+    verdict = await offload(shot_check.answer, state.db, user["id"], item, "reference")
+    state.notify(user["id"])
+    return {**done, "verdict": verdict}
+
+
+def _answerable(state, user, item_id):
+    """A result of this module that this person may answer a note on: one they may open, in a module where they may
+    make things (a creator or more; a viewer sees the note without buttons)."""
+    db = state.db
+    row = None
+    if isinstance(item_id, int) and not isinstance(item_id, bool):
+        with as_everyone():
+            row = db.one("SELECT * FROM generations WHERE id = ?", (item_id,))
+    if row is None or not row["project_id"] or sharing.item_role(db, user["id"], row) is None:
+        raise HTTPException(404, "No such item.")
+    sharing.require_making(db, user, row["project_id"])
+    row = kit.item_in_module(db, user["id"], row["project_id"], row["id"])   # of this module, as the agent reads it
+    if row is None:
+        raise HTTPException(404, "No such item.")
+    return row
 
 
 def _made_here(state, user, item_id):
@@ -667,6 +775,17 @@ def _made_here(state, user, item_id):
     return row
 
 
+async def _retake_refused(state, item):
+    """Why a retake of this item can't be made in its organization (Task 31: its model isn't allowed there now), in the
+    words for people, or None."""
+    from .. import model_rules
+    try:
+        wf = await state.catalog.load(item["workflow"])
+    except (workflows.WorkflowError, HTTPException):
+        return None
+    return await offload(model_rules.problem_for_project, state.db, item.get("project_id"), wf["id"], wf)
+
+
 async def _retake(state, user, item, verdict, previous):
     """The job settings of a retake of a failed item: the same workflow and settings with the fixed prompt and a new
     seed, priced. None when the item was not made by a workflow with a prompt, or the review gave no new prompt."""
@@ -680,6 +799,9 @@ async def _retake(state, user, item, verdict, previous):
         return None
     roles = {c["role"]: c for c in schema["controls"] if c["role"]}
     if "prompt" not in roles:
+        return None
+    from .. import model_rules   # Task 31: no retake on a model the item's organization may no longer use (never swapped)
+    if await offload(model_rules.problem_for_project, state.db, item.get("project_id"), wf["id"], wf):
         return None
     settings = json.loads(item["settings"] or "{}")
     workflows.pin_options(schema, settings)   # a retake is made as its item was (Task 9: a default changed since is not taken)
@@ -734,10 +856,21 @@ async def _agent_compact(body, request, user):
 STILL_WORKFLOWS = ("flux2_klein_9b", "krea2_turbo")   # cheap picture workflows, in the order the storyboard prefers them
 
 
-async def _still_workflow(state, user):
-    """The workflow that draws a storyboard still: a cheap picture workflow that is switched on. None when there is none."""
+async def _org_kept(state, project, ids):
+    """Of these workflow ids, those the organization of the project may use (Task 31, model_rules.py): all of them in
+    no project, or where it uses both kinds."""
+    from .. import model_rules
+    from .studio import org_models
+    org = await offload(model_rules.org_of_project, state.db, project) if project else None
+    return (await offload(org_models, state, org, list(ids)))[0]
+
+
+async def _still_workflow(state, user, project=None):
+    """The workflow that draws a storyboard still: a cheap picture workflow that is switched on, and allowed in the
+    project's organization (Task 31). None when there is none."""
     every = await state.catalog.listing()
     on = await offload(state.credits.enabled_of, [w["id"] for w in every], user)
+    on = await _org_kept(state, project, on)
     found = [w for w in every if w["kind"] == "image" and not w.get("error") and w["id"] in on]
     for word in STILL_WORKFLOWS:
         for w in found:
@@ -774,11 +907,11 @@ async def agent_storyboard(body: dict, request: Request, user: dict = Depends(cu
     wanted = _proposals(body.get("shots"))
     if not wanted:
         raise HTTPException(400, "There are no video shots to draw first.")
-    still = await _still_workflow(state, user)
+    still = await _still_workflow(state, user, project or None)
     if not still:
-        raise HTTPException(400, "No picture model is switched on to draw the stills with.")
+        raise HTTPException(400, await _none_left(state, project, "image") or "No picture model is switched on to draw the stills with.")
     schemas = {still: workflows.describe(await state.catalog.load(still))}
-    pinned, menu = await offload(kit.always, state.db, user["id"], project or None), await _menu(state, user)
+    pinned, menu = await offload(kit.always, state.db, user["id"], project or None), await _menu(state, user, project or None)
     steps, dropped = [], []
     for shot_id, proposal, _ in wanted:
         card = {key: proposal.get(key) for key in ("prompt", "orientation", "shot_size", "angle", "end_state", "shot_number")}
@@ -818,8 +951,14 @@ async def agent_animate(body: dict, request: Request, user: dict = Depends(curre
                 schemas[proposal["workflow"]] = workflows.describe(await state.catalog.load(proposal["workflow"]))
             except (workflows.WorkflowError, HTTPException):
                 pass
-    pinned, menu = await offload(kit.always, state.db, user["id"], project or None), await _menu(state, user)
+    pinned, menu = await offload(kit.always, state.db, user["id"], project or None), await _menu(state, user, project or None)
+    kept = await _org_kept(state, project or None, schemas)   # Task 31: a model the organization may not use isn't planned
     for shot_id, proposal, item in wanted:
+        if proposal["workflow"] in schemas and proposal["workflow"] not in kept:
+            from .. import model_rules
+            org = await offload(model_rules.org_of_project, state.db, project)
+            dropped.append((proposal.get("name") or "a shot", model_rules.not_here((org or {}).get("name"))))
+            continue
         before = len(steps)
         reason = await _plan_step(state, dict(proposal, start_from=item, after=0, uses=[]), "", steps, {}, schemas, names, kinds, [],
                                   pinned, project or None, shapes, [], menu, await offload(core.Core, state.db, user["id"], "", project))
@@ -845,19 +984,95 @@ async def agent_reroll(body: dict, request: Request, user: dict = Depends(curren
     prompt = str(body.get("prompt") or "").strip() or str(made_with or "")
     retake = await _retake(state, user, item, {"fix": {"prompt": prompt, "why": "Another take of the same shot."}}, None) if prompt else None
     if retake is None:
-        raise HTTPException(400, "This one cannot be made again.")
+        refused = await _retake_refused(state, item)   # Task 31: its model isn't allowed in the organization now
+        raise HTTPException(409 if refused else 400, refused or "This one cannot be made again.")
+    from .. import approval   # Task 57B: an approved shot asks first on the card; the yes goes with the job (approval.YES)
+    hit = await offload(approval.remake_hit, state.db, item["project_id"], retake["settings"], retake["settings"].get("workflow"))
+    if hit is not None:
+        retake.update(ask=approval.ask_words(hit), approved=hit["id"])
     await offload(state.traces.langfuse.item_score, item["id"], "approved", 0, "approved-{}".format(item["id"]))   # Langfuse: asked to redo it
     return {"retake": retake}
 
 
-async def _menu(state, user):
-    """The workflows an approval card can switch a step to: every readable one that is switched on, and that some key
-    could make now (a provider model no key reaches is not offered, as for planning)."""
+def _model_note(state, org, every_workflow, usable_ids, refused_here, locked_ids=(), named_locked=(), owner=False):
+    """What the agent is told of the organization's model choice (Task 31), "" where it uses both: which kinds it may
+    use, what to say for another model, and the kinds it has none of.
+
+    Task 34, "ComfyUI models only": the paid models (`locked_ids`) are never named to it, so it never brings them up.
+    For a kind with only paid models it says they need purchased credits. For each locked model the user named in this
+    message (`named_locked`, ids) it is told the pop-up's words and a ComfyUI model of the same kind to offer, if any."""
+    from .. import model_rules
+    if not org or (org.get("model_source") or "both") == "both":
+        return ""
+    providers = getattr(state.catalog, "providers", None)
+
+    def group(w):
+        return model_rules.group_of(providers.get(w["id"]) if providers is not None else None, w["id"])
+    groups_on = {group(w) for w in every_workflow if w["id"] in usable_ids}
+    groups_all = {group(w) for w in every_workflow if w["id"] in usable_ids or w["id"] in refused_here}
+    groups_locked = {group(w) for w in every_workflow if w["id"] in locked_ids}
+    lines = ["Models in this project: its organization, {}, may use {} (the Studio admin's choice). \"Workflows\" lists "
+             "only those. If the user asks for another model, say in plain words: \"{}\" and suggest one of the same kind "
+             "from \"Workflows\"; never plan a step on another model.".format(
+                 org["name"], model_rules.WORDS[org["model_source"]].lower(), model_rules.not_here(org["name"]))]
+    if locked_ids:
+        lines.append("Paid models need purchased credits here: never bring one up yourself.")
+    for g in sorted(groups_all - groups_on):
+        words = model_rules.GROUP_WORDS.get(g, g)
+        if g in groups_locked:
+            lines.append("It has no {} model it can use now: the {} models need purchased credits. If the user wants "
+                         "one, say \"{}\"".format(words, words, model_rules.ask_line(org["name"], owner)))
+        else:
+            lines.append("It has no {} model: if the user wants one, say \"{}\"".format(words, model_rules.none_left(org["name"], g)))
+    for wid in named_locked:
+        w = next((x for x in every_workflow if x["id"] == wid), None)
+        if w is None:
+            continue
+        instead = next((x for x in every_workflow if x["id"] in usable_ids and group(x) == group(w)), None)
+        offer = ("then offer {} (a ComfyUI model that makes the same kind of thing) instead".format(instead["title"]) if instead
+                 else "and say there is no ComfyUI {} model to use instead".format(model_rules.GROUP_WORDS.get(group(w), group(w))))
+        lines.append("The user named {}: \"{} {}\" Say this in plain words, {}, and never plan a step on it.".format(
+            w["title"], model_rules.purchase_text(w["title"], org["name"]), model_rules.ask_line(org["name"], owner), offer))
+    return "\n".join(lines)
+
+
+async def _none_left(state, project, group):
+    """The words when the project's organization has no model of this group ("North Films has no image model
+    available. Ask the Studio admin."), or None."""
+    from .. import model_rules
+    org = await offload(model_rules.org_of_project, state.db, project) if project else None
+    if not org or org.get("model_source", "both") == "both":
+        return None
+    return model_rules.none_left(org["name"], group)
+
+
+async def _menu(state, user, project=None):
+    """The workflows an approval card can switch a step to: every readable one that is switched on, that some key
+    could make now (a provider model no key reaches is not offered, as for planning), and that the project's
+    organization may use (Task 31)."""
     every = await state.catalog.listing()
     on = await offload(state.credits.enabled_of, [w["id"] for w in every], user)
     on -= set(await unreachable(state, every))
-    return [{"id": w["id"], "title": w["title"], "kind": w["kind"]} for w in every
-            if w["kind"] in ("video", "image", "audio") and not w.get("error") and w["id"] in on]
+    usable = await _org_kept(state, project, on)
+    shown = [{"id": w["id"], "title": w["title"], "kind": w["kind"]} for w in every
+             if w["kind"] in ("video", "image", "audio") and not w.get("error") and w["id"] in usable]
+    # Task 34: on "ComfyUI models only", the paid models on for everyone follow, locked (shown, never chosen: choosing
+    # one on the card is refused as Task 31 refuses it)
+    locked = await _org_locked(state, project, [w["id"] for w in every if w["id"] in on - usable and not w.get("error")])
+    return shown + [{"id": w["id"], "title": w["title"], "kind": w["kind"], "locked": "purchase"} for w in every
+                    if w["kind"] in ("video", "image", "audio") and w["id"] in locked]
+
+
+async def _org_locked(state, project, ids):
+    """Of these workflow ids (on for this person, not allowed in the project's organization), the paid models shown
+    locked there (Task 34): only on "ComfyUI models only", and only those on for everyone."""
+    from .. import model_rules
+    from .studio import org_models
+    org = await offload(model_rules.org_of_project, state.db, project) if project else None
+    if not ids or (org or {}).get("model_source") != "comfyui":
+        return set()
+    for_everyone = await offload(state.credits.enabled_of, list(ids), None)
+    return set((await offload(org_models, state, org, [], [w for w in ids if w in for_everyone]))[1]["locked"])
 
 
 @router.post("/agent/step", dependencies=[costly("agent")])
@@ -877,8 +1092,11 @@ async def agent_step(body: dict, request: Request, user: dict = Depends(current_
     wf, schema, settings, uses, start, after, adjusted = await step_card.rebuilt(state, project, pinned, step, change)
     if not await offload(state.credits.enabled, schema["id"], user):
         raise HTTPException(400, "This model is switched off for now.")
+    from .studio import model_refusal
+    from .. import model_rules
+    model_refusal(state, await offload(model_rules.org_of_project, state.db, project) if project else None, wf)
     try:
-        shown = await _shown_step(state, schema, settings, await _menu(state, user), uses, start, after, step.get("why") or "",
+        shown = await _shown_step(state, schema, settings, await _menu(state, user, project or None), uses, start, after, step.get("why") or "",
                                   user["id"])
     except workflows.WorkflowError as e:
         raise HTTPException(400, str(e))
@@ -907,7 +1125,7 @@ async def agent_step_menu(body: dict, request: Request, user: dict = Depends(cur
     project = await offload(_project_id, request, user, old.get("project_id"), making=True)
     pinned = await offload(kit.always, state.db, user["id"], project or None)
     kind = str(old["workflow"]).split("/", 1)[0]
-    shown = dict(step, menu={"workflows": [w for w in await _menu(state, user) if w["kind"] == kind]})
+    shown = dict(step, menu={"workflows": [w for w in await _menu(state, user, project or None) if w["kind"] == kind]})
     return {"models": await step_card.menu_of(state, project, pinned, shown, user["id"], prices=True)}
 
 
@@ -1008,7 +1226,9 @@ async def _joined(request, user, body, turn_id):
         found = await request.app.state.turns.existing(user["id"], project, _turn_tab(body), turn_id)
     except turns.Busy as busy:
         return _busy(busy)
-    return None if found is None else _ndjson(request.app.state.turns.watch(turn_id, KEEP_ALIVE))
+    if found is None:
+        return None
+    return _ndjson(request.app.state.turns.watch(turn_id, KEEP_ALIVE, signed_in=_session_check(request, user)))
 
 
 async def _start_turn(request, user, body, instruction, project, turn_id, payer):
@@ -1024,7 +1244,7 @@ async def _start_turn(request, user, body, instruction, project, turn_id, payer)
         return _busy(busy)
     except turns.Taken:
         raise HTTPException(404, "No such turn.")
-    return _ndjson(state.turns.watch(turn_id, KEEP_ALIVE))
+    return _ndjson(state.turns.watch(turn_id, KEEP_ALIVE, signed_in=_session_check(request, user)))
 
 
 async def _own_turn(request, turn_id):
@@ -1066,7 +1286,7 @@ async def watch_turn(turn_id: str, request: Request, user: dict = Depends(curren
     another process runs ends on {"type": "held_elsewhere", "again": seconds}: ask again then. Never charged, never
     counted against the rate limit."""
     await _own_turn(request, turn_id)
-    return _ndjson(request.app.state.turns.watch(turn_id, KEEP_ALIVE))
+    return _ndjson(request.app.state.turns.watch(turn_id, KEEP_ALIVE, signed_in=_session_check(request, user)))
 
 
 @router.post("/agent/turns/{turn_id}/stop")
@@ -1195,6 +1415,17 @@ def _part_read(skill, query):
     return "Read the {} “{}”".format(kind, title)
 
 
+def _step_read(skill, query):
+    """The row of read_skill reading a step of a header skill given by its stages (Task 58B item 6): the step's
+    heading, else what _part_read says."""
+    said = re.fullmatch(r"(?:step\s*)?(\d+)\.?", " ".join(str(query or "").split()).lower())
+    found = skills.cut_steps(skill["text"]) if said else None
+    heading = next((h for n, h, _ in found[1] if n == int(said.group(1))), "") if found else ""
+    if heading:
+        return "Read “{}” of the skill “{}”".format(heading[:60], str(skill["title"]).split(" — ")[0])
+    return _part_read(skill, query)
+
+
 JOB_LOOK = 1.0   # seconds between looks at a film operation's job while its step shows where it is
 
 
@@ -1222,12 +1453,55 @@ async def _follow_job(state, job_id, step, running):
 
 
 async def _planning(request, user, body, instruction, project, payer):
+    """_planned's events, and how the turn ended for its skills' uses (skill_stats.py, Task 37E): done when it ended
+    (its plan, or an early answer such as a skill's readiness check asking for more), failed when an error ended it. A
+    refusal (HTTPException: no credits, a module that can't be used) is not the skill's failure: its rows stay open."""
+    db = request.app.state.db
+    try:
+        async with contextlib.aclosing(_planned(request, user, body, instruction, project, payer)) as events:
+            async for event in events:
+                yield event
+    except HTTPException:
+        raise
+    except Exception:
+        await offload(skill_stats.finish, db, traces.RUN.get(), "failed")
+        raise
+    await offload(skill_stats.finish, db, traces.RUN.get(), "done")
+
+
+async def _planned(request, user, body, instruction, project, payer):
     """The work behind a plan, as events: what the agent does, as it does it, and at the end the plan. `payer`: who pays
     for it (credits.Payer, fixed when the message was sent)."""
     state = request.app.state
     claude.PAYER.set(payer)   # every Claude call of this message, its small jobs too, for this payer (payer.py)
-    started = time.monotonic()
+    started, started_wall = time.monotonic(), time.time()   # (the wall clock: Task 39B compares it with a plan's "created")
     log = []   # what the user sees of the work afterwards: {"type": "activity" | "thought", ...}
+    turn_stats = {"sent_back": [], "rounds_sent_back": 0, "compacted": None}
+    turn_stats["repeats"] = 0   # Task 58A: reads asked again in this message, answered without doing them again
+    repeat_seen = {}             # a read's name and arguments -> the number of its first call (cleared by any write)
+    repeat_count = [0]
+
+    def repeat_checked(name, tool):
+        """Task 58A: a read (READ_REPEATS) with the same name and arguments as one earlier in this message is answered
+        "Same as your call N", until a tool that changes anything runs (then every read counts as new)."""
+        async def run(call):
+            repeat_count[0] += 1
+            if name not in READ_REPEATS or (name == "read_skill" and str(call.get("op") or "").strip() in rules_on_demand.IDS):
+                repeat_seen.clear()
+                return await tool(call)
+            key = name + json.dumps(call, sort_keys=True, default=str, ensure_ascii=False)
+            if key in repeat_seen:
+                turn_stats["repeats"] += 1
+                noted_ok("check", "Asked again for {}: given call {}'s answer".format(name, repeat_seen[key]))
+                return "Same as your call {} in this turn; its result is above.".format(repeat_seen[key])
+            number = repeat_count[0]
+            result = await tool(call)
+            if not isinstance(result, agent_steps.Failed):   # a read that failed may be tried again
+                repeat_seen[key] = number
+            return result
+        return run
+    turn_rounds = []   # Task 58A: every call to the session this message made, with its rounds (agent.round_details)
+    turn_compactions = [0]   # the session's compactions when this message was sent (workflow_info)   # Task 39B: the send-backs of this message (each a full read), a compaction
     # How hard Claude thinks over this message, as the user picked it for the model (claude.EFFORT); the model's own
     # default when it was not picked or the model does not take it.
     # The effort is read for the model the message runs on: a model that is not offered (a Fable id from an old chat)
@@ -1339,50 +1613,99 @@ async def _planning(request, user, body, instruction, project, payer):
 
     # Every skill this message may use, built once (user_skills.lookup): the studio's and this user's own active ones.
     # Every skill looked up below goes through it, so another user's skill is found no more than one that doesn't exist.
-    lookup = await offload(user_skills.lookup, state.db, user["id"])
+    # Task 37D: and the skills approved for the project's organization (org_skills.py), for someone who makes things there
+    lookup = await offload(org_skills.lookup, state.db, user["id"], project)
     conversation = user_skills.run_of(run_id, "", project)   # the conversation its marks are kept under (NO_RUN without an id)
     had = await offload(user_skills.used, state.db, user["id"], conversation, project)   # the uploaded skills it has had
     # The user can name a skill with /<id> anywhere in the message (at its start, after the files they attached, at its
     # end), or the panel can pass skill ids; those are always used. The rest are picked by what the message says.
-    forced = list(body.get("skills") or [])
+    # Task 37A: a craft skill, a scene note or a guide (skills.hidden) is the agent's only: a user naming one by /id or
+    # passing its id from the panel gets what any unknown skill gets. Only the Studio admin may call one by id.
+    staff = _is_admin(user)
+
+    def pickable(wanted):
+        found = lookup.find(wanted)
+        return found if found and (staff or not skills.hidden(found)) else None
+
+    forced = [f for f in (body.get("skills") or []) if isinstance(f, str) and pickable(f)]
     # Why each skill of this message is used, for its one step in the chat (Task 29 Fix 14): the skill's name first.
     why = {f: PICKED for f in forced}
     instruction = re.sub(r"(@\d+)(?=/)", lambda m: m.group(1) + " ", instruction)   # a command typed straight after an attached file (@1/skill)
     for match in reversed(list(SLASH.finditer(instruction))):
-        if lookup.find(match.group(1)):
-            forced.insert(0, lookup.find(match.group(1))["id"])   # /director (an old name) is shot-planner here
+        if lookup.find(match.group(1)) and not pickable(match.group(1)):
+            # a hidden skill's /id (or an old id of one) typed by a user: taken out quietly, no skill, no step
+            instruction = (instruction[:match.start()] + " " + instruction[match.end():]).strip()
+            continue
+        if pickable(match.group(1)):
+            forced.insert(0, pickable(match.group(1))["id"])   # /director (an old name) is shot-planner here
             why[forced[0]] = PICKED
             # the /command is an instruction to the agent, not shot text
             instruction = (instruction[:match.start()] + " " + instruction[match.end():]).strip()
     instruction = re.sub(r"[ \t]{2,}", " ", instruction)
+    # Task 38: stop means stop. A message that stops the asking by words the studio knows (stop, rehne do, every answer of
+    # a card "stop", the card closed with Skip) is answered here in one line, before any model call: nothing is made,
+    # nothing is charged, no card comes, and the run is not pushed on. The Claude session hears of it with the next
+    # message (agent_threads: the turns after its last reply go along). Any other wording is the model's to read
+    # ("stopped").
+    if agent.stop_asked(instruction):
+        yield activity_ok("skip", "Stopped asking", kind="question")
+        yield {"type": "plan", "reply": agent.STOPPED_REPLY, "thought": "", "activity": log, "seconds": round(time.monotonic() - started, 1),
+               "chips": {}, "direction": body.get("direction") or "", "steps": [], "total": 0, "llm": {"credits": 0},
+               "balance": await offload(state.credits.balance_of, payer.org_id), "payer": payer.org_name,
+               "question": None, "questions": [], "stopped": True}
+        return
     # A long run follows the skill its first message named until another is named: "go" and every message after it
     # carry on with that skill, rather than skills picked afresh from their words.
     carried = await offload(runs.kept_skill, state.db, user["id"], run_id, project) if run_id else None   # the skill this run follows already
+    # as it is named now (a run that kept "brand-motion" follows motion-graphics); a hidden skill a run kept from before
+    # Task 37A (a craft skill once picked by /id) is not carried for anyone but the Studio admin
+    carried = (pickable(carried) or {}).get("id") if carried else None
     if run_id and not any(lookup.find(f) for f in forced):
         kept = carried
         if kept and lookup.find(kept):
             forced.append(kept)
             why[kept] = CARRIED
-    # No skill is picked by a message's words: only the user picks one. A message asking for a video with none picked
-    # gets the default skill, as if the user had named it (it hands on to the craft skills it needs).
-    if not any(lookup.find(f) for f in forced) and lookup.find(skills.DEFAULT) and skills.wants_video(
+    # Task 37B: with no skill picked or carried, the agent picks one by the skills' "Use when" descriptions, in any
+    # language, or none (a greeting, a question). No "use this skill?" card: it is used as if the user had named it.
+    # A message's words never pick a skill (skills.pick); the English rules below are only the fallback for a message
+    # the model was not asked about (it could not be reached).
+    fitted = None   # the id the agent picked, "" for none, None when the model was not asked
+    if not any(lookup.find(f) for f in forced) and body.get("tools", True) is not False:
+        choices = skills.by_description(lookup.studio)
+        kinds = [s["kind"] for s in selection]
+        if choices and skills.small_talk(instruction) and not any(k in skills.MATERIAL for k in kinds):
+            fitted = ""   # a greeting, thanks or a small question: none, without asking
+        elif choices and not await _can_spend(state, payer):
+            fitted = None   # someone who can't spend never triggers a pick call: the message is refused below anyway
+        elif choices:
+            yield status("Choosing a skill…")
+            try:
+                fitted = await state.agent.pick_skill(instruction, choices, kinds, agent.past_turns(body.get("history")), **_model(body))
+            except Exception as error:   # a pick that can't be made must not cost the message: the fallback decides
+                print("The skill could not be picked by its description: {}".format(error))
+                fitted = None
+    if fitted:
+        forced.append(fitted)
+        why[fitted] = FITTED
+    elif fitted is None and not any(lookup.find(f) for f in forced) and lookup.find(skills.DEFAULT) and skills.wants_video(
             instruction, body.get("history"), [s["kind"] for s in selection]):
         forced.append(skills.DEFAULT)
         why[skills.DEFAULT] = DEFAULT_VIDEO
-    elif not any(lookup.find(f) for f in forced) and lookup.find(skills.MOTION_DEFAULT) and skills.wants_motion(instruction, body.get("history")):
+    elif fitted is None and not any(lookup.find(f) for f in forced) and lookup.find(skills.MOTION_DEFAULT) and skills.wants_motion(instruction, body.get("history")):
         forced.append(skills.MOTION_DEFAULT)
         why[skills.MOTION_DEFAULT] = DEFAULT_MOTION
     why = {(lookup.find(f) or {}).get("id", f): said for f, said in why.items()}
     forced = [(lookup.find(f) or {}).get("id", f) for f in forced]   # an old skill name (kept by a run) as it is now
     picked = lookup.pick(instruction, body.get("history"), force=forced)
     # A long skill the user named is the whole procedure: no other skill picked by the message's words goes beside it.
-    if any(s["id"] in forced and len(s["text"]) > CHECKED_SKILL for s in picked):
+    if any(s["id"] in forced and _long(s) for s in picked):
         picked = [s for s in picked if s["id"] in forced]
     # A skill the user uploaded (user_skills.py) is instructions no admin has read: it goes in the message, framed, never
     # in the system prompt, and while one has been in this conversation the limits are on (no plan starts by itself,
     # web_fetch and import_url reach only links the user typed). One deleted or turned off is stopped: the model is told
     # once, and so is the user.
     stopped = user_skills.gone_from(had, lookup.find, await offload(user_skills.mine, state.db, user["id"])) if had else []
+    stopped = [(cmd, title, ORG_GONE if cmd.startswith(skills.ORG) else why) for cmd, title, why in stopped]   # Task 37D
     for _, title, why in stopped:
         yield activity_ok("skip", "Stopped following “{}”: {}".format(title, why))
     added = [s for s in picked if s.get("private")]
@@ -1396,7 +1719,7 @@ async def _planning(request, user, body, instruction, project, payer):
     # one (transcribe, separate a voice) are not offered.
     # The director, come on its own for multi-shot story work (skills.wants_directing), is a craft beside the work: never
     # the run's skill, never checked before it starts, and never what makes the message a long run.
-    following = next((s["id"] for s in picked if len(s["text"]) > CHECKED_SKILL and not s.get("auto")), None)
+    following = next((s["id"] for s in picked if _long(s) and not s.get("auto")), None)
     if run_id and following:
         await offload(runs.keep_skill, state.db, user["id"], run_id, project, following)
         await offload(runs.keep_attached, state.db, user["id"], run_id, project, [s["id"] for s in selection])
@@ -1406,7 +1729,7 @@ async def _planning(request, user, body, instruction, project, payer):
         yield activity_ok("skill", NO_SKILL)
     # A long skill asks the user which models to use, so it is shown every one; and a model named anywhere in the
     # conversation (the message, its notes, the turns before) stays offered for the rest of it.
-    long_skill = any(len(s["text"]) > CHECKED_SKILL and not s.get("auto") for s in picked)
+    long_skill = any(_long(s) and not s.get("auto") for s in picked)
     said = " ".join([instruction, str(body.get("direction") or "")] + [
         "{} {}".format(t.get("instruction") or "", t.get("reply") or "") for t in (body.get("history") or [])[-agent.MAX_HISTORY:]
         if isinstance(t, dict)]).lower()
@@ -1418,10 +1741,13 @@ async def _planning(request, user, body, instruction, project, payer):
             "metadata": {"project": project or None, "project_ref": where["ref"] if where else None,
                          "skills": [s["id"] for s in picked], "film_run": bool(run_id and long_skill), "run": run_id or None}}
     traces.TURN.set(turn)
+    # Task 37E: the skills this turn follows, for the console's Agent section (never their text; a user's own as a group)
+    use_of = (traces.RUN.get(), user["id"], project or None, getattr(payer, "org_id", None))
+    await offload(skill_stats.record, state.db, *use_of, picked)
 
     schemas = {}
     default = state.catalog.current(state.settings.default_workflow)
-    menu = await _menu(state, user)
+    menu = await _menu(state, user, project or None)
     # The models the user pinned for this chat (the panel's choice, kept with the tab): of a kind they pinned (video,
     # image, audio, upscale), only those are offered, unless the message names another. (A pin of the generation
     # server's time, "<workflow id>#<model>", names no model now: it is left out.)
@@ -1429,13 +1755,53 @@ async def _planning(request, user, body, instruction, project, payer):
     usable_ids = await offload(state.credits.enabled_of, [w["id"] for w in every_workflow], user)   # one query, not one a workflow
     usable_ids -= set(await unreachable(state, every_workflow))   # a model no key in use could ever make now
     usable_ids -= {w["id"] for w in every_workflow if w.get("error")}
+    # Task 31: only the models the project's organization may use (model_rules.py), whoever asks, admins too
+    from .. import model_rules
+    model_org = await offload(model_rules.org_of_project, state.db, project) if project else None
+    model_choice = (model_org or {}).get("model_source") or "both"
+    allowed_ids = await _org_kept(state, project or None, usable_ids)
+    refused_here = usable_ids - allowed_ids
+    usable_ids = allowed_ids
+    # Task 39: every model of the catalogue by title and id, for the check of the agent's question cards (model_cards)
+    # (the video and picture models only: a tool's plain title, "Music", "Lip sync", "Upscale", is no model choice)
+    card_providers = getattr(getattr(state.catalog, "providers", None), "found", None) or {}   # read only, never copied
+    card_models = [{"id": w["id"], "title": w["title"], "kind": w["kind"]} for w in every_workflow
+                   if w.get("kind") in model_cards.CARD_KINDS and w.get("title")
+                   and model_cards.capability(card_providers.get(w["id"])) not in model_cards.NOT_MODELS]
+    # Task 39 fix 5: the user answered a card with a model this project cannot use (the agent offered it)
+    own_wrong_offer = model_cards.picked_unusable(instruction, card_models, usable_ids)
     pin_values = [w for w in body.get("workflows") or [] if isinstance(w, str)][:40] if isinstance(body.get("workflows"), list) else []
+    # Task 33: one model a kind: of several pins of one kind (an older chat, or a page that sends more) the last one
+    # counts, before anything else reads them, so an older pin it replaced is never said again (the notes below).
+    pin_values = one_pin_per_kind(w for w in pin_values if "#" not in w)
     # A pin to a model no longer offered (a retired ComfyUI workflow, a model switched off) is left out, so its kind is
     # not narrowed to nothing: the agent selects that kind again. Likewise a default video model that is not offered.
-    chat_pins = list(dict.fromkeys(w for w in pin_values if "#" not in w and w in usable_ids))
+    chat_pins = [w for w in pin_values if w in usable_ids]
     pinned_kinds = {w.split("/", 1)[0] for w in chat_pins if w.split("/", 1)[0] in PINNABLE}
     if default not in usable_ids:
         default = ""
+    for w in dict.fromkeys(pin_values):   # a pinned model the organization may not use: said, never swapped silently
+        if w in refused_here:
+            title = next((x["title"] for x in every_workflow if x["id"] == w), w)
+            yield activity_ok("plan", "{}: {}".format(title, model_rules.not_here(model_org["name"])))
+    # Task 34: the paid models shown locked here (never offered to the agent), and those the user named in this message
+    locked_here = await _org_locked(state, project or None, refused_here) if model_choice == "comfyui" else set()
+    named_locked = sorted(agent.named_models(" ".join([instruction] + pin_values),
+                                             [{"id": w["id"], "title": w["title"]} for w in every_workflow if w["id"] in locked_here]))
+    # Task 37B: nor do the craft skills' descriptions name one: the prompters of a locked model are left out
+    locked_crafts = skills.locked_prompters(
+        lookup.studio, [w["id"] + " " + w["title"] for w in every_workflow if w["id"] in locked_here],
+        # Task 39: the model prompters write clips, so only a usable VIDEO model keeps one (a ComfyUI "FLUX 3 Image
+        # Klein" never keeps the paid FLUX Video's prompter)
+        [w["id"] + " " + w["title"] for w in every_workflow if w["id"] in usable_ids and w.get("kind") == "video"])         if locked_here else set()
+    if locked_here:   # Task 39: nor do the skills' tables (a model -> its prompter): the rows of locked models are left out
+        locked_titles = [w["title"] for w in every_workflow if w["id"] in locked_here and w["id"] not in named_locked]
+        usable_titles = [w["title"] for w in every_workflow if w["id"] in usable_ids]
+        lookup.hide_locked(locked_titles, usable_titles, locked_crafts)
+        picked[:] = skills.without_locked(picked, locked_titles, usable_titles, locked_crafts)
+    owner = bool(model_org) and await offload(orgs.role_of, state.db, model_org["id"], user["id"]) == "owner"
+    model_note = await offload(_model_note, state, model_org, every_workflow, usable_ids, refused_here, locked_here,
+                               named_locked, owner)
     named_here = instruction.lower()
     held_paid = []   # the paid models offered to this person but not named or pinned: their names, for the agent
     # The models named in the conversation, the longest name only ("Veo 3.1 Fast" never unlocks Veo 3.1 as well)
@@ -1454,7 +1820,8 @@ async def _planning(request, user, body, instruction, project, payer):
             continue
         loaded = await state.catalog.load(listed["id"])
         if (((loaded.get("profile") or {}).get("provider") or {}).get("limits") or {}).get("paid") \
-                and listed["id"] not in chat_pins and listed["id"] not in paid_named:
+                and listed["id"] not in chat_pins and listed["id"] not in paid_named and model_choice != "paid":
+            # (an organization that may use paid API models only has nothing else: they are offered as any other)
             # A paid model (OpenRouter's) costs real money on every clip: used only when the person names or pins it,
             # never as a default or in place of a model that failed. The agent may mention it, with its price.
             held_paid.append(await offload(paid_line, state, listed))
@@ -1525,13 +1892,15 @@ async def _planning(request, user, body, instruction, project, payer):
         if len(skill["text"]) > limit:
             yield activity_ok("skill", "“{}” is long ({:,} characters): the model reads its opening, and each of its {} parts as it "
                                     "comes to them".format(skill["title"], len(skill["text"]), len(skills.parts(skill["text"])) - 1))
-    guides = skills.guide([s for s in picked if not s.get("private")], limit)
+    guided = [s for s in picked if not s.get("private")]
+    guides = skills.guide(guided, limit)
+    staged_now = set()   # Task 58B item 6: the header skill given by its stages in this message's system prompt (plan)
     added_agreed = ""   # what the skill check agreed for an uploaded skill: in its own framed part, never the system prompt
     # A skill the user named, or a long one (they are written by people, and say what they need first), is checked before
     # anything is planned: what it requires that is not here, and what it names that this studio cannot do, is said at once.
     adaptation = ""
     for skill in picked:
-        if not (skill["id"] in forced or len(skill["text"]) > CHECKED_SKILL) or skill.get("auto"):
+        if not (skill["id"] in forced or _long(skill)) or skill.get("auto"):
             continue
         if skill["id"] == carried:
             continue   # checked when its run began: the run goes on, with what that message had
@@ -1664,8 +2033,9 @@ async def _planning(request, user, body, instruction, project, payer):
             try:
                 if entry["kind"] == "image":
                     pictures.append(await sight.of_image(path, label))
-                else:
-                    found = await sight.of_video(path, label, times, count=min(sight.VIDEO_FRAMES, left))
+                else:   # a finished cut with no times asked: its ending's frames too (Task 59)
+                    found = await sight.of_video(path, label, times, count=min(sight.VIDEO_FRAMES, left),
+                                                 **({"ending_at": entry["_ending_at"]} if "_ending_at" in entry else {}))
                     pictures.extend(found[:left])
             except (OSError, ValueError, media.MediaError) as error:
                 said = (said + " " if said else "") + "{} could not be opened: {}.".format(label, error)
@@ -1724,14 +2094,40 @@ async def _planning(request, user, body, instruction, project, payer):
             words.append("Only the first {} items were shown: ask for the rest in another call.".format(sight.MOST_TIMES))
         if not entries:
             return no(" ".join(words) or "Name the item to see (\"item\", or several in \"items\").")
+        cuts = await finished_cuts(entries) if not sight.moments(call.get("times"), 1e9) else []
         pictures, said = await pictures_of(entries, call.get("times"))
         if said:
             words.append(said)
+        if cuts and pictures and any(s["id"] in agent.ENDING_SKILLS for s in picked):   # Task 59: an ad's last look
+            words.append(agent.CUT_LOOK)
         noted_ok("look", "Saw {} picture{} of {}".format(len(pictures), "" if len(pictures) == 1 else "s",
                                                        ", ".join("“{}”".format(e["name"]) for e in entries)))
         head = "You see {} picture{}.".format(len(pictures), "" if len(pictures) == 1 else "s") if pictures else "No pictures."
         text = " ".join([head, *words])
         return sight.Seen(text + ("\n" + sight.framed_notes(pictures, agent.external) if pictures else ""), pictures)
+
+    async def finished_cuts(entries):
+        """Task 59: which of these entries are finished cuts (edit/assemble, or the agent's own ffmpeg cut on Final video
+        or that kept its ending): each is marked with where its ending starts ("_ending_at", None for a cut made before
+        it was kept: its last 3 s), for its frames. Returns their ids."""
+        ids = [e["item"] for e in entries if e.get("_table") == "generations" and e["kind"] == "video"]
+        if not ids:
+            return []
+        with as_everyone():   # entry_found let this module read them
+            rows = await state.db.aall("SELECT id, workflow, settings, context FROM generations WHERE workflow IN (?, ?) AND id IN ({})".format(
+                ", ".join("?" * len(ids))), (edits.ASSEMBLE, edits.FILM["ffmpeg"][0], *ids))
+        found = {}
+        for row in rows:
+            context = row["context"] if isinstance(row["context"], dict) else json.loads(row["context"] or "{}")
+            if row["workflow"] != edits.ASSEMBLE and "ending_at" not in context and "ending_route" not in context:
+                settings = row["settings"] if isinstance(row["settings"], dict) else json.loads(row["settings"] or "{}")
+                if placement.clean_board(settings.get("board")) != placement.FINAL_VIDEO:
+                    continue   # an ffmpeg command that is not a final cut
+            found[row["id"]] = context.get("ending_at")
+        for entry in entries:
+            if entry.get("_table") == "generations" and entry.get("item") in found:
+                entry["_ending_at"] = found[entry["item"]]
+        return list(found)
 
     async def see_library(names):
         """look "see" of library items: each item's still (made by the library's test here), as pictures."""
@@ -1767,16 +2163,7 @@ async def _planning(request, user, body, instruction, project, payer):
         return "\n".join(lines + ["Total {}.".format(credit_units.credits_text(sum(s["credits"] for s in built)))])
 
     async def review_it(call):
-        row = await offload(kit.item_in_module, state.db, user["id"], project, call.get("item"))
-        if row is None:
-            return no(await offload(kit.refusal, state.db, user["id"], call.get("item"), "No such item."))
-        try:
-            verdict = await review.review_item(state, user["id"], row, memory._prompt(json.loads(row["settings"] or "{}")), [], None,
-                                              model=_looks(state, body)["review"])
-        except (review.ReviewError, agent.AgentError) as error:
-            return no("It could not be reviewed: {}".format(error))
-        noted_ok("look", "Checked “{}”".format(row["name"]))
-        return review.summary(verdict)
+        return await shot_check.review_tool(state, user, project, call, _looks(state, body)["review"], noted_ok)
 
     async def save_note(call):
         text = agent.clean_direction(call.get("text"))
@@ -1855,6 +2242,23 @@ async def _planning(request, user, body, instruction, project, payer):
         return json.dumps({"asset": asset, "name": name, "type": kit.TYPES.get(kit.tag_of(said_type), "other"), "always": always_on})
 
     reminded = []   # the run was reminded once to save its work
+    checked_write = [None]   # Task 58A: state_write as the tool runs it (copy-checked), for the answer's "save"
+
+    async def answer_saves(answer):
+        """Task 58A: the answer's "save" ({path, value}, at most agent.SAVE_MOST), each written as state_write writes it,
+        once an answer. Returns what could not be written, as "<path>: why"."""
+        given = answer.get("save")
+        if answer.get("_saved") or not isinstance(given, list):
+            return []
+        answer["_saved"] = True
+        failed = []
+        repeat_seen.clear()   # a read after a save is a new read
+        writer = checked_write[0] or state_write   # the copy-checked one (Task 37B), as the tool is
+        for one in [g for g in given if isinstance(g, dict) and str(g.get("path") or "").strip()][:agent.SAVE_MOST]:
+            said = await writer({"path": one["path"], "value": one.get("value")})
+            if not str(said).startswith(("Written", "Unchanged")):
+                failed.append("{}: {}".format(str(one["path"])[:80], " ".join(str(said).split())[:160]))
+        return failed
     stalled = []    # the model was told once that it announced work it did not do
     since = time.time()   # what the run saved during this message is newer than this
 
@@ -1862,24 +2266,76 @@ async def _planning(request, user, body, instruction, project, payer):
         """A hint when the steps it finishes with cannot all run, so the model puts them right; nothing when they can.
         A long skill's run that would finish with nothing saved is reminded once: the next message only knows what
         the run state holds."""
+        not_saved = await answer_saves(answer)   # Task 58A: what the answer keeps, written first (state_write's rules)
+        if answer.get("stopped") is True:   # Task 38: the user stopped the asking: no hint, no push, nothing made
+            return None
+        asked_now = agent.clean_questions(answer.get("questions")) or [q for q in [agent.clean_question(answer.get("question"))] if q]
+        stray = agent.stray_questions(answer.get("reply"), asked_now) if asked_now else []
+        back = []   # Task 39: what the card needs put right goes back in ONE message (each kind of note once a message)
+        if not_saved:
+            back.append("Not saved from your answer's \"save\": {}. Save it again, or with state_write.".format("; ".join(not_saved)))
+            turn_stats["sent_back"].append("save failed")
+        if "model card" not in hinted:   # a card that offers a model not usable here, or asks the model in a skill's run
+            said_back = model_cards.send_back(answer, card_models, usable_ids, offers,
+                                              model_cards.in_skill_run(picked, run, long_skill), body.get("direction") or "", chat_pins)
+            if said_back:
+                hinted.add("model card")
+                turn_stats["sent_back"].append("model card")
+                noted("question", "The card offered a model this project cannot use, or asked the model inside a skill's run, "
+                      "so the model was asked to correct it", agent_steps.Quiet("Preparing the questions"), kind="question")
+                back.append(said_back)
+        if stray and "one place" not in hinted:   # a card, and a question in the reply's own words beside it: sent back once
+            hinted.add("one place")
+            turn_stats["sent_back"].append("one place")
+            noted("question", "The reply asked a question beside its card, so the model was asked to keep the questions on the card",
+                  agent_steps.Quiet("Preparing the questions"), kind="question")
+            back.append(agent.ONE_PLACE.format(said="; ".join("“{}”".format(q[:120]) for q in stray[:3]), most=agent.MAX_QUESTIONS))
+        card_back = bool(back)
         built, left = await build(answer.get("steps"))
-        if not left and run and long_skill and not reminded and not await offload(shared.saved_any):
+        # Task 39B: every note that applies goes back in ONE message (each a full read of the conversation), never one
+        # round each: the card's, the steps that cannot run, saving first, doing what it said, the creative notes.
+        if left:
+            noted("retry", "A step could not run, so the model was asked to fix it: {}".format("; ".join(r for _, r in left)[:160]),
+                  agent_steps.Quiet("Fixing a step that could not run"), kind="retry")
+            back.append("These steps cannot run: {}. Fix them or leave them out, and finish again.".format(
+                "; ".join("“{}”: {}".format(name, reason) for name, reason in left)))
+            turn_stats["sent_back"].append("steps that cannot run")
+        # Task 59: in an Ad film or Reel run, a cut that ends (or opens) on the built-in card goes back once a turn, unless
+        # the user asked for a plain card (now or earlier, or said yes when asked) or the brief says Draft
+        designed = next((s["id"] for s in picked if s["id"] in agent.ENDING_SKILLS), None)
+        said_before = body.get("history") if isinstance(body.get("history"), list) else []
+        if designed and "plain card" not in hinted and agent.built_in_card(answer.get("steps")) \
+                and not agent.plain_card_asked(instruction, said_before) \
+                and not any([agent.is_draft(await state_value(path)) for path in ("/brief", "/ad/brief", "/reel/brief")]):
+            hinted.add("plain card")
+            turn_stats["sent_back"].append("plain card")
+            noted("retry", "The cut ended on the plain built-in card, so the model was asked to design the ending or ask the user",
+                  agent_steps.Quiet("Designing the ending, not a plain card"), kind="retry")
+            back.append(agent.ENDING_NOTE.format(path=agent.ENDING_SKILLS[designed]))
+        # Task 38: a turn that only asks (a card, or one plain question, and no steps) has nothing to save yet: the skill
+        # saves the answers. Reminding it would cost a round before the first question.
+        only_asks = not answer.get("steps") and bool(asked_now or agent.stray_questions(answer.get("reply"), []))
+        if not left and run and long_skill and not reminded and not only_asks and not await offload(shared.saved_any):
             reminded.append(True)
-            noted_ok("retry", "Nothing of the run was saved yet, so the model was asked to save its work first")
-            return agent.SAVE_FIRST
+            noted("retry", "Nothing of the run was saved yet, so the model was asked to save its work first", agent_steps.Quiet("Saving the work so far"))
+            back.append(agent.SAVE_FIRST)
+            turn_stats["sent_back"].append("save first")
         reply = str(answer.get("reply") or "")
-        if not left and run and long_skill and not stalled and not answer.get("steps") and not agent.clean_question(answer.get("question")) \
+        if not left and run and long_skill and not stalled and not answer.get("steps") and not asked_now \
                 and agent.ABOUT_TO.search(reply) and not await offload(shared.saved_since, since):
             # A long run's turn that only says what it will do (no steps, no question, nothing saved) does nothing.
             stalled.append(True)
-            noted_ok("retry", "The model said what it would do but did not do it, so it was asked to")
-            return agent.SAID_NOT_DONE.format(" ".join(reply.split())[:300])
-        if not left:
-            return await creative(answer, built)
-        noted("retry", "A step could not run, so the model was asked to fix it: {}".format("; ".join(r for _, r in left)[:160]),
-              "A step could not run, so the model was asked to fix it", kind="retry")
-        return "These steps cannot run: {}. Fix them or leave them out, and finish again.".format(
-            "; ".join("“{}”: {}".format(name, reason) for name, reason in left))
+            noted("retry", "The model said what it would do but did not do it, so it was asked to", agent_steps.Quiet("Carrying on with the work"))
+            back.append(agent.SAID_NOT_DONE.format(" ".join(reply.split())[:300]))
+            turn_stats["sent_back"].append("said, not done")
+        if not left and not card_back:   # never spend the once-a-run notes (or a second opinion) on a plan being redone
+            notes = await creative(answer, built)
+            if notes:
+                back.append(notes)
+                turn_stats["sent_back"].append("creative notes")
+        if back:
+            turn_stats["rounds_sent_back"] += 1   # each send-back is one more full read, whatever it carries
+        return "\n\n".join(back) if back else None
 
     hinted = set()   # the creative hints given in this message, each once: "brief", "notes"
     opinions = []    # the automatic second opinion: asked at most once a message
@@ -1915,7 +2371,8 @@ async def _planning(request, user, body, instruction, project, payer):
             if not briefed:
                 hinted.add("brief")
                 shots, total = len(agent.generated(built)), sum(s.get("credits") or 0 for s in built)
-                noted_ok("question", "A big job ({} shots, {}) with no brief yet, so the model was asked to ask for one first".format(shots, credit_units.credits_text(total)))
+                noted("question", "A big job ({} shots, {}) with no brief yet, so the model was asked to ask for one first".format(shots, credit_units.credits_text(total)),
+                      agent_steps.Quiet("Preparing the questions"))
                 return agent.BRIEF_FIRST.format(why="{} generate steps, {}".format(shots, credit_units.credits_text(total)), most=agent.MAX_QUESTIONS)
         if "notes" in hinted:
             return None
@@ -1932,8 +2389,8 @@ async def _planning(request, user, body, instruction, project, payer):
                 notes.append(agent.OPINION_HINT.format(critique=critique))
         if not notes:
             return None
-        noted_ok("retry", "The studio gave the model its notes on the plan, once: {}".format(
-            ", ".join(n.split(":")[0].split(".")[0][:40] for n in notes)))
+        noted("retry", "The studio gave the model its notes on the plan, once: {}".format(
+            ", ".join(n.split(":")[0].split(".")[0][:40] for n in notes)), agent_steps.Quiet("Checking the plan"))
         return agent.CREATIVE_NOTES.format(notes="\n".join("- " + n for n in notes))
 
     async def run_marked(name):
@@ -1966,19 +2423,25 @@ async def _planning(request, user, body, instruction, project, payer):
         # Only a run's setup card takes the brief: a card of the message that starts the skill, or of a run that has
         # saved nothing yet. A question further on ("Which take?") is the skill's own, left alone.
         setup = bool(asked) and (not carried or not await offload(shared.saved_any))
-        if not briefed and setup:
+        # Task 38: a Studio skill whose first card is its brief (Ad film, Reel, Image set, Motion graphics) keeps its card
+        # as it is and writes /brief itself after the answers: no fold, and no reminder to save the brief
+        own_card = any(s["id"] in agent.OWN_BRIEF_CARD for s in picked)
+        if own_card:
+            pass
+        elif not briefed and setup:
             missing = agent.brief_missing(asked)
             if len(missing) <= 1:
                 await mark_run("brief_asked")
             elif not await run_marked("brief_folded"):
                 await mark_run("brief_folded")
-                noted_ok("question", "The run has no brief yet, so the model was asked to fold its fields into the setup card")
+                noted("question", "The run has no brief yet, so the model was asked to fold its fields into the setup card",
+                      agent_steps.Quiet("Preparing the questions"))
                 return agent.BRIEF_IN_SETUP.format(missing=", ".join(missing), most=agent.MAX_QUESTIONS)
             else:
                 await mark_run("brief_asked")   # it kept its card as it was: the user answers what it asks
         elif not briefed and await run_marked("brief_asked") and not await run_marked("brief_saved"):
             await mark_run("brief_saved")
-            noted_ok("book", "The setup card was answered and /brief is empty, so the model was asked to save the brief")
+            noted("book", "The setup card was answered and /brief is empty, so the model was asked to save the brief", agent_steps.Quiet("Saving the brief"))
             return agent.BRIEF_SAVE
         if "notes" in hinted:
             return None
@@ -1999,8 +2462,8 @@ async def _planning(request, user, body, instruction, project, payer):
         if not notes:
             return None
         hinted.add("notes")
-        noted_ok("retry", "The studio gave the model its notes on the run's plan, once: {}".format(
-            ", ".join(n.split(":")[0].split(".")[0][:40] for n in notes)))
+        noted("retry", "The studio gave the model its notes on the run's plan, once: {}".format(
+            ", ".join(n.split(":")[0].split(".")[0][:40] for n in notes)), agent_steps.Quiet("Checking the plan"))
         return agent.CREATIVE_NOTES.format(notes="\n".join("- " + n for n in notes))
 
     async def auto_opinion(answer, plan_path=None):
@@ -2012,7 +2475,7 @@ async def _planning(request, user, body, instruction, project, payer):
             return None
         opinions.append(True)
         if await offload(guardrails.choice, state.db, "creative_auto_review") == "off":
-            noted_ok("skip", "The automatic review is switched off (Guardrails)")
+            noted("skip", "The automatic review is switched off (Guardrails)", agent_steps.Quiet("Skipped the automatic review"))
             return None
         reviewing = begin("review", "bulb", "A senior creative director is reviewing the {}".format("run's shot plan" if plan_path else "plan"),
                           agent_steps.SAFE)
@@ -2057,17 +2520,39 @@ async def _planning(request, user, body, instruction, project, payer):
             return value
 
     async def state_read(call):
+        # Task 39B: several paths in one call ("paths", up to 8: a clip's inputs), each under its own heading
+        paths = [str(p) for p in call.get("paths") or [] if isinstance(p, str) and p.strip()][:STATE_PATHS] \
+            if isinstance(call.get("paths"), list) else []
+        if paths:
+            said, paths = [], list(dict.fromkeys(paths))
+            room = agent.TOOL_RESULT // len(paths) - 40   # the result's room shared: a part cut says how to read it whole
+            for path in paths:
+                text = await state_read_one(dict(call, path=path, offset=0), many=True)
+                if len(text) > room:   # cut as any result is cut: a framed outside text keeps its frame
+                    text = agent.fit_result(text, room, "state_read") + "\n(read {} alone for the rest)".format(path)
+                said.append("=== {} ===\n{}".format(path, text))
+            return "\n\n".join(said)
+        if not call.get("path"):
+            return no("Give the path to read, or several in paths.")
+        return await state_read_one(call)
+
+    async def state_read_one(call, many=False):
         if not shared.keeps_state and not str(call.get("path") or "").startswith(core.CATALOGUE):
-            return no(no_run())
+            return no_run() if many else no(no_run())
         try:
             found = await offload(shared.read, call.get("path"), call.get("offset") or 0, STATE_PAGE)
         except runs.RunError as error:
-            return no(str(error))
+            return str(error) if many else no(str(error))
         noted_ok("book", "Read {} of the {}".format(found["path"], found.get("scope") or "run"))
         if found.get("folder"):
             shown = found["offset"] + len(found["leaves"])
             more = "" if shown >= found["total"] else "\n({} of {} shown: call again with offset {}.)".format(shown, found["total"], shown)
-            return guardrails.framed_state(found, agent.external, more)
+            whole = guardrails.framed_state(found, agent.external, more)
+            if len(whole) <= FOLDER_WHOLE:
+                return whole
+            # Task 39B: a large folder comes as its names first (each value's size and its start); the values the
+            # step needs are read by path, several in one call
+            return guardrails.folder_names(found, FOLDER_WHOLE) + more
         return guardrails.framed_state(found, agent.external)   # a transcript or a file kept here: framed as outside text
 
     async def state_write(call):
@@ -2080,8 +2565,19 @@ async def _planning(request, user, body, instruction, project, payer):
             # A skill's first shot plan: the concept comes first (sent back once a run), and the run now has a plan to review
             if await kept("/concept") is None and not await run_marked("concept_first"):
                 await mark_run("concept_first")
-                noted_ok("retry", "The shot plan came before the concept, so the model was asked to write /concept first")
+                noted("retry", "The shot plan came before the concept, so the model was asked to write /concept first", agent_steps.Quiet("Writing the concept first"))
                 return no(agent.CONCEPT_FIRST.format(path=plan_path))
+        if not path.endswith("/*") and shared.keeps_state:   # Task 58A: the value already there is not written again
+            try:
+                there = await offload(shared.read, path)
+            except runs.RunError:
+                there = None
+            new_value = value_of(call)
+            if there and not there.get("folder") and not there.get("missing") and type(there.get("value")) is type(new_value) \
+                    and there.get("value") == new_value:
+                turn_stats["repeats"] += 1
+                noted_ok("book", "{} already holds that value: unchanged".format(path))
+                return "Unchanged: {} already holds that value.".format(path)
         try:
             if path.endswith("/*"):   # every leaf of a folder at once
                 written = await offload(shared.write_many, path[:-2], value_of(call), "agent")
@@ -2144,6 +2640,12 @@ async def _planning(request, user, body, instruction, project, payer):
     def loaded(skill):
         """What the model is told when it asks for a skill it has: where that skill is, not the skill again."""
         noted_ok("skill", "“{}” is loaded already in this conversation: not sent again".format(skill["title"]))
+        turn_stats["repeats"] += 1   # Task 58A
+        if skill["id"] in prompted:
+            return loaded_where(skill)
+        return "Already loaded above (version {}). ".format(skill.get("version")) + loaded_where(skill)
+
+    def loaded_where(skill):
         if skill["id"] in prompted:
             return "“{}” is given to you whole, with the messages of this conversation: there is nothing more of it to read. " \
                    "Follow it as given.".format(skill["title"])
@@ -2155,6 +2657,12 @@ async def _planning(request, user, body, instruction, project, payer):
 
     async def read_skill(call):
         named = str(call.get("op") or "").strip()
+        if named in rules_on_demand.IDS:   # Task 39C: a rule that comes with the work, read by the agent itself
+            noted_ok("skill", "Read the rule “{}”".format(rules_on_demand.TITLES[named]))
+            for thread in threaded:
+                thread["rules_given"] = [r for r in rules_on_demand.IDS if r in set(thread.get("rules_given") or []) | {named}]
+            rules_read.append(named)
+            return rules_on_demand.part(named)[1]
         find = lambda wanted: usable(lookup.find(wanted))
         whole = " ".join(str(call.get("query") or "").split()) in ("", "0")   # the skill, not one of its parts
         thread = threaded[0] if threaded else None
@@ -2169,26 +2677,42 @@ async def _planning(request, user, body, instruction, project, payer):
         elif skill is None and named and find(named):   # a skill of the catalogue, loaded now: it is followed from here
             skill = find(named)
             # A skill mid-way is not left for another unless the user asks for it, or it hands on to it or calls on a craft.
-            under_way = find(carried) if carried else next((s for s in picked if s["id"] in forced and len(s["text"]) > CHECKED_SKILL), None)
+            under_way = find(carried) if carried else next((s for s in picked if s["id"] in forced and _long(s)), None)
             handed = bool(under_way) and skill["id"] in under_way["next"]
-            # Only the user picks a skill. Another is loaded when the user names it, or a skill in use hands on to it or
-            # calls for it (a craft skill).
-            called = any(skill["id"] in s["next"] for s in picked) or (skill["craft"] and bool(picked) and skill.get("only") != "user")
-            if not picked and not asked_for(skill):
-                noted_ok("skip", "Did not load “{}”: the user picked no skill".format(skill["title"]))
-                return no("The user has not picked a skill, and a skill is used only when the user picks it. Do the work without "
-                          "one, or ask the user whether to use “{}”.".format(skill["title"]))
+            # A message's skill was picked before it was asked (by the user, the run, or the agent by its description).
+            # Another is loaded when the user names it, or a skill in use hands on to it or calls for it (a craft skill).
+            # Task 37A: a craft skill or a scene note only for a skill in use that lists it in "uses" (skills.may_read:
+            # a scene note only through narrative), or when the Studio admin names it.
+            # Task 37B: with no skill in use (a guide is none), a finishing craft skill (skills.on_its_own) may also be
+            # loaded for work the user asks for exactly, by its description (craft_catalogue); never a scene note. A user's own skill in use reaches
+            # the Studio skills it names (skills.names_in), "only: user" ones too: its owner named them.
+            working = [s for s in picked if not s.get("guide")]
+            by_description = skills.on_its_own(skill) and not working and not carried
+            if skills.hidden(skill) and not skills.may_read(skill, picked, lookup.studio) and not asked_for(skill) \
+                    and not by_description:
+                # the chat names a craft skill only while it is used: a refused one is not named there
+                noted_ok("skip", "Did not load a craft skill: no skill in use calls for it")
+                return no("“{}” is loaded only by a skill in use that lists it in its “uses”, and none does now. Go on without it."
+                          .format(skill["id"]))
+            called = any((skill.get("only") != "user" or s.get("private"))
+                         and (skill["id"] in s["next"] or skill["id"] in (s.get("uses") or [])) for s in picked) \
+                or (skills.hidden(skill) and (bool(picked) or by_description))
+            if not picked and not asked_for(skill) and not by_description:
+                noted_ok("skip", "Did not load “{}”: no skill was picked for this message".format(skill["title"]))
+                return no("No skill was picked for this message: its description did not fit what the user asked. Do the work "
+                          "without one, or ask the user whether to use “{}”.".format(skill["title"]))
             if not handed and not called and not asked_for(skill):
                 in_use = under_way or picked[0]
                 noted_ok("skip", "Did not load “{}”: “{}” is under way".format(skill["title"], in_use["title"]))
                 return no("“{}” is in use. Do not load another skill in the middle of it unless the user asks for it or it calls "
                           "for it: finish its steps first, or ask the user whether to switch to “{}”.".format(in_use["title"], skill["title"]))
             # the run carries on with the skill it was handed to; a craft skill is a part of the one in use, which stays the run's
-            if handed and run and len(skill["text"]) > CHECKED_SKILL and not skill["craft"]:
+            if handed and run and _long(skill) and not skill["craft"]:
                 await offload(runs.keep_skill, state.db, user["id"], run, project, skill["id"])
                 noted_ok("skill", "Handed on from “{}” to “{}”".format(under_way["title"], skill["title"]))
             picked.append(skill)
             turn["tags"].append(skill["id"])   # Langfuse's trace says it too, from the next call on
+            await offload(skill_stats.record, state.db, *use_of, [skill])
             whole = whole or len(skill["text"]) <= skills.READ_WHOLE
             if whole and _skill_sent(thread, skill["id"]):   # sent in an earlier message of this session: not again
                 sent_now.add(skill["id"])
@@ -2203,6 +2727,16 @@ async def _planning(request, user, body, instruction, project, payer):
         skill = skill or (picked[0] if len(picked) == 1 else None)
         if skill is None:
             return no("Name the skill in op: {}.".format(", ".join(s["id"] for s in picked) or "no skill is in use"))
+        if skill["id"] in staged_now:
+            # Task 58B item 6: a header skill given by its stages: any step at any moment, or the whole skill ("0")
+            if whole:
+                noted_ok("skill", "Read the skill “{}” whole".format(skill["title"]))
+                return skills.guide([skill], skills.READ_WHOLE)
+            text, problem = skills.read_step(skill, call.get("query"), call.get("offset") or 0)
+            if problem:
+                return no(problem)
+            noted_ok("skill", _step_read(skill, call.get("query")))
+            return text
         if skill["id"] in prompted or (skill["id"] in sent_now and (whole or len(skill["text"]) <= skills.READ_WHOLE)):
             return loaded(skill)
         text, problem = skills.read_part(skill, call.get("query"), call.get("offset") or 0)
@@ -2219,10 +2753,71 @@ async def _planning(request, user, body, instruction, project, payer):
 
     def asked_for(skill):
         """Whether the user's message names this skill: by its id or its title. Its trigger words are not enough: a
-        message that only fits a skill has not picked it."""
+        message that only fits a skill has not picked it. A hidden skill (craft, scene note, guide) is asked for only by
+        the Studio admin (Task 37A): a user naming one is not asking for anything they may have."""
+        if skills.hidden(skill) and not staff:
+            return False
         said = " ".join(instruction.lower().replace("-", " ").split())
         short = skill["title"].split(" — ")[0].lower()   # "Brand motion — logo reveals, ..." is asked for as "brand motion"
         return skill["id"].replace("-", " ") in said or short in said or skill["title"].lower() in said
+
+    async def state_value(path):
+        """The run state at a path as one value (skills.value_of), or None: nothing there, or no state kept here."""
+        if not shared.keeps_state:
+            return None
+        try:
+            return skills.value_of(await offload(shared.read, path, 0, STATE_PAGE))
+        except runs.RunError:
+            return None
+
+    async def run_stage():
+        """Task 39B: the stage number a header skill's run stands at (skills.STAGE_PATHS), or None."""
+        header = next((s for s in picked if s["id"] in skills.STAGE_PATHS and _long(s) and not s.get("private")), None)
+        return skills.where_run_stands(await state_value(skills.STAGE_PATHS[header["id"]]))[0] if header else None
+
+    async def card_open(thread):
+        """Task 39B: whether the user is answering a card now (a card's answers, or any words after a turn that asked),
+        or an approval card the last turn showed is still open (no plan was approved in this tab since)."""
+        if agent.card_answers(instruction):
+            return True
+        last = thread.get("card") or {}
+        if last.get("asked"):
+            return True
+        if not last.get("steps"):
+            return False
+        with as_everyone():
+            approved = await state.db.aone(
+                # (any tab of the module: a plan's "tab" is the page's board, which the message does not carry)
+                "SELECT id FROM agent_plans WHERE user_id = ? AND project_id IS NOT DISTINCT FROM ? AND created >= ? LIMIT 1",
+                (user["id"], project or None, float(last.get("at") or 0)))
+        return approved is None
+
+    async def resume_after_compaction(thread, steps=None):
+        """Task 37B: what a message after a compaction opens with while a header skill runs (skills.resume_note): the
+        status path and where the run stands, then the craft skills of that stage again, whole, and no other. They count
+        as sent to the session, so read_skill does not send them twice. "" when no header skill runs."""
+        header = next((s for s in picked if s["id"] in skills.STATUS_PATHS and _long(s) and not s.get("private")), None)
+        if header is None:
+            return ""
+        path = skills.STATUS_PATHS[header["id"]]
+        stage_path = skills.STAGE_PATHS.get(header["id"])   # Task 38: Ad film and Reel keep theirs at /ad/stage, /reel/stage
+        stage, clip = skills.where_run_stands(await state_value(stage_path)) if stage_path else (None, None)
+        setup = None
+        if stage == 8 and header["id"] in skills.SETUP_PATHS:
+            setup = await state_value(skills.SETUP_PATHS[header["id"]])
+        elif stage == 8 and header["id"] in skills.PROMPTER_PATHS:
+            setup = {"prompter": await state_value(skills.PROMPTER_PATHS[header["id"]])}
+        crafts = skills.stage_crafts(header, stage, setup, lookup.studio)
+        for craft in crafts:
+            if craft["id"] not in {s["id"] for s in picked}:
+                picked.append(craft)
+            sent_now.add(craft["id"])
+            _skill_sending(thread, craft["id"])
+        noted_ok("skill", "Went on from {}{}".format(
+            "stage {}".format(stage) if stage is not None else "the run's state",
+            ", clip {}".format(clip) if clip is not None else ""))
+        note = skills.resume_note(header, path, stage, clip, crafts, steps if header["id"] in staged_now else None)
+        return note + ("\n\n" + skills.guide(crafts, skills.READ_WHOLE) if crafts else "")
 
     def pages_here():
         return pages.root(state.assets_dir.parent, user["id"], project or 0)
@@ -2377,12 +2972,16 @@ async def _planning(request, user, body, instruction, project, payer):
         """Ready-made items of the motion library (library.find) that fit some words: at most 8, each in one line."""
         words = " ".join(str(call.get("query") or "").split())[:200]
         kind = str(call.get("kind") or "").strip().lower()[:20]
-        shape = str(call.get("shape") or "").strip().lower()
+        shape = str(call.get("shape") or "").strip().lower()[:20]
+        shape = shape if shape in ("landscape", "portrait", "square") else library.shape_asked(shape)   # "9:16" too
+        # family (or a motion plan's purpose: ending, title...) and fits (the product's subject), Task 61
+        family = " ".join(str(call.get("family") or call.get("purpose") or "").split())[:80]
+        fits = " ".join(str(call.get("fits") or call.get("subject") or "").split())[:80]
         there = await offload(library.health)
         if not there["ready"]:
             noted_ok("skip", "The library of ready-made items isn't installed here")
             return "{} Build it yourself (page_build).".format(there["detail"])
-        found = await offload(library.find, words, kind, shape if shape in ("landscape", "portrait", "square") else "", user_words())
+        found = await offload(library.find, words, kind, shape, user_words(), library.FIND_MOST, family, fits)
         everything = library.catalogue()
         noted_ok("look", agent_steps.found_words(len(found), kind, [library.kind_of(everything[f["name"]]) for f in found if f["name"] in everything]))
         if not found:
@@ -2625,7 +3224,7 @@ async def _planning(request, user, body, instruction, project, payer):
         if (base / name / OPINION_FILE).is_file():
             return ""
         if await offload(guardrails.choice, state.db, "creative_auto_review") == "off":
-            noted_ok("skip", "The automatic review is switched off (Guardrails)")
+            noted("skip", "The automatic review is switched off (Guardrails)", agent_steps.Quiet("Skipped the automatic review"))
             return ""
         try:
             spec = (await offload(pages.read, base, "{}/spec.md".format(name)))[1]
@@ -2752,7 +3351,22 @@ async def _planning(request, user, body, instruction, project, payer):
         return agent.fit_result(json.dumps([{"item": r["id"], "kind": r["kind"], "name": r["name"], **json.loads(r["context"] or "{}")}
                                             for r in made], ensure_ascii=False), agent.TOOL_RESULT)
 
+    def research_net(result):
+        """Task 39C safety net: a page read in a conversation that was not given the research rules gets them with the
+        page, once a session (and they count as given from then on)."""
+        given = "research" in rules_now or "research" in rules_read or any("research" in (th.get("rules_given") or []) for th in threaded)
+        if given or not isinstance(result, str):
+            return result
+        rules_read.append("research")
+        for th in threaded:
+            th["rules_given"] = [r for r in rules_on_demand.IDS if r in set(th.get("rules_given") or []) | {"research"}]
+        noted_ok("skill", "Gave the research rules with the page (they had not come with the message)")
+        return result + "\n\n" + rules_on_demand.part("research")[1]
+
     async def web_fetch(call):
+        return research_net(await web_fetch_page(call))
+
+    async def web_fetch_page(call):
         if limited_turn and not user_skills.link_allowed(call.get("text"), typed_links):
             noted_ok("skip", "Did not read a link the user didn't give (a skill that isn't approved yet is in use)")
             return no(user_skills.ASK_FOR_LINK, "limit")
@@ -2769,14 +3383,23 @@ async def _planning(request, user, body, instruction, project, payer):
         return agent.external("{}\n{}".format(head, page or "(the page has no words to read)"), "web", found["url"]) + more
 
     async def skill_draft(call):
+        # Task 37C: "make this a skill" makes the user's own private skill (/my-<name>) at once, no admin; it is checked
+        # like one written on the Skills page (a Studio skill's mark or text is refused, user_skills.studio_copy)
+        if not user_skills.asks_for_skill(instruction):   # never on the words of a page, a file or a skill
+            return no(user_skills.NOT_ASKED)
+        if not await within_limit(state, "skill_upload", user["id"]):
+            return no("Not made: you made many skills in the last hour. Try again later.", "limit")
         try:
-            draft = skills.save_draft({"title": call.get("text"), "desc": call.get("query"), "text": call.get("value"), "id": call.get("op")},
-                                      {"id": user["id"], "name": user.get("name")})
-        except ValueError as error:
-            return no("Not drafted: {}".format(error))
-        drafted.append(draft["id"])
-        noted_ok("skill", "Drafted the skill “{}” for an admin to publish".format(draft["title"]))
-        return json.dumps({"draft": draft["id"], "title": draft["title"], "waits_for": "an admin to publish it in the console"}, ensure_ascii=False)
+            parsed = user_skills.written({"title": call.get("text"), "desc": call.get("query"), "text": call.get("value"),
+                                          "slug": call.get("op")}, user_skills.MADE_IN_CHAT)
+            row = await offload(user_skills.create, state.db, user["id"], parsed, {}, True)
+        except user_skills.UploadError as error:
+            return no("Not made: {}".format(error))
+        made = {"id": user_skills.command(row), "row": row["id"], "title": row["title"]}
+        drafted.append(made)
+        noted_ok("skill", "Made your skill “{}” (/{}): it is on the Skills page to edit".format(made["title"], made["id"]))
+        return json.dumps({"skill": "/" + made["id"], "title": made["title"], "private": True,
+                           "edit": "the user edits or deletes it on the Skills page, under My skills"}, ensure_ascii=False)
 
     async def ask_opinion(about, item=None, purpose="second_opinion"):
         """A second opinion on `about` (and the frames of library item `item`). The second_opinion tool's is charged to
@@ -2822,7 +3445,10 @@ async def _planning(request, user, body, instruction, project, payer):
         held = agent.paid_info(held_paid, call.get("op"))   # a paid model held back: its price, never its settings
         if held:
             return held
-        found = agent.workflow_info(offers, call.get("op"))
+        given = {o["prompt_guide"] for o in offers if o.get("prompt_guide") and (detailed is None or o["makes"] in detailed)}
+        if threaded and (threaded[0].get("compacted") or 0) != turn_compactions[0]:
+            given = set()   # compacted during this turn: the message's guides are only in a summary now
+        found = agent.workflow_info(offers, call.get("op"), given)   # Task 39B: a guide the message holds is not sent again
         if not found.startswith("{"):
             return no(found)   # no such workflow here
         noted_ok("plan", "Read the workflow {}".format(str(call.get("op")).strip()))
@@ -3186,13 +3812,30 @@ async def _planning(request, user, body, instruction, project, payer):
              "preset_search": preset_search, "craft_search": craft_search, "web_fetch": web_fetch, "skill_draft": skill_draft, "second_opinion": second_opinion,
              "workflow_info": workflow_info, "voices": voices_tool, "brand": brand_tool, "motion_template": motion_template,
              "motion_batch": motion_batch, "site_capture": site_capture, "page_change": page_change}
+    # Task 37B: nothing the agent writes (run state, NeuralCore, notes, memory, pages, drafts, templates, batches) may
+    # hold a Studio skill's text, however reshaped (skills.studio_overlap): such a write is refused, for everyone.
+    for name in COPY_CHECKED_TOOLS:
+        if name in tools:
+            tools[name] = _copy_checked(tools[name], noted_ok, no, _skill_draft_why if name == "skill_draft" else None)
+    checked_write[0] = tools.get("state_write")
     # Brand, templates, many versions and website capture (Task 21 Part 5) are offered in motion work only, and while a
     # batch of this person waits for their answer on its card: their definitions are not sent with every other message.
-    if not motion_work and not PART5_WORDS.search(instruction) and not any(s.get("batch_sheet") for s in selection) and \
+    # Task 58A: a tool taken away between two messages of one conversation opens its Claude session again (the session's
+    # tools are part of what it is opened with) and its whole context is read anew. With Claude Code's tool search on, a
+    # definition is not read until it is searched for, so every tool stays offered (deferred) and the list never changes.
+    tool_search = await offload(guardrails.choice, state.db, "agent_tool_search")
+    claude.TOOL_SEARCH.set(tool_search)
+    if tool_search == "off" and not motion_work and not PART5_WORDS.search(instruction) \
+            and not any(s.get("batch_sheet") for s in selection) and \
             not (project and await offload(batches.waiting_for_answer, state.assets_dir.parent, user["id"], project)):
+        # Task 59: Ad film and Reel use brand from their Needs step, and the rest from stage 10 (Cut and sound) on
+        ad_work = any(s["id"] in agent.ENDING_SKILLS for s in picked)
+        at_cut = ad_work and (await run_stage() or 0) >= AD_MOTION_STAGE
         for name in MOTION_ONLY_TOOLS:
+            if ad_work and (name == "brand" or at_cut):
+                continue
             tools.pop(name, None)
-    if not motion_work and not await offload(pages.projects, pages_here()):   # small changes: a module with a motion project
+    if tool_search == "off" and not motion_work and not await offload(pages.projects, pages_here()):   # a module with a motion project
         tools.pop("page_change", None)
     in_assets = bool(project) and await offload(project_assets.is_assets, state.db, project)
     if in_assets:   # a project's Assets makes no video
@@ -3208,14 +3851,22 @@ async def _planning(request, user, body, instruction, project, payer):
         most_calls = guardrails.known("guard_tool_calls")
     except KeyError:
         most_calls = guardrails.DEFAULTS["guard_tool_calls"]
-    tools = tracker.wrap(tools, most_calls)
+    tools = tracker.wrap({name: repeat_checked(name, tool) for name, tool in tools.items()}, most_calls)
     # Workflows in full only of the kinds the message (or the user's turn before it) is about: the rest go as one line each,
     # read in full with workflow_info (they were about 28,000 characters of every first message, the video models'
     # prompt guides most of it). A skill in use names what it needs: then every workflow goes in full, as before.
     earlier = [t.get("instruction") for t in (body.get("history") or [])[-1:] if isinstance(t, dict)] \
         if isinstance(body.get("history"), list) else []
     detailed = agent.likely_kinds([instruction, *earlier]) if with_tools and not picked else None
-    drafted = []   # the skills drafted in this message (skill_draft)
+    if with_tools and picked:
+        # Task 58A: with a skill picked, in full only the kinds the message asks for and those of the run's stage
+        # (skills.stage_kinds: pictures and video from stage 4, sound at 10); before a stage is known, one line each
+        # (workflow_info gives one in full). A skill of the user's own, or none of the studio's header skills: all in full.
+        header = next((s for s in picked if s["id"] in skills.STAGE_PATHS and not s.get("private")), None)
+        if header is not None:
+            stage_at = await run_stage()
+            detailed = (agent.named_kinds([instruction]) | skills.stage_kinds(stage_at)) if stage_at is not None else set()
+    drafted = []   # the user's own skills made in this message (skill_draft, Task 37C): {"id", "row", "title"}
     made_now = []  # what the film tool made in this message: work done without a step
     explain = body.get("explain") is True   # the panel's "Explain more": the reply may teach
 
@@ -3231,30 +3882,64 @@ async def _planning(request, user, body, instruction, project, payer):
         if craft_given:
             noted_ok("bulb", "Found the craft note and the examples of strong work that fit this job")
 
+    # Task 39C: the rules this message's work needs (generous: on any doubt, sent), as parts of the message
+    rules_read = []   # rules the agent read itself with read_skill (a trigger that missed)
+    rules_now = rules_on_demand.triggered(
+        instruction, earlier, selection, offers, picked, motion_work, web=True,   # web_fetch is offered in every turn with tools
+        motion_project=bool(project) and bool(await offload(pages.projects, pages_here())), book=book,
+        direction=body.get("direction") or "") if with_tools else []
+
     async def plan(message):
         """One answer of the model, timed, and the steps of it that can run. Returns (answer, steps, dropped, seconds)."""
         asked = time.monotonic()
         searched_before = tracker.searched
-        system = agent.system() + ("\n\n" + "\n\n".join([recall.RULES, presets.RULES, craft_library.RULES, agent.RESEARCH_RULES, agent.SKILL_RULES, phonetic.RULES])
-                                   if with_tools else "")
+        # Task 39C: presets, research and the Hindi rules come with the message when their work starts (rules_on_demand)
+        base_system = agent.system() + ("\n\n" + "\n\n".join([recall.RULES, craft_library.RULES, agent.SKILL_RULES])
+                                        if with_tools else "")
         # A long skill goes first, in the system prompt: every call of a run then opens the same way, and a hosted
         # service can read that opening from its cache instead of anew (the rest of the message changes as the run goes).
         first = long_skill and with_tools
-        if first:
-            system += "\n\n" + agent.skills_part(guides)
+        # Task 58B item 6: a header skill with a stage path is given by its stages (skills.staged_text): its head and the
+        # steps of the stage the session's epoch began with. The system prompt changes only when an epoch begins (a new
+        # session, or the first message after a compaction); a stage reached inside an epoch sends its steps as a part.
+        staged = next((s for s in guided if skills.by_stages(s) and not s.get("auto")), None) if first else None
+        stage_live = await run_stage() if staged is not None else None
+
+        def system_at(at):
+            if not first:
+                return base_system
+            if staged is None or at == skills.WHOLE:
+                return base_system + "\n\n" + agent.skills_part(guides)
+            return base_system + "\n\n" + agent.skills_part(skills.guide(guided, limit, {staged["id"]: at}))
+
+        epoch_at = stage_live
+        system = system_at(epoch_at)
+        staged_now.clear()
+        if staged is not None:
+            staged_now.add(staged["id"])
         parts = agent.question_parts(message, offers, selection, state.catalog.current(state.settings.default_workflow),
                                      agent.past_turns(body.get("history")), pinned, recent, memory.book_for_model(book),
                                      "" if first else guides, body.get("direction") or "",
                                      (await offload(recall.digest, state.db, user["id"], project) if project else None) if with_tools else None,
-                                     lookup.catalogue(picked, set(had) | {s["id"] for s in added}) if with_tools and not long_skill else "",
+                                     lookup.catalogue(picked, set(had) | {s["id"] for s in added}, crafts_only=long_skill,
+                                                      leave_out=locked_crafts | skills.unlisted_prompters(picked, lookup.studio)) if with_tools else "",
                                      explain if with_tools else None, canvas_boards if with_tools and project else None, detailed, craft_given,
-                                     user_skills.framed(added, replaced, [(t, w) for _, t, w in stopped], added_agreed),
-                                     paid=agent.paid_part(held_paid), place=assets_said, project_assets=asset_names)
+                                     _added_part(added, replaced, stopped, added_agreed),
+                                     paid="\n\n".join(t for t in (agent.paid_part(held_paid), model_note) if t), place=assets_said, project_assets=asset_names,
+                                     rules=[rules_on_demand.part(r) for r in rules_now] if with_tools else ())
         parts = agent.with_credits_note(parts, body.get("old_credits"))   # a conversation from before Task 8
         full = "\n\n".join(text for _, text in parts)
         # A conversation with Claude goes on in one session (a thread): a later message sends only what is new.
         thread = await offload(_thread, state, user, project, body, chosen_model, system)
         threaded[:] = [thread] if thread is not None else []
+        if thread is not None and with_tools:   # Task 39C: every rule this conversation was given goes on with it
+            given = rules_on_demand.IDS if rules_on_demand.first_after_39c(thread) else thread.get("rules_given") or []
+            earlier_rules = [r for r in given if r in rules_on_demand.IDS and r not in rules_now]
+            if earlier_rules:
+                at = next((i for i, (name, _) in enumerate(parts) if name == "message"), len(parts))
+                parts[at:at] = [rules_on_demand.part(r) for r in earlier_rules]
+                full = "\n\n".join(text for _, text in parts)
+            thread["rules_given"] = [r for r in rules_on_demand.IDS if r in set(given) | set(rules_now)]
         if moved_from and thread is not None:   # it went on an API key before asking (its account rests)
             thread.setdefault("home", moved_from[0][0]["id"])
         if account_changed == "returned":   # back on its own account, which is there again (claude_takeover.RETURN)
@@ -3312,7 +3997,7 @@ async def _planning(request, user, body, instruction, project, payer):
                     done = tools_said[said_before:]
                     if reason == "overloaded" and waits:
                         await asyncio.sleep(waits.pop(0))
-                        noted_ok("retry", "Anthropic was overloaded, so I waited a moment and went on", kind="retry")
+                        noted("retry", "Anthropic was overloaded, so I waited a moment and went on", agent_steps.Quiet("Waited a moment and went on"), kind="retry")
                         if done:
                             text = claude_takeover.continuing(done, text, overloaded=True)
                         continue
@@ -3368,25 +4053,71 @@ async def _planning(request, user, body, instruction, project, payer):
             going_on = bool(thread.get("id"))
             # Near the end of its context the session is compacted first (Claude Code also does it by itself, at the
             # same point, in the middle of a turn): it goes on, the same session, from a summary of what came before.
-            if going_on and sessions.fullness(thread.get("size") or 0, window) >= sessions.COMPACT:
+            # Task 39B: also past the ceiling, and when a header skill's run moved to a new stage above the floor
+            # (sessions.compact_reason); those two never while the user answers a card or an approval card is open.
+            stage_now = await run_stage()
+            stage_moved = stage_now is not None and thread.get("stage_mark") is not None and stage_now != thread["stage_mark"]
+            waiting = await card_open(thread)
+            why = sessions.compact_reason(thread.get("size") or 0, window, await offload(sessions.context_settings, state.db),
+                                          stage_moved, waiting) if going_on else None
+            if stage_now is not None and not (stage_moved and (waiting or why == "stage")):
+                thread["stage_mark"] = stage_now   # (a move that waits for a card, or is compacted below, keeps the old mark)
+            if why:
                 before = thread.get("size") or 0
                 try:
                     tracker.compacting = True   # its own row is this one, not Claude Code's "compacted" as well
                     try:
-                        after = await claude.compact(hosted, thread)
+                        after = await claude.compact(hosted, thread, keep=sessions.COMPACT_KEEP)
                     finally:
                         tracker.compacting = False
-                    noted("book", "Compacted this conversation's context: it was {}% full{}".format(
-                        round(100 * before / window), ", now {}%".format(round(100 * after / window)) if after else ""),
-                        safe=agent_steps.TIDIED, kind="session")
+                    noted("book", "Compacted this conversation's context{}: it was {:,} tokens ({}% full){}".format(
+                        {"ceiling": " (past the studio's ceiling)", "stage": " (the run moved to stage {})".format(stage_now)}.get(why, ""),
+                        before, round(100 * before / window), ", now {:,}".format(after) if after else ""),
+                        safe=agent_steps.Quiet(agent_steps.TIDIED), kind="session")
+                    turn_stats["compacted"] = why
+                    if stage_now is not None:
+                        thread["stage_mark"] = stage_now
                 except (claude.Failed, claude.Busy) as error:
                     record("error", "Could not compact: {}".format(error))
                 except claude.Lost:
                     thread["id"], going_on = None, False
+            if staged is not None:
+                # Task 58B item 6: the epoch's stage. A new session, or the first message after any compaction, begins an
+                # epoch at the stage the run is in now; inside one, the system prompt stays byte for byte as it began (a
+                # session from before this kept the whole skill: it keeps it until its next compaction).
+                kept_epoch = thread.get("skill_epoch")
+                if not going_on or thread.get("seen_at", 0) != (thread.get("compacted") or 0):
+                    epoch_at = stage_now
+                elif not isinstance(kept_epoch, dict):
+                    epoch_at = skills.WHOLE
+                elif kept_epoch.get("skill") != staged["id"]:
+                    epoch_at = stage_now
+                else:
+                    epoch_at = kept_epoch.get("stage")
+                    if not (epoch_at is None or epoch_at == skills.WHOLE or isinstance(epoch_at, int)):
+                        epoch_at = skills.WHOLE
+                thread["skill_epoch"] = {"skill": staged["id"], "stage": epoch_at}
+                system = system_at(epoch_at)
+                thread["system"] = hashlib.sha1(system.encode("utf-8")).hexdigest()[:16]
+                if epoch_at == skills.WHOLE:
+                    staged_now.discard(staged["id"])
+                moved = skills.new_steps(staged, epoch_at, stage_now)
+                parts = [p for p in parts if not p[0].startswith("skill-step:")]
+                if moved:   # the steps of a stage reached inside this epoch: a part of the message, sent once
+                    at = next((i for i, (name, _) in enumerate(parts) if name == "message"), len(parts))
+                    parts[at:at] = [("skill-step:{}:{}".format(staged["id"], stage_now), moved)]
+                full = "\n\n".join(text for _, text in parts)
             # A compaction (here, in the user's Compact, or by Claude Code in the middle of a turn) keeps a summary of the
             # conversation, not its parts word for word: the message after one sends every part again.
             seen = thread["seen"] if thread.get("seen_at", 0) == (thread.get("compacted") or 0) else {}
             asking = agent.follow_up(parts, seen) if going_on else full
+            # Task 37B: after a compaction in a header skill's run, the agent is told the status path and where the run
+            # stands, and given again only the craft skills of that stage (the header skill is in the system prompt).
+            if going_on and thread.get("seen_at", 0) != (thread.get("compacted") or 0):
+                resumed = await resume_after_compaction(thread, skills.steps_for(staged["id"], epoch_at) if staged is not None else None)
+                if resumed:
+                    asking = resumed + "\n\n" + asking
+                    await offload(record, "note", "Told the model where the run stands after the compaction")
             if going_on and thread.get("missed"):
                 asking = _missed_text(thread["missed"]) + "\n\n" + asking
                 await offload(record, "note", "Sent along {} turns another model answered".format(len(thread["missed"])))
@@ -3394,6 +4125,7 @@ async def _planning(request, user, body, instruction, project, payer):
                 asking = claude_takeover.interrupted(thread.pop("interrupted")) + "\n\n" + asking
                 await offload(record, "note", "Told the model what the cut-off message had done already")
             thread.update(seen=agent.fingerprints(parts), seen_at=thread.get("compacted") or 0, full=full)
+            turn_compactions[0] = thread.get("compacted") or 0   # Task 39B: workflow_info knows when one came mid-turn
             await offload(record, "prompt", asking, {"going_on": going_on, "model": chosen_model})
             started_with = thread.get("id")
             try:
@@ -3419,20 +4151,28 @@ async def _planning(request, user, body, instruction, project, payer):
                     await offload(sessions.update, state.db, row["id"], title=name)
                     _soon(claude.rename(hosted, dict(thread), name))
             if going_on:
-                noted("book", "Went on with this conversation's Claude session: sent only what is new", safe=agent_steps.PICKED_UP, kind="session")
+                noted("book", "Went on with this conversation's Claude session: sent only what is new", safe=agent_steps.Quiet(agent_steps.PICKED_UP), kind="session")
         seconds = time.monotonic() - asked
         # Each answer is charged at the price of the model that gave it (another one may have stood in for a busy one): a
         # flat price per message, or a Claude model's tokens. The tokens were used already, so a user who has fewer
         # credits than they cost gives all they have.
         used = answer.get("model") or chosen_model
         cost = await offload(state.credits.message_cost, used, answer.get("tokens"))
+        if cost and own_wrong_offer and not answer.get("steps"):
+            # Task 39 fix 5 (the user's yes): the user picked a model the agent's own card offered and this project
+            # cannot use; a turn that only puts that right is free
+            cost = 0
+            noted("check", "Not charged: this turn only put right a model the agent offered that this project cannot use",
+                  agent_steps.Quiet("Put right the model I offered, at no charge"))
         if cost:
             cost = await offload(state.credits.charge_up_to, payer, cost, "agent", note=used, model=used,
                                  cost_usd=_usd(state, used, answer.get("tokens"), account))
             charged["credits"] += cost
             charged["model"] = used
-        if payer.org_id and await offload(orgs.role_of, state.db, payer.org_id, user["id"]) is None:
+        if payer.org_id and await offload(orgs.acting_role, state.db, payer.org_id, user["id"]) is None:
             raise HTTPException(403, orgs.LEFT)   # they left while it answered: charged to the saved payer, and ended here
+        if answer.get("stopped") is True:   # Task 38: the user stopped the asking: nothing made, no card, not pushed on
+            answer.update(steps=[], question=None, questions=[], more_to_make=False)
         steps, dropped = await build(answer["steps"])
         if answer.get("tools") is not None:
             answer["tools"] = list(answer["tools"])
@@ -3440,8 +4180,10 @@ async def _planning(request, user, body, instruction, project, payer):
             if searched and tracker.searched == searched_before:   # searched, and not seen as it happened (claude.STEPS)
                 noted_ok("search", "Searched the web{}".format(" {} times".format(searched) if searched > 1 else ""), kind="search")
         if answer.get("empty_sent_back"):
-            noted_ok("retry", "The model stopped with nothing to show, so it was asked to carry on", kind="retry")
+            noted("retry", "The model stopped with nothing to show, so it was asked to carry on", agent_steps.Quiet("Carrying on with the work"), kind="retry")
         agent.add_tokens(tokens, answer.get("tokens"))
+        turn_rounds.extend(answer.get("rounds_log") or [])   # Task 58A
+        await answer_saves(answer)   # (written once: finishing wrote it when it ran on this answer)
         return answer, steps, dropped, seconds
 
     async def build(raw):
@@ -3468,18 +4210,27 @@ async def _planning(request, user, body, instruction, project, payer):
                                   "time": "a few seconds", "credits": 0, "settings": None, "start": None, "sound": made["sound"]})
                 reason = None if made else agent.NO_SOUND_EDIT
             elif isinstance(proposed, dict) and proposed.get("tool") == agent.ASSEMBLE_TOOL:
-                # the shots in order; of a shot made in several variations, the first stands in the cut
-                planned = [n for n, s in enumerate(steps) if s["kind"] == "video" and s.get("settings") and (s.get("variation") or {}).get("n", 1) == 1]
+                # the shots in order; of a shot made in several variations, the first stands in the cut. Task 59: a shot the
+                # page step this cut ends on plays (the ending's plate) is the ending's, not a shot of the cut
+                ending, reason = await _cut_ending(state, user, project, proposed, steps, made_by)
+                ends_on = steps[ending["step"]] if ending and isinstance(ending.get("step"), int) else {}
+                plates = {m["step"] for m in (ends_on.get("page") or {}).get("media") or [] if isinstance(m.get("step"), int)}
+                planned = [n for n, s in enumerate(steps) if s["kind"] == "video" and s.get("settings") and (s.get("variation") or {}).get("n", 1) == 1
+                           and n not in plates]
                 music_at = made_by.get(proposed.get("after"))
                 music_planned = music_at is not None and music_at < len(steps) and steps[music_at]["kind"] == "audio" and bool(steps[music_at].get("settings"))
-                named = await _named_videos(state, user, project, proposed)   # the takes it names, else the selected videos
-                made = agent.assemble_for(proposed, planned, named or videos, known, music_planned,
-                                          ((steps[planned[0]].get("current") or {}).get("orientation") if planned else None))
+                named = await _named_videos(state, user, project, proposed)   # the takes it names, after the plan's shots
+                made = agent.assemble_for(proposed, planned, videos, known, music_planned,
+                                          ((steps[planned[0]].get("current") or {}).get("orientation") if planned else None),
+                                          named=named, ending=ending) if not reason else None
                 if made:   # the finished cut: queued on Approve once the shots (and music) are made
                     made["assemble"]["music_step"] = music_at if music_planned else None
                     steps.append({"name": made["name"], "workflow_title": "Final cut", "kind": "video", "prompt": "", "facts": made["facts"],
-                                  "time": "under a minute", "credits": 0, "settings": None, "start": None, "assemble": made["assemble"]})
-                reason = None if made else "there were no shots or selected videos to put together"
+                                  "time": "under a minute", "credits": 0, "settings": None, "start": None, "assemble": made["assemble"],
+                                  "routes": made["routes"]})
+                reason = None if made else reason or "there were no shots or selected videos to put together"
+            elif isinstance(proposed, dict) and proposed.get("tool") == agent.PAGE_TOOL:
+                reason = await _page_step(state, user, project, proposed, steps, made_by)
             else:
                 wanted = str(proposed.get("workflow") or "") if isinstance(proposed, dict) else ""
                 if wanted and wanted not in schemas and wanted.split("/", 1)[0] in pinned_kinds:
@@ -3542,6 +4293,8 @@ async def _planning(request, user, body, instruction, project, payer):
     answer, steps, dropped, seconds = result[0]
     if saved_direction and not answer.get("direction"):
         answer["direction"] = saved_direction[0]
+    if answer.get("direction") and skills.studio_overlap(answer["direction"])["copies"]:
+        answer["direction"] = body.get("direction") or ""   # a direction that copies a skill's text is not kept (Task 37B)
     yield thought(answer, seconds)
     # A reply that says it is making something while no step survived would leave the user waiting for nothing:
     # the model is asked once more, and if it still plans nothing, the reply says plainly that nothing was made.
@@ -3560,12 +4313,40 @@ async def _planning(request, user, body, instruction, project, payer):
         yield activity_ok("retry", "The first answer said it was making something but planned nothing, so I asked again"
                        if claims(answer) else "The message approved the last idea but nothing was planned, so I asked again")
         yield status("Thinking again…")
+        turn_stats["sent_back"].append("said it was making something")
+        turn_stats["rounds_sent_back"] += 1
         async for event in live(message + "\n" + agent.NO_STEPS):
             yield event
         answer, steps, dropped, seconds = result[0]
         yield thought(answer, seconds)
         if not steps and not made_now and claims(answer):
             answer["reply"] = agent.EMPTY_CLAIM
+    # Task 39: a card still offering a model not usable here (after the one send-back), or still asking the model in a
+    # skill's run: the server puts it right itself (the usable ones, or the one model it takes, said in one line). When
+    # that card was all the turn had, the model is asked once more to go on with the model taken: no turn is spent
+    # only on the model.
+    skill_run = model_cards.in_skill_run(picked, run, long_skill)
+    fixed = model_cards.fix_cards(answer, card_models, usable_ids, offers, skill_run, body.get("direction") or "", chat_pins,
+                                  named_locked)
+    if fixed:
+        yield activity_ok("check", "Put the question card right: only the models this project can use")
+    if fixed.taken and not steps and not answer.get("question") and not answer.get("questions") \
+            and answer.get("stopped") is not True:
+        taken_reply, taken_direction = answer.get("reply") or "", answer.get("direction") or ""
+        yield status("Going on with {}…".format(fixed.taken[0][1]["title"]))
+        turn_stats["sent_back"].append("go on with the model taken")
+        turn_stats["rounds_sent_back"] += 1
+        async for event in live(message + "\n" + model_cards.go_on(fixed)):
+            yield event
+        answer, steps, dropped, seconds = result[0]
+        yield thought(answer, seconds)
+        model_cards.fix_cards(answer, card_models, usable_ids, offers, skill_run, taken_direction, chat_pins, named_locked)
+        for kind, model in fixed.taken:   # the model taken stays the conversation's, whatever the second answer wrote
+            answer["direction"] = model_cards.with_direction(answer.get("direction") or taken_direction, kind, model)
+        if not str(answer.get("reply") or "").strip():
+            answer["reply"] = taken_reply
+        elif not all(model["title"].lower() in str(answer["reply"]).lower() for _, model in fixed.taken):
+            answer["reply"] = str(answer["reply"]).rstrip() + "\n\n" + " ".join(fixed.said)   # the model it uses, in one line
     for name, reason in dropped:
         yield activity_ok("skip", "Left out “{}”: {}".format(name, reason))
     if not steps and agent.wants_sound(instruction, body.get("history"), answer.get("wants_sound")):
@@ -3586,6 +4367,8 @@ async def _planning(request, user, body, instruction, project, payer):
             if run:   # the job is tagged as the run's
                 step["settings"]["run_of"] = run
             step["settings"]["turn"] = traces.mark()   # its render joins this turn's trace in Langfuse once approved
+    for asked in (await offload(approval_asks, state.db, project, steps) if project and steps else []):
+        yield activity_ok("skip", asked + " The card asks first")   # Task 57B: never made again without a yes there
     # The content check (content_check.py): the fast model reads the plan's words before it is shown for Approve. A
     # "block" (in the mode that blocks) refuses it plainly; a "warn" is one line on the plan card. It fails open.
     content_note = ""
@@ -3601,8 +4384,11 @@ async def _planning(request, user, body, instruction, project, payer):
     if steps:
         yield activity_ok("plan", "Checked and priced {} {}".format(len(steps), "step" if len(steps) == 1 else "steps"))
     if tokens.get("prompt"):
-        yield activity("info", "Read {:,} tokens{} and wrote {:,}".format(
+        read_row = activity("info", "Read {:,} tokens{} and wrote {:,}".format(
             tokens["prompt"], " ({:,} from the cache)".format(tokens["cached"]) if tokens.get("cached") else "", tokens.get("answer", 0)))
+        if turn_rounds:   # Task 58A: its Details (rounds, tool calls, send-backs in plain words, the tokens of each)
+            read_row["details"] = agent.round_details(turn_rounds)
+        yield read_row
     # Items the reply names as [[item:12]] or [[asset:3]] are shown as small pictures; the browser gets their names.
     # a reply the user's memory shaped names the keys it used on its last line: shown as chips, not as words
     said, remembered = recall.used_in(answer["reply"] or "", {e["key"] for e in await offload(recall.entries, state.db, user["id"], project)})
@@ -3622,6 +4408,8 @@ async def _planning(request, user, body, instruction, project, payer):
         reply += "\n\n" + " ".join(stepped)
     if await offload(_grading, state):   # a share of the turns is graded by the fast model, beside the answer (never charged)
         _soon(_grade(state, instruction, [s for s in picked if not s.get("private")], reply, steps, answer.get("question"), _model(body).get("model")))
+    for thread in threaded:   # Task 39B: what the next message's compaction check needs to know of this one's cards
+        thread["card"] = {"at": started_wall, "asked": bool(asked_all or answer.get("question")), "steps": bool(steps)}
     for thread in threaded:   # the next message goes on with this session when its history ends with this reply
         await offload(_keep_thread, state, user, project, body, chosen_model, thread, None if thread.get("stood_in") else reply)
     concept = agent.clean_concept(answer.get("concept"))   # a big job's idea in one sentence: kept for the messages after
@@ -3640,6 +4428,16 @@ async def _planning(request, user, body, instruction, project, payer):
     asked_all = [q for q in (agent.no_costs_question(q, instruction) for q in asked_all) if q]
     if batch_card:   # a batch's stage (batch.card): the studio's own card, with the table of what will be made
         answer["question"], answer["questions"], asked_all = None, [], []
+    await offload(skill_stats.finish, state.db, traces.RUN.get(), "done")   # Task 37E: the turn gave its answer
+    if turn_stats.get("repeats"):   # Task 58A: the console's Agent overview counts them a day
+        await offload(sessions.count_repeats, state.db, turn_stats["repeats"])
+    # Task 58B: the turn's kind and its soft target in tokens read (never a stop: marked in the console when over)
+    header_first = long_skill and not carried and any(s["id"] in skills.STAGE_PATHS for s in picked)
+    turn_stats["target"] = await offload(
+        turn_targets.mark, state.db, state.traces.folder, traces.RUN.get(),
+        turn_targets.kind_of(bool(agent.card_answers(instruction)), skills.small_talk(instruction), header_first,
+                             bool(run and long_skill and carried), bool(steps)),
+        tokens.get("prompt"))
     yield {"type": "plan", "reply": reply, "concept": concept, "content_note": content_note,
            "thought": agent.no_costs(str(answer.get("thought") or ""), instruction), "activity": log,
            "seconds": round(time.monotonic() - started, 1),
@@ -3653,10 +4451,13 @@ async def _planning(request, user, body, instruction, project, payer):
            # a turn that made nothing but saved its work (a stage of planning) goes on at once. Any other plan the model
            # says is only part of the work ("more_to_make": the rest of the shots, the final cut) goes on the same way,
            # so a video is carried through to its final cut without the user saying "go on" after every plan.
-           "continues": bool(run and not batch_card and not answer.get("question") and not answer.get("questions") and (
+           "continues": bool(run and not batch_card and not answer.get("question") and not answer.get("questions")
+                             and answer.get("stopped") is not True and (
                (long_skill and (steps or await offload(shared.saved_since, since)))
                or (steps and answer.get("more_to_make") is True))),
-           "tokens": tokens, "drafts": drafted, "explain": explain,
+           "tokens": tokens, "skills_made": drafted, "explain": explain,
+           # Task 39B: what this turn cost in reads: each send-back (and a re-ask) is one more full read; a compaction
+           "turn_stats": turn_stats,
            # an uploaded skill no admin has read is in this conversation: its plans wait for Approve (api/plans.approve_plan)
            "unapproved_skill": limited_turn,
            # how full the Claude session's context is: past 80% the panel offers to compact it now
@@ -3682,6 +4483,7 @@ async def _grade(state, instruction, picked, reply, steps, question, model):
     found = await state.agent.grade(instruction, picked, reply, steps, question, model)
     run = traces.RUN.get()
     state.traces.langfuse.score(run, "claude-grade", found["score"], found["why"])
+    await offload(skill_stats.graded, state.db, run, found["score"])   # Task 37E: beside its skills, for the console
     for mark, value in (found.get("rubric") or {}).items():
         state.traces.langfuse.score(run, "creative-" + mark.replace("_", "-"), value)
 
@@ -3751,6 +4553,65 @@ def _start_items(db, shared, project, schema, proposed, kinds):
             found[iid] = {"name": row["name"], "kind": row["kind"],
                           "shape": [made["width"], made["height"]] if made.get("width") and made.get("height") else None}
     return found
+
+
+async def _cut_ending(state, user, project, proposed, steps, made_by):
+    """Task 59: the video an assemble step ends on ("uses" slot "end"): (None, None) when it names none; ({"id", "name",
+    "route"}, None) for a finished video of the library; ({"step", "route"}, None) for a page (or motion) step of this
+    plan before it; (None, why) when it names one that can't be used."""
+    end = agent.ending_use(proposed)
+    if end is None:
+        return None, None
+    if end < 0:
+        at = made_by.get(-end)
+        made = steps[at] if at is not None and at < len(steps) else None
+        if made and (made.get("page") or made.get("motion")):
+            return {"step": at, "route": "HyperFrames project" if made.get("page") else "motion step"}, None
+        return None, "its ending (\"uses\" slot \"end\", item {}) names no page or motion step before it in this plan".format(end)
+    found = await _ending_video(state, user, project, end)
+    return (found, None) if found else (None, "its ending (\"uses\" slot \"end\") names item {}, which is no video of this module".format(end))
+
+
+async def _page_step(state, user, project, proposed, steps, made_by):
+    """Task 59: a "page" step: the page project named in "prompt" (written with page_write), rendered as render_html renders
+    a project once the steps it plays are made. "uses": [{"item": a library id, or minus the number of a step of this plan
+    before it, "slot": the file name the page plays}]. Adds the step and returns None, or returns why it can't be made."""
+    from .film import film_length   # film.py builds on this module
+    try:
+        name = pages.split(proposed.get("prompt"))[0]
+    except pages.PageError:
+        return "a page step names its page project in \"prompt\""
+    folder = pages.root(state.assets_dir.parent, user["id"], project or 0) / name
+    if not (folder / "index.html").is_file():
+        return "there is no page project \"{}\" with an index.html in this module: write it with page_write first".format(name)
+    media_list, after = [], []
+    for use in proposed.get("uses") if isinstance(proposed.get("uses"), list) else []:
+        item, slot = (use.get("item"), str(use.get("slot") or "").strip()) if isinstance(use, dict) else (None, "")
+        if not isinstance(item, int) or isinstance(item, bool) or not item:
+            continue
+        if not motion.MEDIA_NAME.match(slot) or slot.lower().endswith(".glb"):
+            return "each file a page plays is named like plate.mp4 in its \"slot\" (not \"{}\")".format(slot[:40])
+        if item < 0:
+            at = made_by.get(-item)
+            if at is None or at >= len(steps) or steps[at]["kind"] not in ("image", "video") or not (steps[at].get("settings") or steps[at].get("motion")):
+                return "its \"uses\" item {} names no picture or video step before it in this plan".format(item)
+            media_list.append({"name": slot, "step": at})
+            after.append(-item)
+        else:   # a file of this module, the user's own: what the render's film queue takes (its module checked again then)
+            row = await offload(kit.item_in_module, state.db, user["id"], project or None, item, edits.PROJECT_MEDIA)
+            if row is None or row["user_id"] != user["id"]:
+                return "its \"uses\" item {} is no file of yours in this module".format(item)
+            media_list.append({"name": slot, "item": item})
+    try:
+        seconds = film_length(folder)
+    except HTTPException as error:
+        return str(error.detail)
+    title = " ".join(str(proposed.get("name") or "").split())[:80] or "Ending · {}".format(name)
+    facts = "page project {}{}".format(name, " · after step {}".format(", ".join(map(str, after))) if after else "")
+    steps.append({"name": title, "workflow_title": "Motion page", "kind": "video", "prompt": "", "facts": facts, "why": agent.why(proposed),
+                  "time": "a few minutes", "credits": await offload(state.credits.cost, credits.MOTION, seconds), "settings": None,
+                  "start": None, "page": {"project": name, "media": media_list}})
+    return None
 
 
 async def _plan_step(state, proposed, instruction, steps, made_by, schemas, names, kinds, videos, pinned, project, shapes, assets=None, menu=None,
@@ -3923,6 +4784,44 @@ PLANNED_KEYS = ("shot_number", "shot_numbers", "board", "placement_group", "revi
 PINNABLE = ("video", "image", "audio", "upscaler")   # the kinds of workflow a chat can be pinned to (body "workflows")
 
 
+def one_pin_per_kind(pins):
+    """Task 33: one model at a time in each kind a chat can be pinned to: of several pins of one kind (an older chat, or
+    a page that sends more), the last one counts, whatever is sent. Kept in the order sent, each once."""
+    kept, kinds = [], set()
+    for pin in reversed(list(pins)):   # from the last one sent
+        kind = pin.split("/", 1)[0]
+        if pin in kept or (kind in PINNABLE and kind in kinds):
+            continue
+        kept.append(pin)
+        kinds.add(kind)
+    return kept[::-1]
+
+
+def approval_asks(db, project, steps):
+    """Task 57B: the planned steps that would make an approved shot again carry the card's question ("approved_shot":
+    {"item", "ask"}): made only after a yes there (plans.create holds them otherwise). The cut says which of its shots
+    are not approved yet when some are. Returns the questions."""
+    from .. import approval
+    asked = []
+    facts = approval.plan_facts(db, project)   # read once for the whole plan; None: nothing is approved
+    for step in steps:
+        settings = step.get("settings")
+        if facts is None or not isinstance(settings, dict) or any(step.get(k) for k in ("motion", "assemble", "sound", "edit")):
+            continue
+        hit = approval.remake_hit(db, project, settings, settings.get("workflow"), facts)
+        if hit is not None:
+            step["approved_shot"] = {"item": hit["id"], "ask": approval.ask_words(hit)}
+            asked.append(step["approved_shot"]["ask"])
+    for step in steps:
+        cut = step.get("assemble") if isinstance(step.get("assemble"), dict) else None
+        shots = [steps[j] for j in (cut or {}).get("steps") or [] if isinstance(j, int) and 0 <= j < len(steps)]
+        if shots and any(s.get("approved_shot") for s in shots):
+            waiting = [str(s.get("name") or "") for s in shots if not s.get("approved_shot")]
+            said = approval.not_approved_words([w for w in waiting if w])
+            step["facts"] = " · ".join(t for t in (step.get("facts"), "uses the approved takes", said) if t)
+    return asked
+
+
 def boards_text(state, user_id, project):
     """The canvas's boards as the agent is told them: one line each, its name and what is on it."""
     try:
@@ -3936,7 +4835,13 @@ def boards_text(state, user_id, project):
         shots = sorted({s["shot_number"] for s in board["stacks"] if s.get("shot_number")})
         lines.append("- {}: {} {}{}".format(board["name"], len(board["stacks"]), "card" if len(board["stacks"]) == 1 else "cards",
                                            " (shots {})".format(", ".join(map(str, shots))) if shots else ""))
-    return "\n".join(lines)
+    try:   # Task 57B: the states people set, briefly (only what is not Draft); nothing at all while everything is Draft
+        from .. import approval
+        states = approval.states_text(state.db, project)
+    except Exception as error:
+        print("The shot states could not be read: {}".format(error))
+        states = ""
+    return "\n".join(lines) + ("\n\n" + states if states else "")
 SECOND_OPINION_FRAMES = 6   # frames of a result shown to the second opinion
 
 
@@ -4066,6 +4971,7 @@ def _resolution_of(value):
 
 SAMPLE_WAIT = guardrails.TOOL_SECONDS_DEFAULT - 60   # seconds the samples are waited for, within motion_batch's own limit
 MOTION_ONLY_TOOLS = ("brand", "motion_template", "motion_batch", "site_capture")   # offered in motion work only (_planning)
+AD_MOTION_STAGE = 10   # Task 59: an Ad film or Reel run's stage ("10 Cut and sound") from which they are offered there too
 # ...or when the message asks for what only they do: many versions of a film, a brand, a template, a web page
 PART5_WORDS = re.compile(r"\b(sheet|csv|template|batch|versions|each row|per row|brand|fonts?|logo|website|web ?page|site)\b|"
                          r"https?://", re.IGNORECASE)

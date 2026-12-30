@@ -272,13 +272,14 @@ def test_a_plan_renamed_repriced_switched_off_or_deleted_later_stays_as_it_was_g
     assert after == dict(kept, id=None) and org_row(client, north)["credits"] == 21000
 
 
-def test_everyone_sees_the_name_and_credits_only_the_owner_and_admins_the_price_and_date(client):
+def test_everyone_sees_the_name_and_credits_only_the_owner_the_price_and_date(client):
     north, desk, team_plan, _ = setup(client)
     assert give(desk, north, team_plan).status_code == 200
-    for who, role in ((ADMIN, "owner"), (BOB, "admin")):
-        as_(client, who)
-        plan = client.get("/api/orgs/%s/credits" % north).json()["plan"]
-        assert set(plan) == {"id", "name", "credits", "bonus_credits", "price_inr", "given", "given_words"}, role
+    as_(client, ADMIN)
+    plan = client.get("/api/orgs/%s/credits" % north).json()["plan"]
+    assert set(plan) == {"id", "name", "credits", "bonus_credits", "price_inr", "given", "given_words"}
+    as_(client, BOB)   # a Manager (stored 'admin'), Task 32: as a Creator sees it
+    assert set(client.get("/api/orgs/%s/credits" % north).json()["plan"]) == {"id", "name", "credits", "bonus_credits"}
     as_(client, CAT)
     answer = client.get("/api/orgs/%s/credits" % north)
     plan = answer.json()["plan"]

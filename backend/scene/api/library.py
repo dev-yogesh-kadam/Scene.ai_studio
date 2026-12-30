@@ -14,14 +14,14 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
-from .. import access, audit, exports, fetch, kit, layers, retouch, media, module_limits, motion, orgs, placement, premiere, project_assets, refs, semantic, sharing, showcase
+from .. import access, approval, audit, exports, fetch, invite_asks, invites, kit, layers, media, module_limits, motion, orgs, placement, premiere, project_assets, previews, refs, semantic, sharing, showcase, trash
 from .. import units as credit_units
 from ..db import as_everyone, offload
 from ..catalog import KINDS
 from ..outputs import MAIN_CANVAS
 
 FIRST_MODULE = "Module 1"
-from ..references import keep_reference, media_kind, read_text_upload, read_upload, safe_name, text_kind
+from ..references import keep_reference, kept_reference, media_kind, read_text_upload, read_upload, safe_name, text_kind
 from .deps import costly, current_user, limited, uploading
 
 router = APIRouter(prefix="/api", tags=["library"])
@@ -32,16 +32,38 @@ def _path(request, row):
     return request.app.state.outputs.folder(row["user_id"]) / row["filename"]
 
 
+MOVE_WAIT = (0.05, 0.1, 0.2, 0.4)   # seconds: how long a file between two folders is looked for again (_file_now)
+
+
+async def _file_now(request, item_id, row):
+    """The item's file as it is now. An item moved to another project (+ Add to canvas, outputs.refile) is between
+    folders for a moment: its file is already in the new one while its row still names the old, so a file not found is
+    looked up again by the row a few times before it is called missing. A thumbnail asked for while the canvas moved
+    its item got a 404 (the Library panel, Task 46 e2e)."""
+    path = await offload(_path, request, row)   # folder() may read the database once: off the loop
+    for pause in MOVE_WAIT:
+        if path.is_file():
+            return path
+        await asyncio.sleep(pause)
+        with as_everyone():
+            now = await request.app.state.db.aone("SELECT user_id, filename FROM generations WHERE id = ?", (item_id,))
+        if now is None:
+            break
+        path = await offload(_path, request, now)
+    return path
+
+
 def _own(request, user, item_id, need=None):
     """An item of the user's, or, with `need`, one made in a project shared with them where their role allows that.
 
     In an organization's project having made it is never enough: the project role decides (sharing.role_in). Someone
     who left the organization gets the same 404 as for an item that isn't there; without `need` (rename, move, delete)
-    the maker must still be a creator or more there."""
+    the maker must still be a creator or more there. An item of a deleted project or module (in the bin) is closed to
+    everyone, its maker too."""
     db = request.app.state.db
     with as_everyone():
         row = db.one("SELECT * FROM generations WHERE id = ?", (item_id,)) if isinstance(item_id, int) else None
-    if row is None:
+    if row is None or (row["project_id"] and sharing.deleted(db, row["project_id"])):   # its project in the bin: closed
         raise HTTPException(404, "No such item.")
     if not (row["project_id"] and sharing.in_org_project(db, row["project_id"])):   # an older project, or none: as before
         if row["user_id"] == user["id"]:
@@ -58,6 +80,17 @@ def _own(request, user, item_id, need=None):
         need = "creator"
     sharing.require(db, user, row["project_id"], need)
     return row
+
+
+def tell_items(state, project_id, event, maker=None):
+    """Task 47: an item event ({"what": "made" | "changed" | "deleted" | "moved", "ids", ...}) told to everyone in the
+    project (sharing.people_of: never someone it no longer lets in), or to its maker when it is in none. Each page fetches
+    what it may see (GET /api/library/items) and changes its lists. Runs on a database thread."""
+    if project_id and sharing.deleted(state.db, project_id):
+        return   # in Recently deleted: closed to everyone, nobody is told of it (its former people neither)
+    people = sharing.people_of(state.db, project_id) if project_id else ([maker] if maker else [])
+    for person in people:   # a project closed to everyone (in the bin, its organization deleted): nobody is told of it
+        state.notify(person, items=[dict(event, project=project_id)])
 
 
 def _own_project(request, user, project_id, need="owner"):
@@ -126,6 +159,8 @@ def _shown(item, user, titles=None):
     item["mine"] = item.pop("user_id") == user["id"]
     if item["mine"]:
         del item["made_by"]
+    item["has_preview"] = bool(item.pop("preview_bytes", None))   # Task 48: a small copy for the canvas to play
+    item.pop("preview_seconds", None)
     return item
 
 
@@ -138,6 +173,84 @@ def _listing(rows, user, **more):
                       separators=(",", ":")).encode("utf-8")
 
 
+# A key the light list passes on as text (a parent or a clip that is not a library id): an id or a job's key ("job:..."),
+# at most 64 characters. Library ids are numbers (api/studio.py keeps a parent only as one); free text never passes.
+KEY_SHAPE = "^(job:)?[0-9A-Za-z_-]+$"
+
+
+def _key(path):
+    """SQL for the value at `path` when it is a number or a key (KEY_SHAPE), else nothing."""
+    return ("CASE WHEN jsonb_typeof({p}) = 'number' OR (jsonb_typeof({p}) = 'string' AND length({p} #>> '{{}}') <= 64 "
+            "AND {p} #>> '{{}}' ~ '{shape}') THEN {p} END").format(p=path, shape=KEY_SHAPE)
+
+
+def _ids_of(path):
+    """SQL for the light list (CANVAS_FIELDS): the clips or inputs at `path` of an item's settings with only what places
+    them. A chain count (a number) stays as it is; a list keeps, in order, its numbers and of each object only its id and
+    item (a number, or a key: KEY_SHAPE), so the canvas finds the same clips (geometry.clipsOf, parentOf). Nothing else."""
+    key = ("CASE WHEN jsonb_typeof(c.v->'{k}') = 'number' OR (jsonb_typeof(c.v->'{k}') = 'string' "
+           "AND length(c.v->>'{k}') <= 64 AND c.v->>'{k}' ~ '" + KEY_SHAPE + "') THEN c.v->'{k}' END")
+    return ("CASE jsonb_typeof({p}) WHEN 'number' THEN {p} WHEN 'array' THEN COALESCE((SELECT jsonb_agg("
+            "CASE jsonb_typeof(c.v) WHEN 'number' THEN c.v ELSE jsonb_strip_nulls(jsonb_build_object('id', {i}, 'item', {t})) END "
+            "ORDER BY c.n) FROM jsonb_array_elements({p}) WITH ORDINALITY AS c(v, n) "
+            "WHERE jsonb_typeof(c.v) IN ('number', 'object')), '[]'::jsonb) END").format(p=path, i=key.format(k="id"), t=key.format(k="item"))
+
+
+def _kept(path, *types):
+    """SQL for the value at `path` when it is one of these JSON types (a short text only), else nothing."""
+    said = " OR ".join("jsonb_typeof({}) = '{}'".format(path, t) for t in types if t != "string")
+    if "string" in types:
+        said += (" OR " if said else "") + "(jsonb_typeof({p}) = 'string' AND length({p} #>> '{{}}') <= 200)".format(p=path)
+    return "CASE WHEN {} THEN {} END".format(said, path)
+
+
+# The library list's tables (list_items): each item, its job's cost, its project's name and its maker's name. The WHERE
+# that follows is list_items' own (`where`), the same for the full and the light list.
+LIST_FROM = ("FROM generations g LEFT JOIN jobs j ON j.id = g.job_id LEFT JOIN projects p ON p.id = g.project_id "
+             "LEFT JOIN users u ON u.id = g.user_id WHERE ")
+FULL_FIELDS = "SELECT g.*, j.cost, p.name AS project_name, u.name AS made_by " + LIST_FROM
+
+# The canvas's light list (GET /api/library?all=1&project=...&view=canvas): every item, with only what places it on the
+# canvas, draws its frame and its thumbnail. Chosen in the database, so no prompt, option or reference is ever read out
+# of it; the viewer, Info and Re-run ask for the one item (GET /api/library/{id}) when they need the rest. `light` tells
+# the page this item is not whole. Its approval state, note and time (Task 57) are kept: arrange.ts puts the approved
+# take on top of its stack, Frame.tsx marks it and shows the note. Read by arrange.ts, free.ts, geometry.ts, Frame.tsx,
+# Selection.tsx, useCanvasActions.ts. `has_preview` (Task 48): the clip has its small preview (Frame.tsx plays it).
+CANVAS_FIELDS = (
+    "SELECT g.id, g.name, g.kind, g.workflow, g.filename, g.job_id, g.project_id, g.created, g.rating, g.size, g.user_id, "
+    "u.name AS made_by, true AS light, g.approval, g.approval_note, g.approval_at, "
+    "COALESCE(g.preview_bytes, 0) AS preview_bytes, "
+    "jsonb_strip_nulls(jsonb_build_object('shot_number', {shot}, 'parent', {parent}, 'board', {board}, "
+    "'clips', {clips}, 'inputs', {inputs})) AS settings, "
+    "jsonb_strip_nulls(jsonb_build_object('width', {w}, 'height', {h}, 'duration', {d}, 'audio', {a}, 'seed', {seed})) AS context "
+    + LIST_FROM).format(
+        shot=_kept("g.settings->'shot_number'", "number"),
+        parent=_key("g.settings->'parent'"),
+        board=_kept("g.settings->'board'", "string"),
+        clips=_ids_of("g.settings->'clips'"),
+        inputs=_ids_of("g.settings->'inputs'"),
+        w=_kept("g.context->'width'", "number"), h=_kept("g.context->'height'", "number"),
+        d=_kept("g.context->'duration'", "number"), a=_kept("g.context->'audio'", "boolean"),
+        seed=_kept("g.context->'seed'", "number"))
+
+
+def _light(item, user):
+    """An item of the light list as JSON: its settings and context read, whether it is the user's, who made it if not."""
+    item["settings"] = json.loads(item["settings"])
+    item["context"] = json.loads(item["context"])
+    item["mine"] = item.pop("user_id") == user["id"]
+    if item["mine"]:
+        del item["made_by"]
+    item["has_preview"] = bool(item.pop("preview_bytes", None))   # Task 48: a small copy for the canvas to play
+    item.pop("preview_seconds", None)
+    return item
+
+
+def _light_listing(rows, user):
+    return json.dumps({"items": [_light(item, user) for item in rows]}, ensure_ascii=False, allow_nan=False,
+                      separators=(",", ":")).encode("utf-8")
+
+
 async def _listed(rows, user, **more):
     """_listing, made off the event loop (a canvas's whole list is megabytes), as the response."""
     return Response(await offload(_listing, rows, user, **more), media_type="application/json")
@@ -146,7 +259,7 @@ async def _listed(rows, user, **more):
 @router.get("/library")
 async def list_items(request: Request, kind: str = "", q: str = "", project: str = "", run: str = "", modules: int = 0,
                      all: int = 0, limit: int = 0, cursor: str = "", job: str = "", meaning: int = 0, org: str = "",
-                     user: dict = Depends(current_user)):
+                     view: str = "", user: dict = Depends(current_user)):
     """`project` is a project id, "none" for items in no project, or empty for everything; with `modules=1` a project's
     modules count as part of it. `run`: the working files of that run (slices, trims, references of a long skill), which
     are otherwise left out. `all=1`: every item, not the newest 500. The canvas asks for it: it drops
@@ -156,31 +269,32 @@ async def list_items(request: Request, kind: str = "", q: str = "", project: str
     meaning to the words, closest first (semantic.py), when search by meaning is on; otherwise as without it. `org`: of
     the user's own items, those in that organization's projects (its ref), or "older" for those in older projects or
     none. Without a project, items the user made in an organization's project they are no longer let into are never
-    listed (sharing.lost_projects)."""
+    listed (sharing.lost_projects). `view=canvas` with `all=1`: the same items, light (CANVAS_FIELDS), newest first;
+    without it the answer is as it always was."""
     # Each item comes with what its details panel shows: the job's cost and the project's name.
     # In a project: what everyone in it made (a shared project's members too), read once the user is found to be in it.
     # Anywhere else: the user's own items.
     shared = project.isdigit() and int(project) > 0 and bool(await offload(_own_project, request, user, int(project), "viewer"))
-    sql = ("SELECT g.*, j.cost, p.name AS project_name, u.name AS made_by FROM generations g LEFT JOIN jobs j ON j.id = g.job_id "
-           "LEFT JOIN projects p ON p.id = g.project_id LEFT JOIN users u ON u.id = g.user_id WHERE " + ("1 = 1" if shared else "g.user_id = ?"))
-    sql += " AND g.run = ?"
+    # `where`: which items (the rights above, then the filters), with `params`; the full and the light list are both
+    # made from it, so they always hold the same items
+    where = ("1 = 1" if shared else "g.user_id = ?") + " AND g.run = ?"
     params = ([] if shared else [user["id"]]) + [run[:64]]
     if not shared:
         lost, places = await offload(_own_places, request.app.state.db, user, org)
         if lost:
-            sql, params = sql + " AND (g.project_id IS NULL OR NOT g.project_id = ANY(?))", params + [lost]
+            where, params = where + " AND (g.project_id IS NULL OR NOT g.project_id = ANY(?))", params + [lost]
         if places is not None:
-            sql, params = sql + (" AND (g.project_id IS NULL OR g.project_id = ANY(?))" if org == "older" else " AND g.project_id = ANY(?)"), params + [places]
+            where, params = where + (" AND (g.project_id IS NULL OR g.project_id = ANY(?))" if org == "older" else " AND g.project_id = ANY(?)"), params + [places]
     if kind in (*KINDS, "text", "model"):
-        sql, params = sql + " AND g.kind = ?", params + [kind]
+        where, params = where + " AND g.kind = ?", params + [kind]
     if job:
-        sql, params = sql + " AND g.job_id = ?", params + [job[:64]]
+        where, params = where + " AND g.job_id = ?", params + [job[:64]]
     if project == "none":
-        sql += " AND g.project_id IS NULL"
+        where += " AND g.project_id IS NULL"
     elif project.isdigit() and modules:
-        sql, params = sql + " AND g.project_id IN (SELECT id FROM projects WHERE id = ? OR parent_id = ?)", params + [int(project)] * 2
+        where, params = where + " AND g.project_id IN (SELECT id FROM projects WHERE (id = ? OR parent_id = ?) AND deleted IS NULL)", params + [int(project)] * 2
     elif project.isdigit():
-        sql, params = sql + " AND g.project_id = ?", params + [int(project)]
+        where, params = where + " AND g.project_id = ?", params + [int(project)]
     embedder = request.app.state.embedder
     if embedder is not None and meaning and q.strip() and getattr(embedder, "provider", "") != "fake":
         # a paid embedding API: only for a search in a project of an organization that is on, has credits left, and
@@ -193,28 +307,32 @@ async def list_items(request: Request, kind: str = "", q: str = "", project: str
     if meaning and q.strip() and embedder is not None:   # by meaning: the items in view, closest first (semantic.py)
         try:
             with as_everyone() if shared else contextlib.nullcontext():
-                ids = [r["id"] for r in await request.app.state.db.aall(sql.replace("SELECT g.*, j.cost", "SELECT g.id, j.cost", 1), params)]
+                ids = [r["id"] for r in await request.app.state.db.aall("SELECT g.id " + LIST_FROM + where, params)]
                 near = await offload(semantic.nearest, request.app.state.db, embedder, q, "g.id = ANY(?)", [ids],
                                      min(limit, LIBRARY_PAGE_MOST) if limit > 0 else 60)
-                rows = {r["id"]: r for r in await request.app.state.db.aall(sql + " AND g.id = ANY(?)", params + [near])}
+                rows = {r["id"]: r for r in await request.app.state.db.aall(FULL_FIELDS + where + " AND g.id = ANY(?)", params + [near])}
             items = [rows[i] for i in near if i in rows]
             return await (_listed(items, user, next_cursor=None) if limit > 0 else _listed(items, user))
         except semantic.SemanticError:
             pass   # the embedding API can't be reached: the words are searched instead, below
     found, values = search_sql(q)   # every word in its name, summary, workflow or prompt; or a name typed a little wrong
-    sql, params = sql + found, params + values
+    where, params = where + found, params + values
+    if view == "canvas" and all and limit <= 0:   # the canvas: the same rows, the same check, only the light fields
+        with as_everyone() if shared else contextlib.nullcontext():
+            items = await request.app.state.db.aall(CANVAS_FIELDS + where + " ORDER BY g.created DESC, g.id DESC", params)
+        return Response(await offload(_light_listing, items, user), media_type="application/json")
     if limit > 0:   # a page: newest first, the same created time ordered by id, so no item is skipped or shown twice
         limit = min(limit, LIBRARY_PAGE_MOST)
         if cursor:
             created, item_id = _cursor(cursor)
-            sql, params = sql + " AND (g.created < ? OR (g.created = ? AND g.id < ?))", params + [created, created, item_id]
+            where, params = where + " AND (g.created < ? OR (g.created = ? AND g.id < ?))", params + [created, created, item_id]
         with as_everyone() if shared else contextlib.nullcontext():
-            rows = await request.app.state.db.aall(sql + " ORDER BY g.created DESC, g.id DESC LIMIT ?", params + [limit + 1])
+            rows = await request.app.state.db.aall(FULL_FIELDS + where + " ORDER BY g.created DESC, g.id DESC LIMIT ?", params + [limit + 1])
         page = rows[:limit]
         after = "{!r}:{}".format(page[-1]["created"], page[-1]["id"]) if len(rows) > limit else None
         return await _listed(page, user, next_cursor=after)
     with as_everyone() if shared else contextlib.nullcontext():
-        items = await request.app.state.db.aall(sql + " ORDER BY g.created DESC" + ("" if all else " LIMIT 500"), params)
+        items = await request.app.state.db.aall(FULL_FIELDS + where + " ORDER BY g.created DESC, g.id DESC" + ("" if all else " LIMIT 500"), params)
     return await _listed(items, user)
 
 
@@ -226,7 +344,7 @@ def _own_places(db, user, org=""):
         return lost, None
     org_id = None
     if org != "older":
-        found = orgs.require(db, user, org, "member")
+        found = orgs.require(db, user, org)
         org_id = found["id"]
     with as_everyone():
         rows = db.all("SELECT DISTINCT g.project_id, t.org_id FROM generations g JOIN projects q ON q.id = g.project_id "
@@ -343,7 +461,60 @@ async def _file_in(request, user, data, filename, kind, project_id, summary, wor
            (user["id"], project_id, workflow, kind, name, filed, summary,
             json.dumps({"name": name, "prompt": "", **({"source": source} if source else {})}), json.dumps(context), len(data), time.time()))
     row = await db.aone("SELECT * FROM generations WHERE user_id = ? AND filename = ?", (user["id"], filed))
+    await offload(tell_items, request.app.state, project_id, {"what": "made", "ids": [row["id"]]}, user["id"])
+    if kind == "video":   # Task 48: its small preview for the canvas, made in the background
+        request.app.state.previews.ask(row["id"])
     return dict(row, settings=json.loads(row["settings"]), context=json.loads(row["context"]))
+
+
+ITEMS_MOST = 50   # the most items GET /api/library/items gives at once
+IDS_TEXT_MOST = 1024   # the longest `ids` it reads (50 ids of up to 10 digits fit with room)
+
+
+def _some_items(request, user, ids):
+    """The items of `ids` the person may open, as GET /api/library/{id} decides (_own, viewer), light."""
+    allowed = []
+    for item_id in ids:
+        try:
+            _own(request, user, item_id, "viewer")
+        except HTTPException:
+            continue   # not there, or not theirs to see: left out, and nothing says which
+        allowed.append(item_id)
+    if not allowed:
+        return []
+    db = request.app.state.db
+    with as_everyone():   # only the ids _own let through
+        rows = db.all(CANVAS_FIELDS + "g.id = ANY(?) ORDER BY g.created DESC, g.id DESC", (allowed,))
+        more = {r["id"]: r for r in db.all(
+            "SELECT g.id, g.run <> '' AS working, COALESCE(q.parent_id, q.id) AS top, o.ref AS org FROM generations g "
+            "LEFT JOIN projects q ON q.id = g.project_id LEFT JOIN projects t ON t.id = COALESCE(q.parent_id, q.id) "
+            "LEFT JOIN organizations o ON o.id = t.org_id WHERE g.id = ANY(?)", (allowed,))}
+    found = []
+    for row in rows:
+        item = _light(dict(row), user)
+        extra = more.get(item["id"]) or {}
+        item.update(top=extra.get("top"), org=extra.get("org"), working=bool(extra.get("working")))
+        found.append(item)
+    return found
+
+
+@router.get("/library/items")
+async def some_items(request: Request, ids: str = "", user: dict = Depends(current_user)):
+    """Task 47: up to ITEMS_MOST items by id (`ids=1,2,3`), for a page told by the live connection that they were made
+    or changed: the light fields of the canvas's list (CANVAS_FIELDS), and "top" (the project, for a module's item),
+    "org" (its organization's ref) and "working" (a run's working file, which only that run's list shows). Each with
+    the same rights check as one item (GET /api/library/{id}); one the person may not see, or that is not there, is
+    left out without a word. Newest first. Declared before /library/{item_id}."""
+    if len(ids) > IDS_TEXT_MOST:
+        raise HTTPException(400, "At most {} items at once.".format(ITEMS_MOST))
+    try:
+        wanted = list(dict.fromkeys(int(part) for part in ids.split(",") if part.strip()))
+    except ValueError:
+        raise HTTPException(400, "ids is a list of item ids, such as 1,2,3.")
+    wanted = [n for n in wanted if 0 < n < 2 ** 31]   # an id no row can have is left out like any other
+    if len(wanted) > ITEMS_MOST:
+        raise HTTPException(400, "At most {} items at once.".format(ITEMS_MOST))
+    return {"items": await offload(_some_items, request, user, wanted)}
 
 
 @router.get("/library/{item_id}")
@@ -560,8 +731,7 @@ async def download_premiere(token: str, request: Request, user: dict = Depends(c
 @router.get("/library/{item_id}/file")
 async def get_file(item_id: int, request: Request, download: bool = False, user: dict = Depends(current_user)):
     row = await offload(_own, request, user, item_id, "viewer")
-    outputs = request.app.state.outputs
-    path = outputs.folder(row["user_id"]) / row["filename"]
+    path = await _file_now(request, item_id, row)
     if not path.is_file():
         raise HTTPException(404, "The file is missing from storage.")
     return FileResponse(path, filename=path.name if download else None)
@@ -604,26 +774,64 @@ async def _made_poster(path):
         raise HTTPException(503, "The thumbnail is being made. Ask again in a moment.", headers=NOT_READY)
 
 
-async def poster_response(request, path):
-    """A video's poster. The browser keeps it and only asks whether it has changed, which costs no download."""
+KEEP_POSTER = "private, max-age=2592000, immutable"   # a poster asked for with its file's version (?v=): kept 30 days
+
+
+async def poster_response(request, path, kept=False):
+    """A video's poster. The browser keeps it and only asks whether it has changed, which costs no download. `kept`: the
+    address names the file's version (?v=, the library's own pages), so the browser keeps it without asking again."""
     if not path.is_file():
         raise HTTPException(404, "The file is missing from storage.")
     poster = await _made_poster(path)
     webp = media.webp_of(poster)   # the smaller copy, to a browser that takes WebP, once it was made (new results)
     if "image/webp" in request.headers.get("accept", "") and webp.is_file() and webp.stat().st_mtime >= poster.stat().st_mtime:
         poster = webp
-    headers = {"Cache-Control": "private, no-cache", "Vary": "Accept"}
+    headers = {"Cache-Control": KEEP_POSTER if kept else "private, no-cache", "Vary": "Accept"}
     response = FileResponse(poster, stat_result=poster.stat(), headers=headers)
     if request.headers.get("if-none-match") == response.headers["etag"]:
         return Response(status_code=304, headers={"ETag": response.headers["etag"], **headers})
     return response
 
 
-@router.get("/library/{item_id}/poster")
-async def get_poster(item_id: int, request: Request, user: dict = Depends(current_user)):
+@router.get("/library/{item_id}/preview")
+async def get_preview(item_id: int, request: Request, user: dict = Depends(current_user)):
+    """Task 48: a video's small preview (previews.py), for the canvas's hover and pin: the same rights as /file, with
+    ranges (FileResponse answers Range). 404 when it has none (the page knows from the item's has_preview)."""
     row = await offload(_own, request, user, item_id, "viewer")
-    outputs = request.app.state.outputs
-    return await poster_response(request, await offload(lambda: outputs.folder(row["user_id"]) / row["filename"]))
+    if row["kind"] != "video" or not row.get("preview_bytes"):
+        raise HTTPException(404, "This item has no preview.")
+    video = await _file_now(request, item_id, row)
+    path = previews.preview_path(video)
+    if not path.is_file():   # its preview is gone from disk: the item says none again, one is made, the original plays
+        with as_everyone():   # also when someone it is shared with plays it
+            await request.app.state.db.arun("UPDATE generations SET preview_bytes = NULL, preview_seconds = NULL "
+                                            "WHERE id = ?", (item_id,))
+        request.app.state.previews.ask(item_id)
+        if not video.is_file():
+            raise HTTPException(404, "The file is missing from storage.")
+        return FileResponse(video)
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, no-cache"})
+
+
+@router.post("/library/{item_id}/preview", dependencies=[limited("preview-ask", 600, 600)])
+async def ask_preview(item_id: int, request: Request, user: dict = Depends(current_user)):
+    """Task 48: an older video played on the canvas for the first time: its preview is made (in the background, one
+    at a time, never a job, no credits). The same rights as /file. {"has_preview", "asked"}."""
+    row = await offload(_own, request, user, item_id, "viewer")
+    if row["kind"] != "video":
+        raise HTTPException(400, "Only a video has a preview.")
+    asked = row.get("preview_bytes") is None
+    if asked:
+        request.app.state.previews.ask(item_id)
+    return {"has_preview": bool(row.get("preview_bytes")), "asked": asked}
+
+
+@router.get("/library/{item_id}/poster")
+async def get_poster(item_id: int, request: Request, v: str = "", user: dict = Depends(current_user)):
+    """`v`: the file's version as the canvas names it (its size and created time): such an address always means the same
+    picture, so it is kept (KEEP_POSTER). The rights are checked as for any other; without `v` as before."""
+    row = await offload(_own, request, user, item_id, "viewer")
+    return await poster_response(request, await _file_now(request, item_id, row), kept=bool(v))
 
 
 @router.get("/library/{item_id}/frame")
@@ -654,7 +862,7 @@ async def get_frame(item_id: int, request: Request, at: float = 0.0, user: dict 
 @router.put("/library/{item_id}")
 async def update_item(item_id: int, body: dict, request: Request, user: dict = Depends(current_user)):
     """Rename an item, move it to a project (project_id null = no project) or rate it (rating 1, -1, or 0 to clear)."""
-    await offload(_own, request, user, item_id)
+    was = await offload(_own, request, user, item_id)
     db = request.app.state.db
     if "name" in body and str(body["name"]).strip():
         await db.arun("UPDATE generations SET name = ? WHERE id = ?", (str(body["name"]).strip()[:80], item_id))
@@ -665,6 +873,10 @@ async def update_item(item_id: int, body: dict, request: Request, user: dict = D
         if body["rating"]:   # Langfuse: the user's thumb, as a score on the turn that made it (turned over, it is replaced)
             await offload(request.app.state.traces.langfuse.item_score, item_id, "user-thumb", 1 if body["rating"] > 0 else 0, "rating-{}".format(item_id))
     if "project_id" in body:
+        with as_everyone():
+            now = await db.aone("SELECT name, project_id, approval FROM generations WHERE id = ?", (item_id,))
+        if now and now["project_id"] != body["project_id"]:
+            approval.refuse_locked(now)   # approved: not moved to another project until it is unlocked (Task 57)
         if body["project_id"] is not None:
             target = await offload(_own_project, request, user, body["project_id"], "creator")
             if target.get("kind") == project_assets.KIND:   # an asset is added to Assets as one (POST /api/kit), never moved there
@@ -677,7 +889,26 @@ async def update_item(item_id: int, body: dict, request: Request, user: dict = D
             for person in gone[2]:
                 request.app.state.notify(person, library_changed=True)
         await offload(request.app.state.outputs.refile, user["id"], item_id, body["project_id"])   # its file follows it to that project's folder
+    await offload(_tell_update, request.app.state, was, item_id, body)
     return {"ok": True}
+
+
+def _tell_update(state, was, item_id, body):
+    """Task 47: a rename, a rating or a move, told to everyone in its project. A move is told to the people of both
+    projects, each told only the project(s) of the two they are in ("from", "to"), so nobody learns of a project closed
+    to them; the page takes the item out where it was and fetches it (GET /api/library/items) to put it where it is."""
+    if "project_id" in body and body["project_id"] != was["project_id"]:
+        old, new = was["project_id"], body["project_id"]
+        people = {place: set(sharing.people_of(state.db, place) if place else [was["user_id"]]) for place in (old, new)}
+        for person in people[old] | people[new]:
+            event = {"what": "moved", "ids": [item_id]}
+            if person in people[old]:
+                event["from"] = old
+            if person in people[new]:
+                event["to"] = new
+            state.notify(person, items=[event])
+    elif ("name" in body and str(body["name"]).strip()) or "rating" in body:
+        tell_items(state, was["project_id"], {"what": "changed", "ids": [item_id]}, was["user_id"])
 
 
 def _org_boundary(request, item_id, project_id):
@@ -706,8 +937,10 @@ def _move(request, item_id, project_id):
     from .. import watch
     db = request.app.state.db
     with db.transaction(), as_everyone():
-        row = db.one("SELECT project_id FROM generations WHERE id = ? FOR UPDATE", (item_id,))
+        row = db.one("SELECT name, project_id, approval FROM generations WHERE id = ? FOR UPDATE", (item_id,))
         _within_org(db, row, project_id)   # asked again with the row locked: a move meanwhile can't carry it out
+        if row is not None and row["project_id"] != project_id:
+            approval.refuse_locked(row)   # approved meanwhile: locked (Task 57)
         db.run("UPDATE generations SET project_id = ? WHERE id = ?", (project_id, item_id))
         if row is None or watch.top_id(db, row["project_id"]) == watch.top_id(db, project_id):
             return 0, 0, []
@@ -718,14 +951,29 @@ def _move(request, item_id, project_id):
 
 @router.delete("/library/{item_id}")
 async def delete_item(item_id: int, request: Request, user: dict = Depends(current_user)):
+    """Move an item to Recently deleted (trash.py): its row and files leave the library, and it can be restored, with
+    the same id, for trash_days days. Its public links and one-person access end now and stay ended."""
     row = await offload(_own, request, user, item_id)
-    await offload(media.remove_result, await offload(_path, request, row))
-    # the version of a motion project that made this film goes with it (layers.py)
+    approval.refuse_locked(row)   # approved: locked until a Manager or above unlocks it (Task 57); bin_item asks again
     state = request.app.state
-    await offload(layers.forget_item, await offload(state.outputs.folder, row["user_id"]), state.jobs.tmp_dir / "premiere-layers",
-                  row["user_id"], item_id)
-    await request.app.state.db.arun("DELETE FROM generations WHERE id = ?", (item_id,))
-    return {"ok": True}
+    await offload(trash.bin_item, state, item_id, user["id"])
+    await offload(tell_items, state, row["project_id"], {"what": "deleted", "ids": [item_id]}, row["user_id"])
+    return {"ok": True}   # the page says "Moved to Recently deleted", with Undo (POST /api/trash/items/{id}/restore)
+
+
+# A video's content hash -> the reference its last frame is kept under (as_reference), the newest last.
+_LAST_FRAMES = {}
+LAST_FRAMES_KEPT = 512
+
+
+def _content_hash(path):
+    """sha256 of a file's content, read in pieces."""
+    import hashlib
+    whole = hashlib.sha256()
+    with open(path, "rb") as source:
+        for piece in iter(lambda: source.read(1 << 20), b""):
+            whole.update(piece)
+    return whole.hexdigest()
 
 
 @router.post("/library/{item_id}/reference")
@@ -738,9 +986,21 @@ async def as_reference(item_id: int, request: Request, kind: str = "image", user
         raise HTTPException(404, "The file is missing from storage.")
     store = request.app.state.storage   # kept by the studio, sent to the provider when the job runs
     if kind == "image" and row["kind"] == "video":
-        with tempfile.TemporaryDirectory() as tmp:
-            frame = await media.last_frame(path, Path(tmp) / (path.stem + "_last.png"))
-            name = await keep_reference(store, frame.name, frame.read_bytes(), db=request.app.state.db, user_id=user["id"])
+        # The same video always gives the same last-frame file (Task 41): a press of Generate sent again (its answer
+        # was lost) must send the very same reference, or the studio would take it for other settings (409) and the
+        # next press would make a second job. Kept by the video's content, for as long as the studio runs.
+        digest = await offload(_content_hash, path)
+        name = _LAST_FRAMES.get(digest)
+        if name and await offload(kept_reference, store, name):
+            await request.app.state.db.arun("INSERT INTO uploads (user_id, name, created) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                                            (user["id"], name, time.time()))   # this person's to use too (owns_upload)
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                frame = await media.last_frame(path, Path(tmp) / (path.stem + "_last.png"))
+                name = await keep_reference(store, frame.name, frame.read_bytes(), db=request.app.state.db, user_id=user["id"])
+            _LAST_FRAMES[digest] = name
+            while len(_LAST_FRAMES) > LAST_FRAMES_KEPT:
+                _LAST_FRAMES.pop(next(iter(_LAST_FRAMES)))
         return {"comfy_name": name, "name": "End of " + row["name"]}
     if row["kind"] == kind or (kind == "audio" and row["kind"] == "video"):
         name = await keep_reference(store, path.name, path.read_bytes(), db=request.app.state.db, user_id=user["id"])
@@ -750,23 +1010,53 @@ async def as_reference(item_id: int, request: Request, kind: str = "image", user
         {"image": "an image or a video", "video": "a video", "audio": "a sound"}.get(kind, "something else")))
 
 
+# ---------------------------------------------------------------- shot approval (Task 57, approval.py)
+
+@router.get("/library/{item_id}/state")
+async def item_state(item_id: int, request: Request, user: dict = Depends(current_user)):
+    """An item's state, its note, its history, what this person may set, and the approved take of its shot if another."""
+    return await offload(approval.about, request.app.state.db, user, item_id)
+
+
+@router.put("/library/{item_id}/state", dependencies=[limited("item-state", 600, 600)])
+async def set_item_state(item_id: int, body: dict, request: Request, user: dict = Depends(current_user)):
+    """Set an item's state: {"state": "draft" | "review" | "changes" | "approved", "note", "replace": the id of the
+    approved take of its shot the person saw (approving another asks first)}. The project role decides (approval.py).
+    Everyone with the project open sees it at once (the live connection's `items`, Task 47)."""
+    state = request.app.state
+    done = await offload(approval.set_state, state.db, user, item_id, body.get("state"), body.get("note"), body.get("replace"))
+    changed = [item_id] + ([done["moved"]] if done.get("moved") else [])   # the take that lost its approval too
+    await offload(tell_items, state, done["project_id"], {"what": "changed", "ids": changed})
+    return {"ok": True, "item": done["item"], "moved": done["moved"]}
+
+
 # ---------------------------------------------------------------- projects
 
-# A project and its modules: "p.id = ? OR p.parent_id = ?" in the counts below, so a project counts what its modules hold.
-_IN_PROJECT = "g.project_id IN (SELECT q.id FROM projects q WHERE q.id = p.id OR q.parent_id = p.id)"
+# A project and its modules: "p.id = ? OR p.parent_id = ?" in the counts below, so a project counts what its modules hold
+# (not a module in Recently deleted).
+_IN_PROJECT = "g.project_id IN (SELECT q.id FROM projects q WHERE (q.id = p.id OR q.parent_id = p.id) AND q.deleted IS NULL)"
 
 
 @router.get("/projects")
-async def list_projects(request: Request, user: dict = Depends(current_user)):
+async def list_projects(request: Request, org: str = "", user: dict = Depends(current_user)):
     """Every project and module of the user, and those shared with them. A module has "parent_id" and "parent_name"; a
     project has "modules", the number of its modules, and counts (items, cover, updated) over itself and its modules
     together. "role" is the user's in it ("owner" in their own), and a shared one says whose it is ("owner_name").
     "org" is the organization it belongs to ({"ref", "name"}), or None for an older project ("older": true), which
     opens but starts no paid work; "quick": the person's Quick creations project of that organization. A project of an
-    organization the user is no longer in is not listed, even one they made."""
+    organization the user is no longer in is not listed, even one they made. `org`: for a Studio admin, also every
+    project of that organization when they are not in it ("All organizations", Task 32; audited)."""
     db = request.app.state.db
-    shared = await offload(sharing.shared_ids, db, user["id"])
-    where = "(p.user_id = ? AND COALESCE(pp.org_id, p.org_id) IS NULL)" + (" OR p.id IN ({})".format(", ".join("?" * len(shared))) if shared else "")
+    opened = None
+    if org and await offload(orgs.studio_admin, db, user["id"]):
+        found = await offload(orgs.require, db, user, org)
+        opened = found["id"]
+        if not found["member"]:
+            from .orgs import audit_visit
+            await offload(audit_visit, request, user, found, "Opened an organization's projects as Studio admin")
+    shared = await offload(sharing.shared_ids, db, user["id"], opened)
+    # their own older projects, never one in Recently deleted (shared_ids leaves those out too)
+    where = "(p.user_id = ? AND COALESCE(pp.org_id, p.org_id) IS NULL AND p.deleted IS NULL AND pp.deleted IS NULL)" + (" OR p.id IN ({})".format(", ".join("?" * len(shared))) if shared else "")
     with as_everyone():   # the organizations' rows are read for the projects found: the role of each is asked below
         rows = await db.aall(
         "SELECT p.id, p.ref, p.name, p.canvas_name, p.created, p.parent_id, p.user_id, pp.name AS parent_name, pp.ref AS parent_ref, ow.name AS owner_name, "
@@ -774,6 +1064,8 @@ async def list_projects(request: Request, user: dict = Depends(current_user)):
         "(SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = COALESCE(p.parent_id, p.id)) AS members, "
         "(SELECT COUNT(*) FROM projects m WHERE m.parent_id = p.id AND " + project_assets.modules_only("m") + ") AS modules, "
         "(SELECT COUNT(*) FROM generations g WHERE " + _IN_PROJECT + " AND g.run = '') AS items, "
+        # approved items (Task 57): deleting the project still works, and its question says how many
+        "(SELECT COUNT(*) FROM generations g WHERE " + _IN_PROJECT + " AND g.approval = 'approved') AS approved, "
         # The newest item of a project is its cover on the Home page, and tells when it was last worked on.
         "(SELECT g.id FROM generations g WHERE " + _IN_PROJECT + " AND g.run = '' ORDER BY g.created DESC LIMIT 1) AS cover_id, "
         "(SELECT g.kind FROM generations g WHERE " + _IN_PROJECT + " AND g.run = '' ORDER BY g.created DESC LIMIT 1) AS cover_kind, "
@@ -826,21 +1118,23 @@ async def get_project(project_id: int, request: Request, user: dict = Depends(cu
     top = await offload(_own_project, request, user, here["top_id"], "viewer")
 
     def counted(row, main=False):
-        stats = db.one("SELECT COUNT(*) AS items, MAX(created) AS updated FROM generations WHERE project_id = ? AND run = ''", (row["id"],))
+        stats = db.one("SELECT COUNT(*) FILTER (WHERE run = '') AS items, MAX(created) FILTER (WHERE run = '') AS updated, "
+                       "COUNT(*) FILTER (WHERE approval = 'approved') AS approved FROM generations WHERE project_id = ?", (row["id"],))
         cover = db.one("SELECT id, kind FROM generations WHERE project_id = ? AND run = '' ORDER BY created DESC LIMIT 1", (row["id"],))
         name = (row["canvas_name"] or MAIN_CANVAS) if main else row["name"]   # the project's own canvas goes by its own name
         return {"id": row["id"], "ref": row["ref"], "name": name, "created": row["created"], "main": main, "items": stats["items"],
-                "updated": stats["updated"], "cover_id": cover and cover["id"], "cover_kind": cover and cover["kind"]}
+                "approved": stats["approved"], "updated": stats["updated"], "cover_id": cover and cover["id"], "cover_kind": cover and cover["kind"]}
     with as_everyone():   # what everyone in the project made, now that the user is found to be in it
         # the modules only: the project's Assets is a section of the page of its own (GET /api/projects/{id}/assets)
         modules = [await offload(counted, top, True)] + [await offload(counted, m) for m in await db.aall(
             "SELECT * FROM projects WHERE parent_id = ? AND " + project_assets.MODULES_ONLY + " ORDER BY created", (top["id"],))]
-    requests = await offload(access.count, db, top["id"]) if sharing.RANK[top["role"]] >= sharing.RANK["manager"] else 0
+    # waiting requests for access: for those who decide them (sharing.may_people, Task 32)
+    requests = await offload(access.count, db, top["id"]) if await offload(sharing.may_people, db, user["id"], top["id"], top["role"]) else 0
     org = await offload(orgs.by_id, db, top["org_id"]) if top["org_id"] else None
     return {"project": {"id": top["id"], "ref": top["ref"], "name": top["name"], "created": top["created"], "role": top["role"], "members": await offload(sharing.members, db, top["id"]),
                         "requests": requests, "org": {"ref": org["ref"], "name": org["name"]} if org else None, "older": not top["org_id"],
                         "org_open": top.get("org_open"), "quick": top.get("quick_of") == user["id"],
-                        "items": sum(m["items"] for m in modules), "updated": max((m["updated"] or 0 for m in modules), default=0) or None,
+                        "items": sum(m["items"] for m in modules), "approved": sum(m["approved"] for m in modules), "updated": max((m["updated"] or 0 for m in modules), default=0) or None,
                         **next(({"cover_id": m["cover_id"], "cover_kind": m["cover_kind"]} for m in sorted(modules, key=lambda m: -(m["updated"] or 0))
                                 if m["cover_id"]), {"cover_id": None, "cover_kind": None})},
             "modules": modules,
@@ -891,7 +1185,7 @@ def _project_analytics(db, user, project_id, period, everyone=False, totals=Fals
     project = db.one("SELECT * FROM projects WHERE id = ?", (root,))
     # the modules in their numbers, then the project's Assets (no number, never an active module): its use shows as "Assets"
     modules = [dict(project, main=True)] + [dict(m, main=False) for m in db.all(
-        "SELECT * FROM projects WHERE parent_id = ? ORDER BY (kind = 'assets'), id", (root,))]
+        "SELECT * FROM projects WHERE parent_id = ? AND deleted IS NULL ORDER BY (kind = 'assets'), id", (root,))]
     ids = [m["id"] for m in modules]
     marks = ", ".join("?" * len(ids))
     period = period if period in PERIODS else "7"
@@ -1084,7 +1378,8 @@ async def rename_project(project_id: int, body: dict, request: Request, user: di
         raise HTTPException(400, "Give the project a name.")
     outputs = request.app.state.outputs
     before = await offload(outputs.folder_of, project_id)
-    await request.app.state.db.arun("UPDATE projects SET name = ? WHERE id = ?", (name, project_id))
+    with as_everyone():   # a manager's rename of the owner's row: the role was checked above (Task 32: a Manager renames)
+        await request.app.state.db.arun("UPDATE projects SET name = ? WHERE id = ?", (name, project_id))
     await offload(outputs.rename, user["id"], before, await offload(outputs.folder_of, project_id))   # its folder (with its modules') takes the new name
     return {"ok": True}
 
@@ -1107,42 +1402,24 @@ async def rename_canvas(project_id: int, body: dict, request: Request, user: dic
 
 @router.delete("/projects/{project_id}")
 async def delete_project(project_id: int, request: Request, user: dict = Depends(current_user)):
-    """Delete a project, or a module, and everything in it, so nothing that can no longer be used stays in storage: what
-    was made in it (the files, their posters and keyframes), its jobs still waiting or running (their credits given
-    back), and its canvases and agent tabs. A project takes its modules and its NeuralCore with it. The jobs'
-    records stay, in no project, for the credit history."""
+    """Move a project, or a module, to Recently deleted (trash.py): it closes for everyone in it, and nothing of it is
+    moved or removed, so a restore within trash_days days gives back its canvas, chats, NeuralCore, Assets and people.
+    Its jobs still waiting or running are cancelled (their credits given back), as before. A project takes its modules
+    with it. A module: a manager and above; a project: its owner."""
     probe = await offload(_own_project, request, user, project_id, "viewer")
     if probe.get("kind") == project_assets.KIND:   # a project's Assets goes only with its project (which takes it along below)
         raise HTTPException(400, project_assets.NOT_A_MODULE)
-    here = await offload(_own_project, request, user, project_id, "manager" if probe["parent_id"] else "owner")   # a module: a manager; a project: its owner
-    state, db = request.app.state, request.app.state.db
-    people = await offload(sharing.people_of, db, project_id)   # whose work is in it: the owner's and every member's
-    owner = here["owner_id"]
-    with as_everyone():
-        gone = [project_id] if here["parent_id"] else [m["id"] for m in await db.aall("SELECT id FROM projects WHERE parent_id = ?", (project_id,))] + [project_id]
-        its_folder = await offload(state.outputs.folder_of, project_id)   # a project's folder holds its modules' folders: all of it
-        marks = ", ".join("?" * len(gone))
-        for job in await db.aall("SELECT id, user_id FROM jobs WHERE status IN ('queued', 'running') AND project_id IN ({})".format(marks), gone):
-            await offload(state.jobs.remove, job["user_id"], job["id"])   # a running one stops at its next check; its result is not kept (jobs._record)
-        removed = await db.aall("SELECT id, user_id, filename FROM generations WHERE project_id IN ({})".format(marks), gone)
-        for row in removed:
-            await offload(media.remove_result, await offload(state.outputs.folder, row["user_id"]) / row["filename"])
-            await offload(layers.forget_item, await offload(state.outputs.folder, row["user_id"]),
-                          state.jobs.tmp_dir / "premiere-layers", row["user_id"], row["id"])
-        await db.arun("DELETE FROM generations WHERE project_id IN ({})".format(marks), gone)
-        for one in gone:
-            await db.arun("UPDATE jobs SET project_id = NULL WHERE project_id = ?", (one,))
-            # Its canvas and agent tabs go with it: a project made later must not open with them.
-            await db.arun("DELETE FROM boards WHERE project_id = ?", (one,))
-            for row in await db.aall("SELECT id FROM assets WHERE project_id = ? AND user_id = ?", (one, owner)):   # its NeuralCore
-                await offload(kit.remove, db, state.assets_dir / str(owner), owner, row["id"])   # files too
-            await db.arun("DELETE FROM projects WHERE id = ?", (one,))
+    await offload(_own_project, request, user, project_id, "manager" if probe["parent_id"] else "owner")   # a module: a manager; a project: its owner
+    state = request.app.state
+    people = await offload(sharing.people_of, state.db, project_id)   # who to tell, asked while it is still open to them
+    _, places = await offload(trash.bin_project, state, project_id, user["id"])
+    await trash.stop_turns(state, places)   # the agent's turns there stop: nothing more is queued in it
+    cancelled = await trash.cancel_jobs(state, places)   # a running one stops at its next check; its result is not filed
     for person in people:
-        await offload(state.outputs.remove_folder, person, its_folder)   # whatever is left in their folder of it; never the backup's copy
-        for one in gone:   # page_change's undo history of its motion projects (retouch.py)
-            await offload(retouch.forget, retouch.history_root(state.assets_dir.parent, person, one))
         state.notify(person, library_changed=True)
-    return {"ok": True, "items_deleted": len(removed)}
+        if not probe["parent_id"]:
+            state.hub.forget(person, probe["top_id"])   # gone from who's here at once
+    return {"ok": True, "binned": True, "days": trash.days(state), "jobs_cancelled": cancelled}
 
 
 # ---------------------------------------------------------------- people in a project
@@ -1158,8 +1435,16 @@ async def project_members(project_id: int, request: Request, user: dict = Depend
     if here["org_id"]:   # an organization's project: whether it is opened to the organization, and as what
         top, _ = await offload(sharing.top_of, db, here["top_id"])
         found.update(in_org=True, org_open=top.get("org_open"))
-    if sharing.RANK[here["role"]] >= sharing.RANK["manager"]:
+        org = await offload(orgs.by_id, db, here["org_id"])
+        acting = await offload(orgs.acting_role, db, here["org_id"], user["id"])
+        # the organization, my role there, and the roles I may give when adding someone not in it yet (Task 32)
+        found["org"] = {"ref": org["ref"], "name": org["name"], "role": acting,
+                        "give": [r for r in orgs.GIVEN if orgs.may_invite(acting, r)] if acting else []} if org else None
+    found["may_people"] = await offload(sharing.may_people, db, user["id"], here["top_id"], here["role"])
+    if found["may_people"]:
         found["requests"] = await offload(access.count, db, here["top_id"])
+        if here["org_id"]:   # the emails a request to invite waits for (Ask to invite pressed): "Asked" beside them
+            found["asked"] = await offload(invite_asks.pending_emails, db, here["top_id"])
     return found
 
 
@@ -1196,26 +1481,63 @@ async def find_people(request: Request, q: str = "", user: dict = Depends(curren
     return {"people": [{"name": r["name"], "email": r["email"]} for r in rows]}
 
 
-@router.post("/projects/{project_id}/members")
+@router.post("/projects/{project_id}/members", dependencies=[limited("org-invite", 60, 600)])
 async def add_members(project_id: int, body: dict, request: Request, user: dict = Depends(current_user)):
     """{"people": [{"email", "role"}]}: add people to the whole project (all its modules). Someone already in it gets
-    the role given. Each email that could not be added comes back with why."""
-    here = await offload(_own_project, request, user, project_id, "manager")
+    the role given. Each email that could not be added comes back with why; the others are added at once. Only those
+    who add people there (sharing.may_people). In an organization's project someone not in the organization is not
+    added (Task 33, part 4): their problem says so ("not_in_org", "no_account"), with "asked" when a request to invite
+    them here waits; the page offers Add to organization (POST /api/orgs/{ref}/people with this project), Make invite
+    link or Ask to invite (POST /api/projects/{id}/invite-asks). "viewers": those added as Creator or Manager who are
+    Viewers in the organization, with the words to show."""
+    db = request.app.state.db
+    here = await offload(sharing.require_people, db, user, project_id)
     people = body.get("people") if isinstance(body.get("people"), list) else []
     if not people or len(people) > 50:
         raise HTTPException(400, "Add between 1 and 50 people at a time.")
-    db = request.app.state.db
+    people = [p for p in people if isinstance(p, dict)]
     added, problems = await offload(sharing.add, db, here, user, people)
+    if any(p.get("not_in_org") for p in problems):
+        asked = set(await offload(invite_asks.pending_emails, db, here["top_id"]))
+        for p in problems:
+            if p.get("not_in_org") and p["email"] in asked:
+                p["asked"] = True
     if added:
         await offload(audit.record, request, user, "Shared a project", "project {}".format(here["top_id"]), ", ".join("{} as {}".format(a["email"], a["role"]) for a in added))
     for person in added:
         request.app.state.notify(person["user_id"], library_changed=True)   # the project appears in their list
-    return {"added": added, "problems": problems, "members": await offload(sharing.members, db, here["top_id"])}
+    return {"added": added, "problems": problems,
+            "viewers": await offload(sharing.org_viewers, db, here, added),
+            "members": await offload(sharing.members, db, here["top_id"])}
+
+
+@router.post("/projects/{project_id}/invite-asks", dependencies=[limited("invite-ask", 20, 600)])
+async def ask_to_invite(project_id: int, body: dict, request: Request, user: dict = Depends(current_user)):
+    """{"email", "role"}: a Creator who adds people to this project asks the organization's Owner and Managers to
+    invite someone not in it (invite_asks.ask). One pending request per email and project: asking again returns it.
+    Those who decide are told at once, with what Add people needs to open filled in."""
+    state = request.app.state
+    here = await offload(sharing.require_people, state.db, user, project_id)
+    row, made = await offload(invite_asks.ask, state.db, here, user, body.get("email"), str(body.get("role") or "creator"))
+    org = await offload(orgs.by_id, state.db, here["org_id"])
+    if made:
+        await offload(audit.record, request, user, "Asked to invite someone to an organization", row["email"],
+                      "{} as {} in project {}".format(org["ref"], row["role"], here["top_id"]))
+        top, _ = await offload(sharing.top_of, state.db, here["top_id"])
+        for person in await offload(invite_asks.deciders, state.db, here["org_id"], here["top_id"]):
+            acting = await offload(orgs.acting_role, state.db, here["org_id"], person)
+            state.say(person, {"org_changed": org["ref"], "invite_ask": {
+                "id": row["id"], "org": org["name"], "ref": org["ref"], "email": row["email"], "role": row["role"],
+                "org_role": row["org_role"], "project_id": here["top_id"], "project": top["name"],
+                "roles": [r for r in orgs.GIVEN if orgs.may_invite(acting, r)], "days": invites.DAYS,
+                "text": "{} asks you to invite {} to {} and to the project {} as {}.".format(
+                    user["name"], row["email"], org["name"], top["name"], sharing.LABELS[row["role"]])}})
+    return {"ok": True, "made": made, "email": row["email"]}
 
 
 @router.put("/projects/{project_id}/members/{member_id}")
 async def change_member(project_id: int, member_id: int, body: dict, request: Request, user: dict = Depends(current_user)):
-    here = await offload(_own_project, request, user, project_id, "manager")
+    here = await offload(sharing.require_people, request.app.state.db, user, project_id)
     state = request.app.state
     await offload(sharing.change, state.db, here, member_id, str(body.get("role") or ""))
     state.notify(member_id, library_changed=True)   # their open pages follow the new role (a viewer's canvas is view only)
@@ -1226,7 +1548,8 @@ async def change_member(project_id: int, member_id: int, body: dict, request: Re
 @router.delete("/projects/{project_id}/members/{member_id}")
 async def remove_member(project_id: int, member_id: int, request: Request, user: dict = Depends(current_user)):
     """Take someone out of a project, or, for their own id, leave it. What they made there stays in it."""
-    here = await offload(_own_project, request, user, project_id, "viewer" if member_id == user["id"] else "manager")
+    here = await offload(_own_project, request, user, project_id, "viewer") if member_id == user["id"] else \
+        await offload(sharing.require_people, request.app.state.db, user, project_id)
     if member_id == user["id"] and here["role"] == "owner":
         raise HTTPException(400, "The owner can't leave their own project. Delete it instead.")
     await offload(sharing.change, request.app.state.db, dict(here, role="owner") if member_id == user["id"] else here, member_id, None)

@@ -13,6 +13,7 @@ import css0 from '../../../common/components/Shared3.module.css';
 import css1 from './JobDrawer.module.css';
 import css2 from '../shared/Console.module.css';
 import { Loading } from '../../../common/components/States';
+import { TimeSpentView, type TimeSpent } from './TimeSpent';
 const css = classesOf(css0, css1, css2);
 
 type Job = {
@@ -50,6 +51,11 @@ type Job = {
   items: { id: number; kind: string; name: string; filename: string }[];
   // the provider note (jobs.provider, JSON): who made it, and for a paid model what the provider charged in US dollars
   provider?: string | ProviderNote | null;
+  // Task 56: where its time went (null for a job made before steps were recorded), the usual length of each step for
+  // its model, and since when steps are recorded
+  time?: TimeSpent | null;
+  usual?: Record<string, number>;
+  recorded_from?: number | null;
 };
 
 type ProviderNote = {
@@ -214,6 +220,17 @@ function Body({ j, close }: { j: Job; close: () => void }) {
           ]}
         />
       </Section>
+      <Section title="Where the time went">
+        <TimeSpentView
+          key={j.time?.total ?? 0}
+          time={j.time}
+          usual={j.usual ?? {}}
+          started={j.started}
+          created={j.created}
+          finished={j.finished}
+          recordedFrom={j.recorded_from ?? null}
+        />
+      </Section>
       {promptText && (
         <Section title="Prompt">
           <p className={css('prose')}>{promptText}</p>
@@ -263,7 +280,12 @@ function Body({ j, close }: { j: Job; close: () => void }) {
 }
 
 export function JobDrawer({ id, onClose }: { id: string; onClose: () => void }) {
-  const query = useQuery({ queryKey: ['console', 'job', id], queryFn: () => api<Job>('/api/admin/jobs/' + id) });
+  const query = useQuery({
+    queryKey: ['console', 'job', id],
+    queryFn: () => api<Job>('/api/admin/jobs/' + id),
+    // a job still waiting or being made is read again now and then: its steps move on
+    refetchInterval: (q) => (['queued', 'running'].includes(q.state.data?.status ?? '') ? 5000 : false),
+  });
   return (
     <Drawer title="Job" onClose={onClose}>
       {(close) =>

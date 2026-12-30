@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Key, Layout } from './geometry';
-import { mergeLayouts } from './merge';
+import { mergeLayouts, putBackLayout } from './merge';
 
 const L = (rows: [number, Key[], string?][], picks: Layout['picks'] = {}, count = rows.length): Layout => ({
   rows: rows.map(([id, keys, name]) => ({ id, name: name ?? `Shot ${id}`, keys })),
@@ -137,5 +137,32 @@ describe('both pages placing the same new results at once', () => {
       [3, [3], ''],
     ]);
     expect(mergeLayouts(empty, made, made)).toEqual(made);
+  });
+});
+
+describe('a layout kept in the browser put back (putBackLayout)', () => {
+  it("two new shots with one number: the board's keeps it, the copy's gets a new one", () => {
+    const base: Layout = { rows: [{ id: 1, name: 'Shot 1', keys: [1] }], count: 1, picks: {} };
+    const board: Layout = {
+      rows: [
+        { id: 1, name: 'Shot 1', keys: [1] },
+        { id: 2, name: 'Theirs', keys: [2] },
+      ],
+      count: 2,
+      picks: {},
+    };
+    const copy: Layout = {
+      rows: [
+        { id: 1, name: 'Shot 1', keys: [1] },
+        { id: 2, name: 'Mine', keys: [3] },
+      ],
+      count: 2,
+      picks: {},
+    };
+    const out = putBackLayout(base, board, copy);
+    expect(out.rows.find((r) => r.name === 'Theirs')?.id).toBe(2);
+    expect(out.rows.find((r) => r.name === 'Mine')?.id).toBe(3);
+    expect(out.count).toBe(3);
+    expect(out.rows.flatMap((r) => r.keys).sort()).toEqual([1, 2, 3]);
   });
 });

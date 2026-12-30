@@ -35,7 +35,15 @@ export type OrgPlan = {
   given_words: string;
 } | null;
 
-export type OrgForCredits = { ref: string; name: string; credits: number; plan?: OrgPlan; plan_seq?: number };
+export type OrgForCredits = {
+  ref: string;
+  name: string;
+  credits: number;
+  plan?: OrgPlan;
+  plan_seq?: number;
+  /** which models it may use (Task 31): on "comfyui", giving a plan offers to open the paid models too (Task 34) */
+  model_source?: 'both' | 'comfyui' | 'paid';
+};
 
 /** A plan on offer, as the console lists it for "From a plan" (GET /api/admin/pricing/packages/active). */
 type OfferedPlan = { id: number; name: string; price_inr: number; credits: number; bonus_credits: number };
@@ -73,7 +81,10 @@ export function OrgCreditsDialog({
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
+  // Task 34: an organization on ComfyUI models only can have its paid models opened with the plan, in the same save
+  const [openModels, setOpenModels] = useState(true);
   const fromPlan = mode === 'give' && source === 'plan';
+  const canOpen = fromPlan && org.model_source === 'comfyui';
   const offered = useQuery({
     queryKey: ['console', 'active-plans'],
     queryFn: () => api<{ plans: OfferedPlan[] }>('/api/admin/pricing/packages/active').then((a) => a.plans),
@@ -106,7 +117,14 @@ export function OrgCreditsDialog({
         method: 'POST',
         json:
           fromPlan && picked
-            ? { plan: picked.id, expect: org.plan_seq ?? 0, amount: value, price_inr: picked.price_inr, note }
+            ? {
+                plan: picked.id,
+                expect: org.plan_seq ?? 0,
+                amount: value,
+                price_inr: picked.price_inr,
+                note,
+                ...(canOpen ? { open_models: openModels } : {}),
+              }
             : { amount: mode === 'give' ? value : -value, note },
       });
       after();
@@ -224,6 +242,12 @@ export function OrgCreditsDialog({
           ? `${picked ? picked.name : 'The plan picked'} becomes its current plan.`
           : 'The current plan stays as it is.'}
       </p>
+      {canOpen && (
+        <label className={css('open-models')} data-testid="dialog-open-models">
+          <input type="checkbox" checked={openModels} onChange={(e) => setOpenModels(e.target.checked)} />
+          <span>Also open paid models (change to Both)</span>
+        </label>
+      )}
       <p className="error notice" role="alert">
         {(fromPlan ? '' : typed.error) || error || warned}
       </p>

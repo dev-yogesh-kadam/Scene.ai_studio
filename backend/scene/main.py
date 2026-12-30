@@ -17,9 +17,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
-from . import aftercare, backup, bug_reports, claude, claude_accounts, claude_connection, claude_takeover, endpoints, health, langfuse_trace, media, motion, roles, sharing, semantic, sequence, shared, skills, staff, traces, turns, vault
+from . import aftercare, backup, previews, live_updates, bug_reports, claude, claude_accounts, claude_connection, claude_takeover, endpoints, health, langfuse_trace, media, motion, roles, sharing, semantic, sequence, shared, skills, speed, staff, traces, trash, turns, vault
 from .agent import Agent, AgentError
-from .api import access as access_api, admin, auth, site_media as site_media_api, invites as invites_api, orgs as orgs_api, team as team_api, bug_reports as bug_reports_api, provider_links as provider_links_api, claude_accounts as claude_accounts_api, client_errors, director, console as console_api, exports as exports_api, project_assets as project_assets_api, film, film_ops, kit as kit_api, library, my_skills, plans as plans_api, providers as providers_api, runs, shares, studio, watch as watch_api, workspace
+from .api import access as access_api, admin, auth, site_media as site_media_api, invites as invites_api, orgs as orgs_api, team as team_api, bug_reports as bug_reports_api, provider_links as provider_links_api, claude_accounts as claude_accounts_api, client_errors, director, speed as speed_api, console as console_api, exports as exports_api, project_assets as project_assets_api, film, film_ops, kit as kit_api, library, my_skills, org_skills as org_skills_api, plans as plans_api, providers as providers_api, runs, shares, studio, trash as trash_api, watch as watch_api, workspace, canvas_versions as canvas_versions_api
 from .catalog import Catalog
 from .providers import registry as provider_registry
 from .providers.router import Router
@@ -56,6 +56,11 @@ class Hub:
         # each knows only its own connections.
         self.places = {}
         self.on_place = None     # called with a project id whose present people changed (main.create_app sets it)
+        # Task 47: each user's live messages are numbered (`seq`, counting up per person) so a page sees a gap; with
+        # several processes the count is Redis's (shared.publish_numbered). A tab that did not say it knows small
+        # messages (opened before this update) is sent the whole message instead (`on_old(user_id, library_changed)`).
+        self.counts = {}
+        self.on_old = None
 
     def _everywhere(self, message):
         """With several processes, a message goes through Redis to the one that has the page open: True when it did."""
@@ -68,6 +73,8 @@ class Hub:
         """A message from Redis (shared.listen): to this process's own open pages."""
         if "drop" in message:
             self._drop_here(message["drop"])
+        elif message.get("live"):
+            self._deliver_live(message["user"], message["text"], message.get("small", False), message.get("library", False))
         elif message.get("user") is None:
             self._tell_here(message["text"])
         else:
@@ -80,10 +87,11 @@ class Hub:
         self.loop.call_soon_threadsafe(fn, *args)
         return True
 
-    def add(self, user_id, ws):
+    def add(self, user_id, ws, small=False):
+        """`small`: the page knows small live messages (Task 47); one that does not is sent the whole message."""
         arrived = user_id not in self.sockets
         self.sockets.setdefault(user_id, set()).add(ws)
-        self.pages[ws] = {"page": "", "since": time.time()}
+        self.pages[ws] = {"page": "", "since": time.time(), "small": small}
         if arrived:
             self.tell_watchers()
 
@@ -95,6 +103,7 @@ class Hub:
             self.on_place(left["project"])
         if user_id in self.sockets and not self.sockets[user_id]:
             self.sockets.pop(user_id, None)   # nobody with no connection left counts as online
+            self.counts.pop(user_id, None)    # their next connection starts from its whole message (and its number)
             self.tell_watchers()
 
     def watch(self, ws):
@@ -217,6 +226,59 @@ class Hub:
         for ws in list(self.sockets.get(user_id, ())):
             asyncio.ensure_future(self._send(user_id, ws, message))
 
+    # ---------------------------------------------------------------- Task 47: numbered live messages
+
+    @staticmethod
+    def numbered(body, seq):
+        return json.dumps({"seq": seq, **body})
+
+    async def seq_now(self, user_id):
+        """The number of the user's last live message (0 before any): a whole message carries it."""
+        if self.shared is not None and self.shared.enabled:
+            return await self.offload(self.shared.seq, user_id)
+        return self.counts.get(user_id, 0)
+
+    async def send_live(self, user_id, body):
+        """A user's live message (a dict), numbered and sent to their open pages, wherever they are open. Awaited, so
+        one person's messages leave in the order they were made."""
+        small, library = "jobs" not in body, bool(body.get("items") or body.get("library_changed"))
+        if self.shared is not None and self.shared.enabled:   # counted and published in one Redis transaction
+            await self.offload(self.shared.publish_numbered, user_id, body, {"live": True, "small": small, "library": library})
+            return
+        self.send_live_now(user_id, body)
+
+    def send_live_now(self, user_id, body):
+        """send_live in this process (no Redis), from the loop or from a test with none."""
+        seq = self.counts.get(user_id, 0) + 1
+        self.counts[user_id] = seq
+        self._deliver_live(user_id, self.numbered(body, seq), "jobs" not in body,
+                           bool(body.get("items") or body.get("library_changed")))
+
+    def _deliver_live(self, user_id, text, small, library):
+        """To this process's open pages of the user: a small message only to the pages that know it; the others are
+        sent the whole message (on_old)."""
+        old, for_old = False, text
+        if not small and library:   # a whole message with items: a tab that cannot read them is told the library changed
+            body = json.loads(text)
+            if not body.get("library_changed"):
+                for_old = json.dumps(dict(body, library_changed=True))
+        for ws in list(self.sockets.get(user_id, ())):
+            if not (self.pages.get(ws) or {}).get("small"):
+                if small:
+                    old = True
+                    continue
+                asyncio.ensure_future(self._send(user_id, ws, for_old))
+                continue
+            asyncio.ensure_future(self._send(user_id, ws, text))
+        if old and self.on_old is not None:
+            self.on_old(user_id, library)
+
+    def send_old(self, user_id, text):
+        """The whole message, to the user's open pages here that do not know small messages."""
+        for ws in list(self.sockets.get(user_id, ())):
+            if not (self.pages.get(ws) or {}).get("small"):
+                asyncio.ensure_future(self._send(user_id, ws, text))
+
     async def _send(self, user_id, ws, message):
         """Send to one connection: a user's (`user_id`), or a console page's (None). One that is gone is forgotten."""
         try:
@@ -298,26 +360,19 @@ def create_app(settings=None):
     hub.queue = queue_counts
     hub.offload = db.offload
 
-    def live_message(user_id, library_changed=False):
-        """What a user's open pages are sent whenever something of theirs changes."""
-        # "orgs_credits": the balance of each organization they are in, and what is left of their own limits there
-        # (credits.standings: never another member's use). "credits": their own old credits (closed at go-live).
-        return json.dumps({"jobs": app.state.jobs.snapshot(user_id), "credits": credits.balance(user_id),
-                           "orgs_credits": credits.standings(user_id), "library_changed": library_changed})
+    # Task 47: what each user's open pages are sent, only what changed (live_updates.py); joined per second per person
+    updates = live_updates.Updates(hub, lambda: app.state.jobs, credits, db.offload, LIVE_EVERY)
 
-    told, waiting = {}, set()   # when each user was last sent their jobs; who has a send waiting
-
-    async def send_live(user_id, library_changed=False, plans=None):
-        """Make a user's live message on the database's threads (it queries), then send it from the loop."""
-        message = await db.offload(live_message, user_id, library_changed)
-        hub.send(user_id, message if plans is None else json.dumps(dict(json.loads(message), plans=plans)))
+    def live_message(user_id, library_changed=False, seq=None):
+        """The whole message a user's open pages are sent (on connecting, on asking, and to a tab opened before Task 47).
+        "orgs_credits": the balance of each organization they are in, and what is left of their own limits there
+        (credits.standings: never another member's use). "credits": their own old credits (closed at go-live).
+        `seq`: the number of their last live message, so the page goes on from it."""
+        return json.dumps(updates.full(user_id, library_changed, seq))
 
     def tell_plans(user_id, plans):
         """The agent's plans that changed, with where the user's jobs stand (plans.py): the live message's `plans`."""
-        if hub.elsewhere(tell_plans, user_id, plans):
-            return
-        if hub.is_online(user_id):
-            asyncio.ensure_future(send_live(user_id, plans=plans))
+        updates.notify(user_id, plans=plans)
     app_tell_plans = tell_plans
 
     def tell_skills(user_id):
@@ -341,8 +396,14 @@ def create_app(settings=None):
         if not here:
             return [], {}
         roles = {m["user_id"]: m for m in sharing.members(db, project_id)}
-        for user_id in here:   # someone the organization lets in without a place in the project (its Owner, Admins, members of an open one)
-            if user_id not in roles and sharing.role_in(db, user_id, project_id)[0]:
+        from . import orgs as orgs_module
+        top, _ = sharing.top_of(db, project_id)
+        for user_id in here:   # someone the organization lets in without a place in the project (its Owner, members of an open one)
+            if user_id in roles:
+                continue
+            if top and top.get("org_id") and orgs_module.role_of(db, top["org_id"], user_id) is None:
+                continue   # a Studio admin not in the organization: not shown as someone here (Task 32)
+            if sharing.role_in(db, user_id, project_id)[0]:
                 with as_everyone():
                     found = db.one("SELECT name FROM users WHERE id = ?", (user_id,))
                 roles[user_id] = {"user_id": user_id, "name": found["name"] if found else "", "role": sharing.role_in(db, user_id, project_id)[0]}
@@ -372,36 +433,12 @@ def create_app(settings=None):
             asyncio.ensure_future(tell_presence(project_id))
     hub.on_place = presence_changed
 
-    def tell(user_id, library_changed=False):
-        told[user_id] = time.monotonic()
-        if _running_loop() is None:   # a test calling straight in, with no loop: made and sent here
-            return hub.send(user_id, live_message(user_id, library_changed))
-        asyncio.ensure_future(send_live(user_id, library_changed))
-
-    def notify(user_id, library_changed=False):
-        """Send a user's open pages where their jobs stand. A render's progress changes many times a second: a user is
-        sent at most one update a second (a finished result at once), and nothing is made for one with no page open.
-        Safe to call from a database thread: it is handed to the event loop."""
-        if hub.elsewhere(notify, user_id, library_changed):
-            return
-        hub.jobs_changed()   # the console's Jobs and Overview follow every job
-        if not hub.is_online(user_id):
-            return
-        since = time.monotonic() - told.get(user_id, 0)
-        if library_changed or since >= LIVE_EVERY:
-            return tell(user_id, library_changed)
-        if user_id in waiting:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:   # not from the app's own loop (a test calling straight in)
-            return tell(user_id)
-        waiting.add(user_id)
-
-        def later():
-            waiting.discard(user_id)
-            tell(user_id)
-        loop.call_later(LIVE_EVERY - since, later)
+    def notify(user_id, library_changed=False, **why):
+        """Send a user's open pages what changed (live_updates.py: why it changed, in the smallest words that are true;
+        nothing said: the whole message). A render's progress changes many times a second: a user is sent at most one
+        message a second (a result, a failure, a cancel at once), and nothing is made for one with no page open. Safe to
+        call from a database thread: it is handed to the event loop."""
+        updates.notify(user_id, library_changed, **why)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -414,12 +451,18 @@ def create_app(settings=None):
         app.state.jobs.public_url = settings.public_url   # where a provider fetches a job's file by link (provider_links.py)
         app.state.jobs.agent = agent   # writes the captions some image models need, just before they render
         app.state.jobs.langfuse = app.state.traces.langfuse   # each finished job, as a span of its turn in Langfuse
+        app.state.jobs.say = say   # Task 33: the first result in an organization changes everyone's Home there
+        app.state.jobs.previews = app.state.previews   # Task 48: a filed video's small preview, made in the background
         aftercare.install(app.state)   # a shot the agent planned is checked once it is made, with its panel open or not
         # The agent's approved plans run here, step by step (plans.py); the ones a restart interrupted go on.
         app.state.plans = PlanRunner(app.state)
         app.state.jobs.finished.append(app.state.plans.job_ended)
         app.state.jobs.ahead = app.state.plans.ahead   # a plan queueing its next shot keeps its place (jobs.QUEUE_ORDER)
         app.state.plans.start()
+        try:   # Task 34: waiting jobs on models their organization may no longer use (after 0049): stopped, refunded once
+            await app.state.jobs.stop_moved()
+        except Exception as error:   # never stops the start: the queue refuses them at their send anyway
+            print("Waiting jobs could not be checked against their organizations' models: {}".format(error))
         app.state.bug_sender = bug_reports.Sender(app.state)   # takes reports left waiting by the last run too
         await app.state.turns.start()   # agent turns a stopped process left running: interrupted, never run again
         await site_media_api.tidy(app.state)   # site media files no item names (a delete that failed, a stopped upload)
@@ -429,14 +472,15 @@ def create_app(settings=None):
                    asyncio.create_task(director.supervise(app.state)),
                    asyncio.create_task(router.run_forever()),   # each provider key's whoami and models, every 10 minutes
                    asyncio.create_task(app.state.bug_sender.run_forever()),   # bug reports, to Slack when it is set up
-                   asyncio.create_task(app.state.turns.run_forever())]   # the agent turns' beat, stops and cleanup
-        if settings.backup_keep > 0:
+                   asyncio.create_task(app.state.turns.run_forever()),   # the agent turns' beat, stops and cleanup
+                   asyncio.create_task(trash.run_forever(app.state)),
+                   app.state.previews.start()]   # Task 48: small preview videos, one at a time, never beside an edit   # Recently deleted: what is older than trash_days goes
+        if settings.backup_keep > 0:   # Task 43: no copy before the first page; the schedule makes it about a minute later
             copies = (db, app.state.backup_dir, settings.config_file, settings.backup_keep)
-            if settings.backup_database:
-                backup.attempt(*copies)   # one at every start, before anything is changed
             workers.append(asyncio.create_task(backup.run_forever(
                 *copies, app.state.backup_files if settings.backup_files else None, database=settings.backup_database,
-                restore_url=settings.restore_test_url, retention_days=settings.retention_days)))
+                restore_url=settings.restore_test_url, retention_days=settings.retention_days,
+                first_wait=settings.backup_first_wait)))
         if app.state.embedder is not None:   # the vectors of new and changed items, in the background
             workers.append(asyncio.create_task(semantic.run_forever(app.state)))
         if app.state.shared.enabled:   # live messages from the other processes (and this one's own, through Redis)
@@ -471,6 +515,7 @@ def create_app(settings=None):
     app.state.credits = credits
     app.state.agent = agent
     app.state.notify = notify
+    app.state.updates = updates   # Task 47: what waits to be told to each person (live_updates.py)
     app.state.live_message = live_message
 
     def balance_changed(org_id):
@@ -478,7 +523,7 @@ def create_app(settings=None):
         with their own standing there (live_message)."""
         from . import orgs as orgs_
         for person in orgs_.user_ids(db, org_id):
-            notify(person)
+            notify(person, org=org_id)   # Task 47: that organization alone, with each person's own standing
     credits.on_change = balance_changed
     payer_lock.install(app.state)   # Claude on an API key: only for a saved payer (payer.py)
     app.state.assets_dir = storage / "assets"
@@ -507,6 +552,7 @@ def create_app(settings=None):
     app.state.storage_dir = storage
     app.state.output_dir = settings.path("output_dir") if settings.output_dir else storage / "outputs"
     app.state.outputs = Outputs(app.state.output_dir, db)
+    app.state.previews = previews.Previews(app.state)   # started with the workers (lifespan); asks before that wait
     # Where the media are kept (storage.py): these folders, one per kind.
     app.state.storage = stores.open_storage(settings, {"outputs": app.state.output_dir, "posters": app.state.output_dir,
                                                          "kit": app.state.assets_dir, "showcase": app.state.showcase_dir,
@@ -520,7 +566,8 @@ def create_app(settings=None):
     # media, the motion projects and film pages (pages.root). Copied into files/ beside the backups.
     app.state.backup_files = {"outputs": app.state.output_dir, "assets": app.state.assets_dir, "showcase": app.state.showcase_dir,
                               "site_media": app.state.site_media_dir,
-                              "motion": storage / "motion", "references": storage / "references"}
+                              "motion": storage / "motion", "references": storage / "references",
+                              "bin": storage / "bin"}   # Recently deleted (trash.py): it can still come back
     # Whether the agent's model, Claude, answered the last time anyone asked, and since when that has been so (health.py).
     app.state.model_seen = {"online": None, "since": time.time()}
 
@@ -570,7 +617,7 @@ def create_app(settings=None):
     _answer_errors(app)
     _guard(app)   # after the one above, so its answers get the headers too
     # The admin routes are not here: they are the admin console's, a site of its own (create_console).
-    for module in (auth, access_api, invites_api, orgs_api, team_api, studio, library, exports_api, workspace, my_skills, film_ops, film, runs, kit_api, project_assets_api, shares, watch_api, provider_links_api, plans_api, director, client_errors, bug_reports_api, site_media_api):
+    for module in (auth, access_api, invites_api, orgs_api, studio, library, exports_api, workspace, canvas_versions_api, my_skills, org_skills_api, film_ops, film, runs, kit_api, project_assets_api, shares, watch_api, provider_links_api, plans_api, director, client_errors, bug_reports_api, site_media_api, trash_api):
         app.include_router(module.router)
     app.include_router(providers_api.voices_router)   # the provider's voices, for any signed-in user (Create, the agent)
 
@@ -590,8 +637,8 @@ def create_app(settings=None):
     # /admin, where the console used to be, sends an admin on to it.
     PAGE_PATHS = ("/", "/index.html", "/signin", "/signup", "/home", "/projects", "/library", "/skills", "/create", "/canvas",
                   "/settings", "/admin", "/project", "/analytics", "/guide",
-                  "/settings/team", "/settings/organization", "/join",   # Studio accounts (admins), an organization's settings, an invite's link
-                  "/settings/plan",   # Plan and credits (Task 15)
+                  "/settings/team", "/settings/organization", "/join",   # Manage team (Task 35), an organization's settings, an invite's link
+                  "/settings/plan", "/settings/analytics",   # Plan and credits (Task 15), the organization's Analytics (Task 35)
                   # a project's pages by its id and its module's: /project/PRJ..., /canvas/PRJ.../module/MOD...
                   "/project/{place:path}", "/canvas/{place:path}", "/analytics/{place:path}")
     studio_page = _built_pages(app, built / "studio", "studio.html", PAGE_PATHS)
@@ -625,6 +672,13 @@ def _answer_errors(app):
         if getattr(exc, "limit", None):
             body["limit"] = exc.limit
         return JSONResponse(body, status_code=429, headers=getattr(exc, "headers", None))
+
+    from .api.studio import PriceChanged
+
+    @app.exception_handler(PriceChanged)
+    async def price_changed(request, exc):
+        """The price is higher than the page showed (Task 41): its words and the price now, for the page's question."""
+        return JSONResponse({"detail": exc.detail, "credits": exc.credits}, status_code=409, headers=exc.headers)
 
     @app.exception_handler(httpx.HTTPError)
     async def unreachable(request, exc):
@@ -728,6 +782,13 @@ def _guard(app):
             headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
+    # Every API route's time and size as sent, by its pattern, in memory (speed.py, Task 45). Added last, so it is the
+    # outermost: the time includes the other middlewares, the size is the compressed one. Both sites share one book.
+    book = getattr(app.state, "route_times", None)
+    if book is None:
+        book = app.state.route_times = speed.RouteBook()
+    app.add_middleware(speed.RouteTimes, book=book)
+
 
 def _build_version(folder, html_file):
     """The build's version: when its page was last written (every build writes it anew)."""
@@ -793,13 +854,16 @@ def create_console(studio):
     console.state = studio.state   # request.app.state is the studio's, whichever site the request came to
     _answer_errors(console)
     _guard(console)
-    for module in (console_api, admin, providers_api, claude_accounts_api):
+    # team_api: Studio invite links, in the console's Users (Task 35 fix 17; the Studio accounts page is gone)
+    for module in (console_api, admin, providers_api, claude_accounts_api, team_api):
         console.include_router(module.router)
     console.include_router(client_errors.admin_router)   # the console's read of what browsers reported
+    console.include_router(speed_api.admin_router)   # the System section's Speed card (Task 45)
     console.include_router(bug_reports_api.admin_router)   # the bug reports users sent (System section)
     # Site media: the console's section, and the public read, so its page shows the posters from its own address
     console.include_router(site_media_api.admin_router)
     console.include_router(site_media_api.router)
+    console.include_router(trash_api.admin_router)   # Recently deleted: a Studio admin restores anything (Task 55)
     built = settings.path("web_dist_dir").resolve() / "console"   # a build of its own (apps/web), never in the studio's folder
     page = _built_pages(console, built, "console.html", ("/", "/signin"))
     _built_files(console, built)
@@ -814,6 +878,30 @@ def create_console(studio):
     @console.get("/sessions/{ref}", include_in_schema=False)
     async def session_page(ref: str):
         """A Claude session of the Sessions section, by its id (/sessions/SES...): the same page, opened on it."""
+        return await page()
+
+    @console.get("/organizations/{ref}", include_in_schema=False)
+    async def organization_page(ref: str):
+        """One organization's own page (/organizations/ORG..., Task 31): the same page, opened on it. An id that isn't
+        one says so on the page."""
+        return await page()
+
+    # Task 35A: the side panels that became pages, each at an address of its own (refresh, Back, a new tab), all answered
+    # by the one page, which asks the server for what it shows (an id that isn't one says so there). The studio's port
+    # serves none of them.
+    @console.get("/users/{user_id}", include_in_schema=False)
+    async def user_page(user_id: str):
+        """One person's page (/users/12), and their use in one organization (/users/12?org=ORG...)."""
+        return await page()
+
+    @console.get("/workflows/{workflow:path}", include_in_schema=False)
+    async def workflow_page(workflow: str):
+        """One model's page (/workflows/video%2F%40seedance_2_5: its id, its "/" escaped in the address)."""
+        return await page()
+
+    @console.get("/endpoints/{provider}", include_in_schema=False)
+    async def provider_page(provider: str):
+        """One provider's page in APIs & servers (/endpoints/7, /endpoints/claude, /endpoints/langfuse...)."""
         return await page()
     return console
 

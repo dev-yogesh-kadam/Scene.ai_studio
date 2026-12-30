@@ -33,6 +33,15 @@ RESOLVED = {
     "disk": "There is enough disk space again",
     "backup": "The database has been backed up",
     "backup_check": "The newest backup reads back whole",
+    "restore_overdue": "The restore test works again",
+    "restore_files": "The restore test finds every file in the copy",
+    "backup_space": "The backup disk has room for two weeks of growth again",
+    "backup_differ": "The backup copies match their originals again",
+    "backup_copy_failed": "Every file copied whole",
+    "backup_prune": "Old copies of deleted files are cleared again",
+    "backup_mass_gone": "No mass of copied files lost their originals at the last count",
+    "backup_changed": "No copied file changed in Studio at the last copy",
+    "backup_unchecked": "The newest copy can be checked again",
     "waiting": "No job has been waiting for over an hour",
     "slow": "The slow job is no longer running",
     "failures": "Jobs have stopped failing",
@@ -132,7 +141,8 @@ async def checks(state):
     disk = shutil.disk_usage(state.output_dir)
     found = {"database": alive, "model": model, "programs": await asyncio.to_thread(programs, state),
              "disk": {"folder": str(state.output_dir), "free": disk.free, "total": disk.total},
-             "backup": {"folder": str(state.backup_dir), "last": backup.newest(state.backup_dir), "check": None, "restore_test": None},
+             "backup": {"folder": str(state.backup_dir), "last": backup.newest(state.backup_dir), "check": None, "restore_test": None,
+                        "restore_on": bool(state.settings.restore_test_url)},
              "langfuse": None}
     if alive["online"]:
         found["backup"].update(check=await offload(backup.last_check, state.db), restore_test=await offload(backup.last_restore_test, state.db))
@@ -262,9 +272,15 @@ async def problems(state, model=None):
         found.append(problem("backup", "serious", "The database has not been backed up for two days. Check the folder {}.".format(
             state.backup_dir), "system"))
     checked = await offload(backup.last_check, db)
-    if state.settings.backup_keep > 0 and checked and checked.get("copy") and not checked.get("ok"):
+    if state.settings.backup_keep > 0 and checked and checked.get("copy") and checked.get("ok") is False:
         found.append(problem("backup_check", "serious", "The newest backup, {}, can't be read back: {}".format(
             checked["copy"], checked.get("detail", "")), "system"))
+    # Task 43: the restore test 14 days without a success, files the restore test found missing, the backup disk short of
+    # two weeks' growth, copies that differ from their originals. "Restore test is off" is not an alert (it would stand
+    # for good): the System page shows it.
+    for warned in await offload(backup.warnings, db, state.settings):
+        if warned["key"] != "restore_off":
+            found.append(problem(warned["key"], warned["level"], warned["text"], "system"))
     burst = (await db.aone("SELECT COUNT(*) n FROM jobs WHERE status = 'failed' AND finished > ?", (now - 900,)))["n"]
     if burst >= 3:
         found.append(problem("failures", "serious", "{} jobs failed in the last 15 minutes.".format(burst), "jobs"))

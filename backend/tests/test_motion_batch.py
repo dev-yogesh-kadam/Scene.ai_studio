@@ -1191,7 +1191,7 @@ def test_capture_keeps_the_link_rules_of_an_uploaded_skill(client, monkeypatch, 
     from test_user_skills import agent_turn, two as _two, upload   # noqa: F401
     from scene import skills, user_skills
     (tmp_path / "skills").mkdir()
-    (tmp_path / "skills" / "plain.md").write_text("id: plain\ntitle: Plain\n---\nDo plain things.", encoding="utf-8")
+    (tmp_path / "skills" / "plain.md").write_text("id: plain\nowner: Scene.ai Studio\ntitle: Plain\n---\nDo plain things.", encoding="utf-8")
     shipped = skills.load
     monkeypatch.setattr(skills, "load", lambda folder=None: shipped(tmp_path / "skills"))
     register(client)
@@ -1575,21 +1575,37 @@ def test_an_asset_sheet_is_not_taken_for_a_batch_sheet():
 # 18 -- offered only when needed
 
 def test_the_part5_tools_are_offered_only_when_needed(client, monkeypatch):
-    from scene import steps as steps_mod, guardrails
+    """Task 58A: with Claude Code's tool search on (the console's "agent_tool_search": default or auto), a tool is not
+    read until it is searched for, so the motion tools stay offered in every message (deferred) and the conversation's
+    tool list never changes; the session is not told to turn tool search off. With it "off", every definition is read
+    every round, and the old rule holds: they are offered only when the message needs them."""
+    from scene import claude, steps as steps_mod, guardrails
     register(client)
-    offered = []
+    offered, searching = [], []
     wrap = steps_mod.Steps.wrap
 
     def seen(self, tools, most, seconds=guardrails.tool_seconds):
         offered.append(sorted(tools))
+        searching.append(claude.TOOL_SEARCH.get())
         return wrap(self, tools, most, seconds)
     monkeypatch.setattr(steps_mod.Steps, "wrap", seen)
     module = _module(client)
-    for words in ("hello", "make motion graphics for our launch", "ten videos from this sheet", "capture https://example.com"):
-        scripted(monkeypatch, client, [{"tool": "finish", "reply": "ok", "steps": []}])
-        client.post("/api/agent/plan", json={"instruction": words, "project_id": module})
     part5 = {"brand", "motion_template", "motion_batch", "site_capture"}
-    assert not part5 & set(offered[0]) and all(part5 <= set(o) for o in offered[1:])
+    messages = ("hello", "make motion graphics for our launch", "ten videos from this sheet", "capture https://example.com")
+    for setting in ("default", "auto", "off"):
+        client.app.state.db.set_setting("agent_tool_search", setting)
+        offered.clear()
+        searching.clear()
+        for words in messages:
+            scripted(monkeypatch, client, [{"tool": "finish", "reply": "ok", "steps": []}])
+            client.post("/api/agent/plan", json={"instruction": words, "project_id": module})
+        assert searching and set(searching) == {setting}, setting   # (a message the agent never reaches is not counted)
+        if setting == "off":   # every definition read every round: only when the message needs them
+            assert not part5 & set(offered[0]) and all(part5 <= set(o) for o in offered[1:])
+            assert claude.session_env("off")["ENABLE_TOOL_SEARCH"] == "false"
+        else:                  # deferred: offered in every message, the same list all conversation
+            assert all(part5 <= set(o) for o in offered) and all(o == offered[0] for o in offered), setting
+            assert claude.session_env(setting).get("ENABLE_TOOL_SEARCH") != "false"
 
 
 # 10 -- Titles.csv never runs a title as a spreadsheet formula

@@ -102,3 +102,30 @@ def test_a_frame_is_written_whole_and_put_in_place(tmp_path):
     target, made, late = asyncio.run(scene())
     assert made == target and target.read_bytes()[:2] == b"\xff\xd8" and not media._partial(target).exists()
     assert late is None and not (tmp_path / "v" / "late.partial.jpg").exists()
+
+
+def test_a_poster_asked_for_while_its_item_moves_to_a_project_is_found_in_the_new_folder(client, monkeypatch):
+    """+ Add to canvas moves an item's file into the project's folder (outputs.refile) and then records the new name:
+    a thumbnail asked for in between found the old name's file gone and got a 404 (Task 46 e2e, the Library panel)."""
+    from scene.api import library
+    me = register(client)
+    db = client.app.state.db
+    folder = client.app.state.outputs.folder(me["id"])
+    asyncio.run(_picture(folder / "Film"))   # the file is in its new folder already
+    item = db.run(
+        "INSERT INTO generations (user_id, workflow, kind, name, filename, settings, context, created) "
+        "VALUES (?, 'upload/file', 'image', 'kite', 'kite.png', '{}', '{}', 1)", (me["id"],))   # the row: the old name
+    real_sleep = asyncio.sleep
+
+    async def recorded(pause):   # while the route waits, the move records the new name
+        await db.arun("UPDATE generations SET filename = 'Film/kite.png' WHERE id = ?", (item,))
+        await real_sleep(0)
+    monkeypatch.setattr(library.asyncio, "sleep", recorded)
+    assert client.get("/api/library/%d/poster" % item).content[:2] == b"\xff\xd8"
+    db.run("UPDATE generations SET filename = 'kite.png' WHERE id = ?", (item,))
+    assert client.get("/api/library/%d/file" % item).status_code == 200
+
+    monkeypatch.undo()   # a file that is really gone is still a 404, after the short wait
+    db.run("UPDATE generations SET filename = 'gone.png' WHERE id = ?", (item,))
+    assert client.get("/api/library/%d/poster" % item).status_code == 404
+    assert client.get("/api/library/%d/file" % item).status_code == 404

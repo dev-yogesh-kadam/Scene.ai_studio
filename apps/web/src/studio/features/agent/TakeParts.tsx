@@ -214,15 +214,17 @@ export function RollBar({ chat, run, step }: { chat: AgentChat; run: Run; step: 
   if (plan)
     return (
       <div className="row">
+        {/* Task 57B: an approved shot asks first; Yes is the person's yes, sent with the job */}
+        {plan.ask && <span className="small">{plan.ask}</span>}
         <button
           className="btn small primary"
           disabled={plan.credits > chat.credits}
           onClick={() => {
-            chat.patch(step, { retake: plan, rolling: null });
+            chat.patch(step, { retake: plan.ask ? { ...plan, yes: true } : plan, rolling: null });
             void retake(chat, run, step);
           }}
         >
-          {`Make take 2 · ${shownCredits(plan.credits)} cr`}
+          {`${plan.ask ? 'Yes, make take 2' : 'Make take 2'} · ${shownCredits(plan.credits)} cr`}
         </button>
         <button className="btn small quiet" onClick={() => chat.patch(step, { rolling: null })}>
           Cancel

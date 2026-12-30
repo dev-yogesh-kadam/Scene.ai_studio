@@ -542,7 +542,8 @@ def answering(monkeypatch, *contents):
     """claude.converse that answers these, in turn (the last one again after them); returns the texts it was sent."""
     sent = []
 
-    async def converse(s, model, system, text, schema, thread, tools, about, finish_now, max_turns, result_chars=8000, web=False):
+    async def converse(s, model, system, text, schema, thread, tools, about, finish_now, max_turns, result_chars=8000, web=False,
+                       why="message"):
         sent.append(text)
         return contents[min(len(sent), len(contents)) - 1], {"prompt": 1, "answer": 1}, None, []
     monkeypatch.setattr(claude, "converse", converse)

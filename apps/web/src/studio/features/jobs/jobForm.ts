@@ -5,6 +5,7 @@
 import type { Priced } from '../credits/credits';
 import { api } from '../../../common/api';
 import { currentOrgRef } from '../../orgs';
+import type { PressFields } from './submitGeneration';
 
 export type Choice = { id: string | number; label: string; hint?: string };
 export type Control = {
@@ -86,8 +87,24 @@ export type WorkflowRow = {
   sound?: boolean; // it can make sound
   featured?: boolean; // the console put it first in the model picker
   new?: boolean; // the console gave it a NEW badge
+  /** Task 34: a paid model the organization can't use now (it is on ComfyUI models only): shown gray with a lock,
+   *  after the others, never chosen. The server says so; the page never works it out. */
+  locked?: 'purchase';
 };
-export type Catalog = { workflows: WorkflowRow[]; kinds: string[]; default: string };
+/** The pop-up's words for a locked model (Task 34): `text` holds "{model}" for the model's name. */
+export type PurchaseWords = { title: string; text: string; ask: string };
+/** The organization's model choice (Task 31): which kinds it may use, and the words for a kind with no model left.
+ *  Task 34: the ids shown locked, the line for a kind with only locked models, and the pop-up's words. */
+export type CatalogModels = {
+  org: string | null;
+  ref: string | null;
+  choice: 'both' | 'comfyui' | 'paid';
+  none_left: Record<string, string>;
+  locked?: string[];
+  need_credits?: Record<string, string>;
+  purchase?: PurchaseWords;
+};
+export type Catalog = { workflows: WorkflowRow[]; kinds: string[]; default: string; models?: CatalogModels };
 
 /** A reference in a slot: a file from this computer, one the studio already keeps, or a NeuralCore entry. */
 export type RefValue = {
@@ -191,6 +208,9 @@ export function jobSettings(form: JobForm) {
     if (!used.has(id)) continue;
     if (r.existing) refs[id] = { comfy_name: r.existing, name: r.name };
     else if (r.assetId) refs[id] = { asset_id: r.assetId };
+    // a file from this computer goes as a file of its own (submitJob); named here so the price counts it (a paid
+    // model's price per picture given), as the job is charged for it (Task 41)
+    else if (r.file) refs[id] = { name: r.name };
   }
   const seed = String(form.seed).trim();
   return {
@@ -212,8 +232,16 @@ export function jobSettings(form: JobForm) {
   };
 }
 
+/** The settings with a start frame named in its slot (the composer's "Start on"), as jobSettings names a file: the
+ *  price counts it as the job is charged for it (a paid model's price per picture); the frame itself is made a
+ *  reference only on Generate. */
+export function withStartFrame<S extends { refs: Record<string, unknown> }>(settings: S, slot: string | null | undefined, name: string) {
+  return slot ? { ...settings, refs: { ...settings.refs, [slot]: { name } } } : settings;
+}
+
 /** What it would cost and take, and the balance. */
-export const estimate = (form: JobForm) => api<Quote>('/api/estimate', { method: 'POST', json: jobSettings(form) });
+export const estimate = (form: JobForm, signal?: AbortSignal) =>
+  api<Quote>('/api/estimate', { method: 'POST', json: jobSettings(form), signal });
 
 /** The warnings of the workflow that apply to these settings ("a 15 s clip at 1080p takes an hour"). */
 export function warningsOf(form: JobForm) {
@@ -231,14 +259,41 @@ export function warningsOf(form: JobForm) {
   );
 }
 
-/** Queue the job: its settings and a file for each filled slot in use, as multipart (studio.create_job). */
-export function submitJob(form: JobForm) {
+/** Queue the job: its settings and a file for each filled slot in use, as multipart (studio.create_job). `extra`: the
+ *  press's submission id and the credits shown (submitGeneration, Task 41). */
+export function submitJob(form: JobForm, extra: PressFields | Record<string, never> = {}) {
   const data = new FormData();
-  data.append('settings', JSON.stringify(jobSettings(form)));
+  data.append('settings', JSON.stringify({ ...jobSettings(form), ...extra }));
   const used = usedSlots(form);
   for (const [id, r] of Object.entries(form.refs)) if (r.file && used.has(id)) data.append('ref:' + id, r.file, r.name);
   return api<{ id: string; credits: number; resolution_note?: string }>('/api/jobs', { method: 'POST', body: data });
 }
 
-export const loadCatalog = () => api<Catalog>('/api/workflows');
+/** The models offered here: on for the whole Studio and (Task 31) allowed in the organization of `project` when it is
+ *  given (a shared project follows its own organization), else of the organization shown now. */
+export const loadCatalog = (project?: number | null) => {
+  const where = new URLSearchParams();
+  if (project) where.set('project', String(project));
+  const org = currentOrgRef();
+  if (org) where.set('org', org);
+  const q = where.toString();
+  return api<Catalog>('/api/workflows' + (q ? '?' + q : ''));
+};
+/** The words for a kind the organization has no model of ("North Films has no video model available. Ask the Studio
+ *  admin."), or ''. Kinds: video, image, audio (voice, music, sound), upscaler. */
+export const noneLeft = (list: Catalog, kind: string) => {
+  const words = list.models?.none_left || {};
+  const group = kind === 'upscaler' ? 'upscale' : kind;
+  return words[group] || (kind === 'audio' ? words.voice || words.sound || words.music || words.audio : '') || '';
+};
+/** "These need purchased credits." for a kind whose only models are locked (Task 34), or ''. */
+export const needCredits = (list: Catalog | null | undefined, kind: string) => {
+  const words = list?.models?.need_credits || {};
+  const group = kind === 'upscaler' ? 'upscale' : kind;
+  return words[group] || (kind === 'audio' ? words.voice || words.sound || words.music || words.audio : '') || '';
+};
+/** Whether a row is a locked model (Task 34): listed, never chosen. */
+export const isLocked = (w: Pick<WorkflowRow, 'locked'> | null | undefined) => !!w?.locked;
+/** The rows that can be chosen: no locked model, none that can't be read. */
+export const choosable = (rows: WorkflowRow[]) => rows.filter((w) => !w.error && !w.locked);
 export const loadWorkflow = (id: string) => api<Workflow>('/api/workflows/' + id);

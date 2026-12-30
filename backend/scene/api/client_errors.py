@@ -1,5 +1,6 @@
 """What goes wrong in the browser (R2, T5): the studio's pages and the phone site send their uncaught errors, unhandled
-promise rejections and, for a tenth of page views, their Web Vitals (LCP, INP, CLS) to POST /api/client-errors. Only a
+promise rejections and, for a tenth of page views, their Web Vitals (LCP, INP, CLS) and the studio's own times
+(speed.TIMINGS: canvas_open, canvas_layout, page_change, Task 45) to POST /api/client-errors. Only a
 signed-in user's are taken, at most 30 a minute each, and only the newest 5,000 rows are kept. The admin console's
 System section reads them (GET /api/admin/client-errors): the newest errors, and the vitals of the last seven days."""
 
@@ -7,6 +8,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from .. import speed
 from ..db import as_everyone
 from .deps import admin_user, current_user, limited
 
@@ -33,16 +35,21 @@ async def report(body: dict, request: Request, user: dict = Depends(current_user
     if app not in APPS or kind not in KINDS:
         raise HTTPException(400, "Say which app it was and what kind of report.")
     value = body.get("value")
+    message = body.get("message")
     if kind == "vital":
-        if body.get("message") not in VITALS or not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 <= value < 1e7:
-            raise HTTPException(400, "A vital is LCP, INP or CLS with its number.")
+        known = isinstance(message, str) and (message in VITALS or message in speed.TIMINGS)
+        if not known or not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 <= value < 1e7:
+            raise HTTPException(400, "A vital is LCP, INP or CLS (or one of the studio's own times) with its number.")
+        if message in speed.TIMINGS:   # the studio's own times (Task 45): a canvas's carry its size group
+            group = speed.size_group(body.get("size")) if message.startswith("canvas_") else ""
+            message = message + ("@" + group if group else "")
     else:
         value = None
     db = request.app.state.db
     made = await db.arun(
         "INSERT INTO client_errors (user_id, app, kind, message, stack, page, build, value, user_agent, created) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (user["id"], app, kind, _text(body.get("message"), 500), _text(body.get("stack"), 4000), _text(body.get("page"), 300),
+        (user["id"], app, kind, _text(message, 500), _text(body.get("stack"), 4000), _text(body.get("page"), 300),
          _text(body.get("build"), 60), value, _text(request.headers.get("user-agent"), 300), time.time()))
     if made and int(made) % 100 == 0:   # now and then, the oldest beyond the newest KEEP go
         with as_everyone():

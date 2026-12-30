@@ -575,7 +575,7 @@
  {
   "id": "en-creative-mascot-intro-briefed",
   "lang": "en",
-  "about": "A 6-shot character intro is a big job by its words: concept and the mascot's reference first",
+  "about": "A 6-shot character intro is a big job by its words: concept and the mascot's reference first; no Craft Director on its own (Task 37A decision 2)",
   "tags": [
    "creative",
    "big-job",
@@ -650,7 +650,7 @@
   "expect": {
    "steps": 2,
    "concept": true,
-   "told": [
+   "not_told": [
     "Craft Director (skill director"
    ],
    "creative": true
@@ -1122,7 +1122,7 @@
  {
   "id": "en-creative-drama-scene",
   "lang": "en",
-  "about": "Multi-shot drama loads the director on its own and covers the scene with varied sizes",
+  "about": "Multi-shot drama covers the scene with varied sizes; the Craft Director is never loaded on its own (Task 37A decision 2: it comes through Script to Video stage 5)",
   "tags": [
    "creative",
    "drama",
@@ -1227,7 +1227,7 @@
   "expect": {
    "steps": 4,
    "question": false,
-   "told": [
+   "not_told": [
     "Craft Director (skill director"
    ],
    "creative": true

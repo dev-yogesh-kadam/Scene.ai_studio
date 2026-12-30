@@ -20,6 +20,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 PREFIX = "scene_tmp_"
+# The model providers the migrations make (ComfyUI at Zoro's address, OpenRouter, ElevenLabs): switched off on every
+# throwaway database, so a test studio never sends a job to a real one (a test adds its own, or the fake's).
+REAL_MODEL_KINDS = ("comfyui", "openrouter", "elevenlabs")
+DEAD_ADDRESS = "http://127.0.0.1:9"   # nothing answers there
+
+
+def no_real_providers(conn):
+    """Switch off the migrations' real model providers on a throwaway database, and point ComfyUI's at nowhere."""
+    conn.execute("SELECT set_config('app.user_id', 'all', false)")
+    conn.execute("UPDATE providers SET active = 0 WHERE kind = ANY(%s)", (list(REAL_MODEL_KINDS),))
+    conn.execute("UPDATE providers SET base_url = %s WHERE kind = 'comfyui'", (DEAD_ADDRESS,))
+TESTDB_MARK = "scene testdb throwaway"   # the same words as backend/tests/fake_studio.py's TESTDB_MARK
 
 
 def base():
@@ -44,9 +56,13 @@ def main():
             from scene import schema
             name = PREFIX + secrets.token_hex(6)
             conn.execute('CREATE DATABASE "{}"'.format(name))
+            # The mark backend/tests/fake_studio.py looks for before it starts (it refuses any other database)
+            conn.execute("COMMENT ON DATABASE \"{}\" IS '{}'".format(name, TESTDB_MARK))
             made = with_database(url, name)
             with contextlib.redirect_stdout(sys.stderr):   # what the migrations say: only the address goes to stdout
                 schema.upgrade(made)
+            with psycopg.connect(made, autocommit=True) as fresh:
+                no_real_providers(fresh)
             print(made)
         elif command == "drop" and len(sys.argv) > 2:
             name = urlsplit(sys.argv[2]).path.lstrip("/") or sys.argv[2]

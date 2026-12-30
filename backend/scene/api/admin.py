@@ -15,13 +15,16 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
-from .. import __version__, audit, backup, people, claude, claude_connection, edits, endpoints, errors, guardrails, health, kit, langfuse_trace, layers, media, moderation, phone, repricing, roles, sessions, showcase, skills, staff, user_skills, vault, versions
+from .. import __version__, approval, audit, backup, people, claude, claude_connection, edits, endpoints, errors, guardrails, health, kit, langfuse_trace, layers, media, moderation, phone, previews, repricing, roles, sessions, showcase, skill_stats, skills, staff, trash, user_skills, vault, versions
+from .. import agent   # Task 59: cut_routes
 from ..agent import AgentError
 from ..catalog import KINDS
 from ..comfy import connection, workflows
 from ..comfy.workflows import WorkflowError
 from .. import credit_plans, credits as credits_module, org_plan, render_machines
 from .. import units
+from .. import turn_targets   # Task 58B
+from .. import job_steps
 from ..credits import CAPTURE, MOTION, OVERLAY, PER_JOB, RATES
 from .auth import new_hash, password_problem, signup_chosen, signup_open
 from ..security import new_token, token_hash
@@ -186,7 +189,7 @@ async def overview(request: Request, days: int = 30, user: dict = Depends(admin_
     if broke:
         attention.append({"level": "warning", "text": "{} user{} out of credits.".format(broke, " is" if broke == 1 else "s are"), "tab": "users"})
     if not await state.catalog.listing():
-        attention.append({"level": "serious", "text": "No models are offered: add a provider key in Servers & APIs.", "tab": "servers"})
+        attention.append({"level": "serious", "text": "No models are offered: add a provider key in APIs & servers.", "tab": "servers"})
 
     activity = [
         {"time": a["created"], "who": a["actor_name"] or a["target"], "text": a["action"] + (": " + a["detail"] if a["detail"] else ""), "kind": "audit"}
@@ -253,7 +256,8 @@ USER_ROWS = (
     "(SELECT COUNT(*) FROM generations g WHERE g.user_id = u.id) AS generations, "
     "(SELECT COUNT(*) FROM jobs j WHERE j.user_id = u.id) AS jobs, "
     "(SELECT MAX(j.created) FROM jobs j WHERE j.user_id = u.id) AS last_job, "
-    "(SELECT MAX(s.created) FROM sessions s WHERE s.user_id = u.id) AS last_sign_in, "
+    # the last sign-in to Studio (never the console's own: Task 35 fix 17, as Studio accounts showed it)
+    "(SELECT MAX(s.created) FROM sessions s WHERE s.user_id = u.id AND s.console = 0) AS last_sign_in, "
     # spent: of their own old credits (no organization's); org_used: what they used of organizations' credits
     "(SELECT -COALESCE(SUM(c.amount), 0) FROM credit_events c WHERE c.user_id = u.id AND c.org_id IS NULL AND c.{0}) AS spent, "
     "(SELECT -COALESCE(SUM(c.amount), 0) FROM credit_events c WHERE c.user_id = u.id AND c.org_id IS NOT NULL AND c.{0}) AS org_used "
@@ -408,10 +412,11 @@ async def update_user(user_id: int, body: dict, request: Request, user: dict = D
 
 # ---------------------------------------------------------------- jobs
 
-@router.get("/jobs")
-async def list_jobs(request: Request, status: str = "", q: str = "", offset: int = 0, user: dict = Depends(admin_user)):
-    """Every user's jobs, newest first, 50 at a time. `status`: active, done, failed, cancelled or empty for all."""
-    state = request.app.state
+def job_filter(status="", q="", org="", project="", slowest=""):
+    """The WHERE of the Jobs list and its export (jobs j, users u): `status` active, done, failed, cancelled or empty
+    for all; `q` the job's name or model or the person's name or email; `org` an organization's ref, or "none" for the
+    jobs of no organization (older ones); `project` a project's id: its own jobs and its modules' (Task 35A fix 16);
+    `slowest` the step that took longest (Task 56: job_steps.SLOWEST). Returns (clause, params)."""
     where, params = [], []
     if status == "active":
         where.append("j.status IN ('queued', 'running')")
@@ -421,17 +426,76 @@ async def list_jobs(request: Request, status: str = "", q: str = "", offset: int
     if q.strip():
         where.append("(j.name LIKE ? ESCAPE '\\' OR j.workflow LIKE ? ESCAPE '\\' OR u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')")
         params += [_like(q)] * 4
-    clause = "WHERE " + " AND ".join(where) if where else ""
+    if org == "none":
+        where.append("j.org_id IS NULL")
+    elif org.strip():
+        where.append("j.org_id = (SELECT id FROM organizations WHERE ref = ?)")
+        params.append(org.strip())
+    if str(project).strip().isdigit():
+        where.append("j.project_id IN (SELECT id FROM projects WHERE id = ? OR parent_id = ?)")
+        params += [int(project)] * 2
+    if slowest in job_steps.SLOWEST:
+        where.append("j.slowest_step = ?")
+        params.append(slowest)
+    return ("WHERE " + " AND ".join(where) if where else ""), params
+
+
+def sees_orgs(user):
+    """Whether this console role may see organizations' names and refs outside their own section (Task 35A review):
+    those who read organizations (admins) or the credit log (which names them: Finance, Support). A Moderator never
+    saw an organization's name, and still doesn't."""
+    return staff.sees(user["role"], "organizations") or staff.sees(user["role"], "credits")
+
+
+@router.get("/jobs/filters")
+async def job_filters(request: Request, org: str = "", user: dict = Depends(admin_user)):
+    """What the Jobs list's filters offer: every organization (deleted ones too, their jobs stay, for those who read
+    organizations), and the projects of `org` (its top-level projects, not their modules), with how many jobs each
+    has. Nothing for a role that doesn't see organizations (sees_orgs)."""
+    db = request.app.state.db
+    if not sees_orgs(user):
+        return {"organizations": [], "projects": []}
+    deleted = "" if staff.sees(user["role"], "organizations") else "WHERE o.deleted IS NULL "
+    organizations = await db.aall("SELECT o.ref, o.name, o.deleted FROM organizations o " + deleted +
+                                  "ORDER BY lower(o.name), o.id LIMIT 1000")
+    projects = []
+    if org.strip() and org != "none":
+        projects = await db.aall(
+            "SELECT p.id, p.ref, p.name, p.deleted IS NOT NULL AS deleted, (SELECT COUNT(*) FROM jobs j WHERE j.project_id IN "
+            "(SELECT m.id FROM projects m WHERE m.id = p.id OR m.parent_id = p.id)) AS jobs "
+            "FROM projects p JOIN organizations o ON o.id = p.org_id WHERE o.ref = ? AND p.parent_id IS NULL "
+            "ORDER BY lower(p.name), p.id LIMIT 1000", (org.strip(),))
+    return {"organizations": organizations, "projects": projects}
+
+
+@router.get("/jobs")
+async def list_jobs(request: Request, status: str = "", q: str = "", org: str = "", project: str = "", offset: int = 0,
+                    slowest: str = "", user: dict = Depends(admin_user)):
+    """Every user's jobs, newest first, 50 at a time, as job_filter says, each with its organization and project (the
+    project a module is in), and its slowest step and how long it took (Task 56)."""
+    state = request.app.state
+    orgs_shown = sees_orgs(user)
+    if not orgs_shown:   # no filtering by what this role can't see
+        org = project = ""
+    clause, params = job_filter(status, q, org, project, slowest)
     total = (await state.db.aone("SELECT COUNT(*) n FROM jobs j JOIN users u ON u.id = j.user_id " + clause, params))["n"]
     jobs = await state.db.aall(
         "SELECT j.id, j.name, j.workflow, j.summary, j.status, j.error, j.cost, j.created, j.started, j.finished, "
-        "u.id AS user_id, u.name AS user_name, u.email AS user_email FROM jobs j JOIN users u ON u.id = j.user_id "
+        "j.steps AS step_record, j.slowest_step, u.id AS user_id, u.name AS user_name, u.email AS user_email, o.ref AS org_ref, o.name AS org_name, "
+        "COALESCE(top.id, p.id) AS project_id, COALESCE(top.name, p.name) AS project_name "
+        "FROM jobs j JOIN users u ON u.id = j.user_id LEFT JOIN organizations o ON o.id = j.org_id "
+        "LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN projects top ON top.id = p.parent_id "
         "{} ORDER BY j.created DESC LIMIT 50 OFFSET ?".format(clause), params + [max(0, offset)])
     for job in jobs:
         live = state.jobs.live.get(job["id"], {})
+        took = job_steps.lengths(dict(job, steps=job.pop("step_record", None)))   # the record, never sent as it is
         job.update(step=live.get("step", 0), steps=live.get("steps", 0), clip=live.get("clip", 0),
-                   clips=live.get("clips", 0), node=live.get("node", ""), explained=errors.explain(job["error"]))
-    return {"jobs": jobs, "total": total}
+                   clips=live.get("clips", 0), node=live.get("node", ""), explained=errors.explain(job["error"]),
+                   slowest_seconds=took.get(job["slowest_step"]) if job["slowest_step"] else None)
+        if not orgs_shown:
+            job.pop("org_ref", None)
+            job.pop("org_name", None)
+    return {"jobs": jobs, "total": total, "orgs_shown": orgs_shown, "step_names": list(job_steps.SLOWEST)}
 
 
 @router.get("/jobs/{job_id}")
@@ -444,6 +508,13 @@ async def job_detail(job_id: str, request: Request, user: dict = Depends(admin_u
     job["settings"] = json.loads(job["settings"])
     job["items"] = await db.aall("SELECT id, kind, name, filename, size FROM generations WHERE job_id = ?", (job_id,))
     job["explained"] = errors.explain(job["error"])
+    # Task 56: where its time went, the usual length of each step for its model, and since when steps are recorded
+    since = await offload(job_steps.recorded_from, db)
+    job["time"] = job_steps.timeline(job, since=since)
+    job["usual"] = await offload(job_steps.usual_kept, db, job["workflow"], job["id"]) if job["time"] else {}
+    job["recorded_from"] = since
+    job["now"] = time.time()
+    job.pop("steps", None)
     return job
 
 
@@ -584,14 +655,24 @@ async def library_poster(item_id: int, request: Request, user: dict = Depends(ad
 
 @router.delete("/library/{item_id}")
 async def delete_library_item(item_id: int, request: Request, user: dict = Depends(admin_user)):
-    """Remove an item from its owner's library (for content that breaks the rules)."""
+    """Remove an item from its owner's library. An approved item is locked here too (Task 57): its project's Manager or
+    above unlocks it first. Content that breaks the rules is removed with Moderation's "removed", which still works."""
     row, path = await offload(_item, request, item_id)
+    approval.refuse_locked(row)
+    # the row first, only while it is not approved (approved meanwhile: refused, nothing removed), then its files
+    if await request.app.state.db.aone("DELETE FROM generations WHERE id = ? AND approval <> 'approved' RETURNING id", (item_id,)) is None:
+        still = await request.app.state.db.aone("SELECT name, approval FROM generations WHERE id = ?", (item_id,))
+        if still is None:   # deleted meanwhile
+            raise HTTPException(404, "No such item.")
+        approval.refuse_locked(still)   # approved meanwhile
+        raise HTTPException(409, "It changed meanwhile. Look again.")
+    await offload(approval.forget, request.app.state.db, [item_id])
     await offload(media.remove_result, path)
     state = request.app.state   # what the Premiere export keeps of it goes too (layers.py)
     await offload(layers.forget_item, await offload(state.outputs.folder, row["user_id"]), state.jobs.tmp_dir / "premiere-layers",
                   row["user_id"], item_id)
-    await request.app.state.db.arun("DELETE FROM generations WHERE id = ?", (item_id,))
-    request.app.state.notify(row["user_id"], library_changed=True)
+    from .library import tell_items   # Task 47: everyone in its project takes it out of their lists (its maker in none)
+    await offload(tell_items, state, row["project_id"], {"what": "deleted", "ids": [item_id]}, row["user_id"])
     await offload(audit.record, request, user, "Deleted a library item", row["user_email"], row["name"])
     return {"ok": True}
 
@@ -618,6 +699,60 @@ async def add_to_showcase(body: dict, request: Request, user: dict = Depends(adm
     except (TypeError, ValueError) as error:
         raise HTTPException(400, str(error) or "No such item.")
     await offload(audit.record, request, user, "Added to the Home page", row["user_email"], item["name"])
+    return await offload(_showcase, request)
+
+
+@router.post("/showcase/upload")
+async def upload_to_showcase(request: Request, user: dict = Depends(admin_user)):
+    """Upload a picture or a video for "Made on Scene.ai" (Task 35A fix 14: the console fills every place by upload
+    only, never from anyone's library). Multipart "file", "name"?, "section"?. Converted as the site media are (a video
+    web-ready and muted, at most 30 s, its poster beside it; a picture a WebP), into the showcase's folder, at its end."""
+    from . import site_media as site_media_api
+    from .. import site_media
+    state = request.app.state
+    source = made = None
+    try:
+        try:
+            await offload(showcase.room_left, state.db)
+        except showcase.ShowcaseError as error:
+            raise HTTPException(400, str(error))
+        try:
+            length = int(request.headers.get("content-length") or "")
+        except ValueError:
+            raise HTTPException(411, "The upload's size was not given. Reload the page and try again.")
+        if length > site_media.MAX_VIDEO_BYTES + site_media_api.FORM_SLACK:
+            raise HTTPException(413, "This file is larger than {} MB, the most a video may be.".format(
+                site_media.MAX_VIDEO_BYTES // site_media.MB))
+        async with site_media_api._receiving_gate():
+            form = await request.form(max_files=1, max_fields=4)
+            try:
+                upload = form.get("file")
+                if not hasattr(upload, "filename"):
+                    raise HTTPException(400, "Choose a file to upload.")
+                words = {k: form.get(k) if isinstance(form.get(k), str) else "" for k in ("name", "section")}
+                kind, suffix = site_media.kind_of(upload.filename)
+                label = site_media.display_name(upload.filename)
+                if (upload.size or 0) > site_media.most_bytes(kind):
+                    raise site_media.too_large(label, kind)
+                source = await asyncio.to_thread(site_media.receive, upload.file, state.site_media_work, suffix,
+                                                 site_media.most_bytes(kind), label, kind)
+            finally:
+                await form.close()
+        made = await asyncio.to_thread(site_media.make, source, kind, suffix, label, state.showcase_dir, state.site_media_work)
+        try:
+            item = await offload(showcase.add_upload, state.db, made, words["section"], words["name"])
+        except showcase.ShowcaseError as error:
+            await asyncio.to_thread(site_media.delete_files, state.showcase_dir, made)
+            raise HTTPException(400, str(error))
+        finally:
+            site_media.made_listed(made["key"])
+    except site_media.SiteMediaError as error:
+        raise site_media_api._refused(error)
+    finally:
+        if source is not None:
+            await asyncio.to_thread(source.unlink, True)
+    await offload(audit.record, request, user, "Uploaded to the Home page", item["section"] or "All",
+                  "{} ({}, {} × {}) as {}".format(item["name"], item["kind"], item["width"], item["height"], item["key"]))
     return await offload(_showcase, request)
 
 
@@ -667,38 +802,105 @@ async def showcase_poster(key: str, request: Request, user: dict = Depends(admin
 REASONS = ("generation", "agent", "refund", "admin grant", "welcome", "invite", "old credits closed")
 
 
-@router.get("/credits")
-async def credit_log(request: Request, reason: str = "", q: str = "", org: str = "", user: dict = Depends(admin_user)):
-    """The credit log: the latest 300 events, of every organization and person, with the organization that paid (empty
-    for a person's own old credits). `reason` one of REASONS, `q` a person's name or email, `org` an organization's ref."""
-    db = request.app.state.db
+PERIODS = ("today", "7d", "month", "all")
+CREDIT_PAGE = 50
+
+
+def period_bounds(state, period="", start="", end=""):
+    """The [from, to) of a credit log's date filter, in seconds, in the studio's time zone (Task 35A fix 7): "today",
+    "7d" (today and the six days before), "month" (this calendar month), or a custom `start` and `end` (YYYY-MM-DD,
+    both days included; either may be left out). None for no bound. A date that isn't one is refused."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    day, tomorrow, month, later = state.credits.periods()
+    if period == "today":
+        return day, tomorrow
+    if period == "7d":
+        zone = ZoneInfo(state.db.time_zone)
+        first = datetime.fromtimestamp(day, zone).date() - timedelta(days=6)
+        return datetime(first.year, first.month, first.day, tzinfo=zone).timestamp(), tomorrow
+    if period == "month":
+        return month, later
+    if not (start or end):
+        return None, None
+    zone = ZoneInfo(state.db.time_zone)
+
+    def midnight(text, after=False):
+        if not text:
+            return None
+        try:
+            found = date.fromisoformat(str(text)[:10])
+        except ValueError:
+            raise HTTPException(400, "A date is written YYYY-MM-DD, for example 2026-12-28.")
+        found += timedelta(days=1 if after else 0)
+        return datetime(found.year, found.month, found.day, tzinfo=zone).timestamp()
+    low, high = midnight(start), midnight(end, after=True)
+    if low is not None and high is not None and low >= high:
+        raise HTTPException(400, "The first day is after the last day.")
+    return low, high
+
+
+def credit_filter(state, reason="", q="", org="", period="", start="", end=""):
+    """The WHERE of the credit log and its export (credit_events c, users u, organizations o): `reason` one of REASONS,
+    or "before" (the rows of a person's own credits, from before organizations: sign-up, invite, admin grants and
+    their closing); `q` a person's name or email or an organization's name or ref; `org` one organization's ref; and
+    the dates of period_bounds. Returns (clause, params), the clause "" or "WHERE ..."."""
     where, params = [], []
     if reason in REASONS:
         where.append("c.reason = ?")
         params.append(reason)
+    elif reason == "before":
+        where.append("c.org_id IS NULL")
     if q.strip():
-        where.append("(u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')")
-        params += [_like(q)] * 2
+        where.append("(u.name ILIKE ? ESCAPE '\\' OR u.email ILIKE ? ESCAPE '\\' OR o.name ILIKE ? ESCAPE '\\' OR o.ref = ?)")
+        params += [_like(q)] * 3 + [q.strip()]
     if org.strip():
         where.append("o.ref = ?")
         params.append(org.strip())
+    low, high = period_bounds(state, period, start, end)
+    if low is not None:
+        where.append("c.created >= to_timestamp(?)")
+        params.append(low)
+    if high is not None:
+        where.append("c.created < to_timestamp(?)")
+        params.append(high)
+    return ("WHERE " + " AND ".join(where) if where else ""), params
+
+
+CREDIT_JOINS = ("FROM credit_events c JOIN users u ON u.id = c.user_id LEFT JOIN jobs j ON j.id = c.job_id "
+                "LEFT JOIN organizations o ON o.id = c.org_id ")
+
+
+@router.get("/credits")
+async def credit_log(request: Request, reason: str = "", q: str = "", org: str = "", period: str = "", start: str = "",
+                     end: str = "", offset: int = 0, only: str = "", user: dict = Depends(admin_user)):
+    """The credit log, 50 events a page from `offset`, newest first, of every organization and person, with the
+    organization that paid (empty for a person's own old credits), filtered as credit_filter says (Task 35A: the
+    Organizations section's Credit log tab, and an organization's own log). `total` is how many match and `matched`
+    their sum. The summary is the whole studio's, whatever the filter."""
+    state = request.app.state
+    db = state.db
+    clause, params = credit_filter(state, reason, q, org, period, start, end)
 
     def total(condition):
         return db.one("SELECT SUM(amount) n FROM credit_events WHERE " + condition)["n"] or 0
 
+    summary = {"welcome": await offload(total, "reason = 'welcome'"),
+               "granted": await offload(total, "reason = 'admin grant' AND org_id IS NOT NULL"),
+               "charged": -await offload(total, "reason IN ('generation', 'agent')"), "refunded": await offload(total, "reason = 'refund'"),
+               "held": (await db.aone("SELECT SUM(credits) n FROM organizations WHERE deleted IS NULL"))["n"] or 0,
+               "people_held": (await db.aone("SELECT SUM(credits) n FROM users"))["n"] or 0}
+    if only == "summary":   # the Organizations section's tiles
+        return {"summary": summary}
+    counted = await db.aone("SELECT COUNT(*) n, COALESCE(SUM(c.amount), 0) amount " + CREDIT_JOINS + clause, params)
     return {
         "events": await db.aall(
             "SELECT c.id, c.amount, c.reason, c.note, c.job_id, c.created, c.charged_at, c.model, c.cost_usd, "
             "u.name AS user_name, u.email AS user_email, o.ref AS org_ref, o.name AS org_name, "
-            "j.name AS job_name FROM credit_events c JOIN users u ON u.id = c.user_id LEFT JOIN jobs j ON j.id = c.job_id "
-            "LEFT JOIN organizations o ON o.id = c.org_id "
-            "{} ORDER BY c.id DESC LIMIT 300".format("WHERE " + " AND ".join(where) if where else ""), params),
-        "reasons": list(REASONS),
-        "summary": {"welcome": await offload(total, "reason = 'welcome'"),
-                    "granted": await offload(total, "reason = 'admin grant' AND org_id IS NOT NULL"),
-                    "charged": -await offload(total, "reason IN ('generation', 'agent')"), "refunded": await offload(total, "reason = 'refund'"),
-                    "held": (await db.aone("SELECT SUM(credits) n FROM organizations WHERE deleted IS NULL"))["n"] or 0,
-                    "people_held": (await db.aone("SELECT SUM(credits) n FROM users"))["n"] or 0},
+            "j.name AS job_name, j.workflow, (j.provider->>'cost_usd')::double precision AS job_cost_usd "
+            + CREDIT_JOINS + clause + " ORDER BY c.id DESC LIMIT ? OFFSET ?", params + [CREDIT_PAGE, max(0, offset)]),
+        "total": counted["n"], "matched": counted["amount"], "page": CREDIT_PAGE,
+        "reasons": list(REASONS), "summary": summary,
     }
 
 
@@ -753,7 +955,7 @@ async def organization_detail(ref: str, request: Request, user: dict = Depends(a
         "AND COALESCE(c.charged_at, c.created) < to_timestamp(?)), 0)) AS used_month "
         "FROM organization_members m JOIN users u ON u.id = m.user_id LEFT JOIN credit_events c ON c.org_id = m.org_id "
         "AND c.user_id = m.user_id AND c.reason IN ('generation', 'agent', 'refund') WHERE m.org_id = ? "
-        "GROUP BY m.user_id, m.role, m.joined, u.name, u.email ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.name",
+        "GROUP BY m.user_id, m.role, m.joined, u.name, u.email ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'manager' THEN 1 WHEN 'member' THEN 2 ELSE 3 END, u.name",
         (day, tomorrow, month, later, org["id"]))
     usage = await db.aall(
         "SELECT u.name, u.email, COALESCE(c.model, j.workflow, c.reason) AS model, -SUM(c.amount) AS credits, "
@@ -768,8 +970,31 @@ async def organization_detail(ref: str, request: Request, user: dict = Depends(a
         "JOIN users u ON u.id = c.user_id LEFT JOIN jobs j ON j.id = c.job_id WHERE c.org_id = ? ORDER BY c.id DESC LIMIT 300",
         (org["id"],))
     return {"organization": dict({k: org[k] for k in ("ref", "name", "credits", "created", "switched_off", "deleted", "member_day",
-                                                      "member_month", "admin_day", "admin_month")}, **org_plan.console_row(org, db.time_zone)),
+                                                      "member_month", "admin_day", "admin_month", "model_source")},
+                                 **org_plan.console_row(org, db.time_zone)),
             "people": people_, "usage": usage, "log": log}
+
+
+@router.get("/organizations/{ref}/people/{user_id}")
+async def organization_person(ref: str, user_id: int, request: Request, user: dict = Depends(admin_user)):
+    """One person's use in one organization (Task 35A fix 6, the part of their page opened from its People): by model,
+    the credits, our real cost in dollars, how many times and the last, as "Who used what" said it; with their role
+    there (None once they left: what they used stays)."""
+    db = request.app.state.db
+    org = await _org_row(db, ref)
+    person = await db.aone("SELECT id, name, email FROM users WHERE id = ?", (user_id,))
+    if person is None:
+        raise HTTPException(404, "No such user.")
+    role = await db.aone("SELECT role FROM organization_members WHERE org_id = ? AND user_id = ?", (org["id"], user_id))
+    usage = await db.aall(
+        "SELECT COALESCE(c.model, j.workflow, c.reason) AS model, -SUM(c.amount) AS credits, "
+        "SUM(COALESCE(c.cost_usd, CASE WHEN c.amount < 0 THEN (j.provider->>'cost_usd')::double precision END)) AS cost_usd, "
+        "COUNT(*) AS events, MAX(c.created) AS last "
+        "FROM credit_events c LEFT JOIN jobs j ON j.id = c.job_id "
+        "WHERE c.org_id = ? AND c.user_id = ? AND c.reason IN ('generation', 'agent', 'refund') "
+        "GROUP BY COALESCE(c.model, j.workflow, c.reason) ORDER BY credits DESC LIMIT 500", (org["id"], user_id))
+    return {"organization": {"ref": org["ref"], "name": org["name"]}, "person": person,
+            "role": role["role"] if role else None, "usage": usage}
 
 
 @router.post("/organizations/{ref}/credits")
@@ -786,13 +1011,30 @@ async def organization_credits(ref: str, body: dict, request: Request, user: dic
     if not note:
         raise HTTPException(400, "Write a note: it shows in the credit log.")
     if body.get("plan") is not None:
-        # a plan has its own cap (org_plan.PLAN_MOST), not the free amount's: its amount is checked against the plan
+        # a plan has its own cap (org_plan.PLAN_MOST), not the free amount's: its amount is checked against the plan.
+        # Task 34: "open_models" (the tick box, for an organization on ComfyUI models only) changes it to Both in the
+        # same transaction; the audit line names both.
+        from .. import model_rules, orgs
+        report = {}
         made, balance, plan = await offload(org_plan.give, state.db, state.credits, org["id"], body["plan"], user["id"], note,
-                                            body.get("expect"), body.get("amount"), body.get("price_inr"))
+                                            body.get("expect"), body.get("amount"), body.get("price_inr"), None,
+                                            body.get("open_models") is True, report)
+        opened = report.get("models_opened", False)
+        if opened:   # its people's open pages first (a failed audit write never leaves them untold): paid models are theirs now
+            for person in await offload(orgs.user_ids, state.db, org["id"]):
+                state.say(person, {"org_changed": ref})
+                state.notify(person, org=org["id"])   # Task 47: that organization's credits (org_changed reloads the rest)
         await offload(audit.record, request, user, "Gave a plan to an organization", "{} ({})".format(org["name"], ref),
-                      "{} · ₹{} · +{} · {}".format(plan["name"], "{:,.2f}".format(plan["price_inr"]).rstrip("0").rstrip("."),
-                                                     units.credits_text(made), note))
-        return {"credits": balance, "made": made, "plan": plan}
+                      "{} · ₹{} · +{} · {}{}".format(plan["name"], "{:,.2f}".format(plan["price_inr"]).rstrip("0").rstrip("."),
+                                                       units.credits_text(made), note,
+                                                       " · models: {} → {}".format(model_rules.WORDS["comfyui"], model_rules.WORDS["both"])
+                                                       if opened else ""))
+        if opened:   # also under Task 31's action, so every change of an organization's models is found by one name
+            await offload(audit.record, request, user, "Changed which models an organization may use",
+                          "{} ({})".format(org["name"], ref),
+                          "{} → {}; with plan {}".format(model_rules.WORDS["comfyui"], model_rules.WORDS["both"], plan["name"]))
+        return {"credits": balance, "made": made, "plan": plan, "models_opened": opened,
+                **({"model_source": "both"} if opened else {})}
     amount = people.credits_amount(body.get("amount"))   # a whole number, never 0
     made, balance = await offload(state.credits.grant, org["id"], amount, user["id"], note)
     await offload(audit.record, request, user, "Added credits to an organization" if made >= 0 else "Took credits from an organization",
@@ -826,8 +1068,96 @@ async def organization_switch(ref: str, body: dict, request: Request, user: dict
                   "{} ({})".format(org["name"], ref))
     for person in await offload(orgs.user_ids, state.db, org["id"]):
         state.say(person, {"org_changed": ref})
-        state.notify(person)
+        state.notify(person, org=org["id"])   # Task 47: its credits say switched_off; the jobs are told by their own
     return {"switched_off": off}
+
+
+# ---------------------------------------------------------------- which models an organization may use (Task 31)
+
+async def _models_for(state, org, choice):
+    """What the console shows for a model choice: the models it allows now by group (only those on for the whole
+    Studio: this choice only narrows), the groups it leaves with no model (with the words), the models that fit
+    neither kind (refused when narrowed), and how many waiting jobs it would stop."""
+    from .. import model_rules
+    listed = [w for w in await state.catalog.listing() if not w.get("error")]
+    ids = [w["id"] for w in listed]
+    for_admins = await offload(state.credits.enabled_of, ids, {"role": "admin"})
+    for_everyone = await offload(state.credits.enabled_of, ids, None)
+    providers = getattr(state.catalog, "providers", None)
+    groups = {key: {"group": key, "label": label, "models": []} for key, label, _ in model_rules.GROUPS}
+    had, has, neither = set(), set(), []
+    for w in listed:
+        if w["id"] not in for_admins:
+            continue   # off for the whole Studio: off here too
+        wf = providers.get(w["id"]) if providers is not None else None
+        source, group = model_rules.source_of(wf), model_rules.group_of(wf, w["id"])
+        if source is None:
+            neither.append({"id": w["id"], "title": w["title"]})
+        if w["id"] in for_everyone:
+            had.add(group)
+        if model_rules.allows(choice, source):
+            groups[group]["models"].append({"id": w["id"], "title": w["title"], "source": source,
+                                            "admins_only": w["id"] not in for_everyone})
+            if w["id"] in for_everyone:
+                has.add(group)
+    waiting = await offload(state.jobs.waiting_disallowed, org["id"], choice)
+    return {"choice": choice, "words": model_rules.WORDS[choice],
+            "groups": [g for g in groups.values() if g["models"] or g["group"] in had],
+            "empty": [{"group": key, "words": model_rules.empty_words(key)} for key, _, _ in model_rules.GROUPS
+                      if key in had and key not in has],
+            "neither": neither, "waiting": len(waiting), "new_orgs": model_rules.NEW_ORG_WORDS,
+            "not_covered": "Not covered by this choice: the agent's own thinking on Claude, and edits that use no generation "
+                           "model, such as cutting, captions and export."}
+
+
+@router.get("/organizations/{ref}/models")
+async def organization_models(ref: str, request: Request, source: str = "", user: dict = Depends(admin_user)):
+    """The organization's model choice, and what a choice (`source`, else its own) would allow, before saving."""
+    from .. import model_rules
+    state = request.app.state
+    org = await _org_row(state.db, ref)
+    if org["deleted"]:
+        raise HTTPException(404, "No such organization.")
+    choice = source or org["model_source"]
+    if choice not in model_rules.CHOICES:
+        raise HTTPException(400, "Choose Both, ComfyUI models only or Paid API models only.")
+    return dict(await _models_for(state, org, choice), current=org["model_source"])
+
+
+@router.put("/organizations/{ref}/models")
+async def organization_models_set(ref: str, body: dict, request: Request, user: dict = Depends(admin_user)):
+    """Which models the organization may use: "both", "comfyui" or "paid" (only a Studio admin, only here). Body:
+    {"source", "was": the choice the console showed}: a change made meanwhile by someone else is refused. Its waiting
+    jobs whose model it no longer allows stop, with their credits back once; jobs already sent finish. Audited with the
+    old and new value; its people's pages are told."""
+    from .. import model_rules, orgs
+    state = request.app.state
+    org = await _org_row(state.db, ref)
+    if org["deleted"]:
+        raise HTTPException(404, "No such organization.")
+    new, was = body.get("source"), body.get("was")
+    if new not in model_rules.CHOICES:
+        raise HTTPException(400, "Choose Both, ComfyUI models only or Paid API models only.")
+    if was is not None and was != org["model_source"]:
+        raise HTTPException(409, "Someone changed this organization's models meanwhile. Look again, then choose.")
+    old = org["model_source"]
+    if new == old:
+        return {"model_source": old, "stopped": 0}
+    changed = await state.db.achange("UPDATE organizations SET model_source = ? WHERE id = ? AND model_source = ?",
+                                     (new, org["id"], old))
+    if not changed:
+        raise HTTPException(409, "Someone changed this organization's models meanwhile. Look again, then choose.")
+    ended = await offload(state.jobs.stop_disallowed, org["id"])
+    for job in ended:   # a plan's step it was is "not made", with the reason
+        await state.jobs.tell_ended(job, "failed")
+    stopped = len(ended)
+    await offload(audit.record, request, user, "Changed which models an organization may use", "{} ({})".format(org["name"], ref),
+                  "{} → {}; {} waiting job{} stopped".format(model_rules.WORDS[old], model_rules.WORDS[new], stopped,
+                                                           "" if stopped == 1 else "s"))
+    for person in await offload(orgs.user_ids, state.db, org["id"]):
+        state.say(person, {"org_changed": ref})
+        state.notify(person, org=org["id"])   # Task 47: the stopped jobs were told one by one (stop_disallowed)
+    return {"model_source": new, "stopped": stopped}
 
 
 # ---------------------------------------------------------------- workflows, system, audit
@@ -992,15 +1322,23 @@ async def list_backups(request: Request, user: dict = Depends(admin_user)):
     state = request.app.state
     folder = state.backup_dir
     copies = []
-    if folder.is_dir():
+    if folder.is_dir():   # the daily copies only: a go-live copy (scene_before_*) is listed apart, never as one of them
         for f in folder.iterdir():
-            if f.is_file() and (f.name.startswith("scene_") or f.name.startswith("config_")) and f.suffix in (".db", ".dump", ".enc"):
+            if f.is_file() and (backup.DAILY.match(f.name) or backup.DAILY_CONFIG.match(f.name)):
                 info = f.stat()
-                copies.append({"name": f.name, "what": "settings (config.json)" if f.suffix == ".json" else "database",
+                copies.append({"name": f.name, "what": "settings (config.json)" if f.suffix == ".enc" else "database",
                                "bytes": info.st_size, "made": info.st_mtime})
     copies.sort(key=lambda c: c["made"], reverse=True)
+    db = state.db
+    # Only what is kept is read here: the sizes are counted once a day by the schedule (backup.sizes), never on a page load.
     return {"folder": str(folder), "keep": state.settings.backup_keep, "on": state.settings.backup_keep > 0,
-            "database_kind": state.db.kind, "storage": str(state.storage_dir), "copies": copies, "check": await offload(backup.last_check, state.db)}
+            "database_kind": state.db.kind, "storage": str(state.storage_dir), "copies": copies, "check": await offload(backup.last_check, db),
+            "made": (await offload(backup.copies_made, db))[:14], "files": await offload(backup.last_files_copy, db),
+            "verify": await offload(backup.last_verify, db), "sizes": await offload(backup.last_sizes, db),
+            "restore": {"on": bool(state.settings.restore_test_url), "last": await offload(backup.last_restore_test, db),
+                        "running": bool(getattr(state, "restore_running", None) and not state.restore_running.done())},
+            "go_live": await asyncio.to_thread(backup.go_live_copies, folder),
+            "warnings": await offload(backup.warnings, db, state.settings)}
 
 
 @router.post("/backups")
@@ -1010,8 +1348,8 @@ async def back_up_now(request: Request, user: dict = Depends(admin_user)):
     if state.settings.backup_keep <= 0:
         raise HTTPException(400, "Backups are switched off on this installation (backup_keep is 0 in config.json).")
     try:
-        target = await asyncio.to_thread(backup.make, state.db, state.backup_dir, state.settings.config_file, state.settings.backup_keep)
-        files = await asyncio.to_thread(backup.copy_files, state.db, state.backup_dir, state.backup_files, state.settings.backup_keep)
+        target = await asyncio.to_thread(backup.make_noted, state.db, state.backup_dir, state.settings.config_file, state.settings.backup_keep)
+        files = await asyncio.to_thread(backup.copy_files_noted, state.db, state.backup_dir, state.backup_files, state.settings.backup_keep)
     except Exception as error:
         raise HTTPException(400, "The backup failed: {}".format(error))
     await offload(audit.record, request, user, "Backed up the database and files", target.name)
@@ -1040,6 +1378,30 @@ async def check_backup(request: Request, user: dict = Depends(admin_user)):
     return found
 
 
+@router.post("/backups/restore-test")
+async def run_restore_test(request: Request, user: dict = Depends(admin_user)):
+    """Run the restore test now (Task 43), in the background: Studio admins only. The result is the Backups card's
+    `restore.last`, as the weekly one's."""
+    state = request.app.state
+    if user["role"] != "admin":
+        raise HTTPException(403, "Only a Studio admin can run the restore test.")
+    url = state.settings.restore_test_url
+    if not url:
+        raise HTTPException(400, "Restore test is off: set SCENE_RESTORE_TEST_URL in scene.env first (docs/restore.md).")
+    running = getattr(state, "restore_running", None)
+    if running is not None and not running.done():
+        return {"started": False, "running": True}
+
+    async def run():
+        try:
+            await asyncio.to_thread(backup.restore_test, state.db, state.backup_dir, url)
+        except Exception as error:   # kept by restore_test itself when it can; never stops the studio
+            print("The restore test could not run: {}".format(error))
+    state.restore_running = asyncio.create_task(run())
+    await offload(audit.record, request, user, "Started the restore test", "")
+    return {"started": True, "running": True}
+
+
 @router.get("/audit/verify")
 async def verify_audit(request: Request, user: dict = Depends(admin_user)):
     """Check the seals of the audit log: whether any entry was changed or taken out."""
@@ -1049,7 +1411,8 @@ async def verify_audit(request: Request, user: dict = Depends(admin_user)):
 @router.get("/storage")
 async def storage_report(request: Request, user: dict = Depends(admin_user)):
     """Disk space per user (their finished work and saved assets), the largest files, and the reference files each
-    user added to jobs (kept by the studio, references.keep_reference)."""
+    user added to jobs (kept by the studio, references.keep_reference). Task 55B: storage by organization and by
+    project, their total, and the bin (trash.storage). Task 48: the preview videos' count, size and making time."""
     state, db = request.app.state, request.app.state.db
     people = []
     for person in await db.aall("SELECT id, name, email FROM users ORDER BY id"):
@@ -1062,6 +1425,9 @@ async def storage_report(request: Request, user: dict = Depends(admin_user)):
     uploads = await db.aall("SELECT u.name AS user_name, u.email AS user_email, COUNT(*) AS files, MAX(x.created) AS newest "
                      "FROM uploads x JOIN users u ON u.id = x.user_id GROUP BY u.id ORDER BY files DESC")
     return {"people": people, "largest": largest,
+            # Task 55B: by organization and by project (generations.size), and Recently deleted's size
+            **await offload(trash.storage, state),
+            "previews": await offload(previews.summary, db),   # Task 48: the small preview videos, and their making time
             "render_server": {"by_user": uploads, "total": sum(u["files"] for u in uploads),
                               "newest": await db.aall("SELECT name, created FROM uploads ORDER BY created DESC LIMIT 10")}}
 
@@ -1456,8 +1822,10 @@ async def moderate(item_id: int, body: dict, request: Request, user: dict = Depe
         await offload(media.remove_result, path)
         await offload(layers.forget_item, await offload(state.outputs.folder, row["user_id"]), state.jobs.tmp_dir / "premiere-layers",
                       row["user_id"], item_id)
-        await state.db.arun("DELETE FROM generations WHERE id = ?", (item_id,))
-        state.notify(row["user_id"], library_changed=True)
+        await state.db.arun("DELETE FROM generations WHERE id = ?", (item_id,))   # approved or not (Task 57): broken rules
+        await offload(approval.forget, state.db, [item_id])
+        from .library import tell_items   # Task 47: everyone in its project takes it out of their lists
+        await offload(tell_items, state, row["project_id"], {"what": "deleted", "ids": [item_id]}, row["user_id"])
     await offload(audit.record, request, user, "Moderated an item: " + verdict, row["user_email"], row["name"])
     return {"ok": True}
 
@@ -1486,17 +1854,26 @@ async def search(request: Request, q: str = "", user: dict = Depends(admin_user)
         return {"users": [], "jobs": [], "projects": [], "workflows": []}
     like = _like(text.lower())   # lower case on both sides: PostgreSQL's LIKE minds case
     low = text.lower()
-    return {
+    found = {
         "users": await db.aall("SELECT id, name, email, role, disabled FROM users WHERE LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(email) LIKE ? ESCAPE '\\' "
                         "ORDER BY name LIMIT 6", (like, like)),
         "jobs": await db.aall("SELECT j.id, j.name, j.status, j.created, u.name AS user_name FROM jobs j JOIN users u ON u.id = j.user_id "
                        "WHERE LOWER(j.name) LIKE ? ESCAPE '\\' OR j.id = ? ORDER BY j.created DESC LIMIT 6", (like, text)),
         # (a project's Assets is never found as a project or module of its own: every project has one named "Assets")
-        "projects": await db.aall("SELECT p.id, p.name, p.parent_id, u.name AS user_name FROM projects p JOIN users u ON u.id = p.user_id "
+        # with the project it is in and that project's organization: the console opens its jobs (Task 35A: no Projects section)
+        # deleted: in Recently deleted (Task 55), itself or its project; the console marks it
+        "projects": await db.aall("SELECT p.id, p.name, p.parent_id, u.name AS user_name, COALESCE(p.parent_id, p.id) AS top, o.ref AS org_ref, "
+                           "(p.deleted IS NOT NULL OR t.deleted IS NOT NULL) AS deleted "
+                           "FROM projects p JOIN users u ON u.id = p.user_id LEFT JOIN projects t ON t.id = COALESCE(p.parent_id, p.id) "
+                           "LEFT JOIN organizations o ON o.id = t.org_id "
                            "WHERE LOWER(p.name) LIKE ? ESCAPE '\\' AND p.kind = 'module' ORDER BY p.id DESC LIMIT 6", (like,)),
         "workflows": [{"id": w["id"], "title": w["title"]} for w in await state.catalog.listing()
                       if low in w["id"].lower() or low in w["title"].lower()][:6],
     }
+    if not sees_orgs(user):   # a project's organization only for those who see organizations (Task 35A review)
+        for project in found["projects"]:
+            project.pop("org_ref", None)
+    return found
 
 
 # ---------------------------------------------------------------- the agent's models
@@ -1524,11 +1901,42 @@ async def agent_report(request: Request, days: int = 7, user: dict = Depends(adm
         models = []
     calls = await db.aall("SELECT c.*, u.name AS user_name, u.email AS user_email FROM agent_calls c LEFT JOIN users u ON u.id = c.user_id "
                    "ORDER BY c.id DESC LIMIT 600")
+    latest = sorted(_runs_of(calls).values(), key=lambda r: r["started"], reverse=True)[:40]
+    if staff.sees(user["role"], "sessions"):   # the session each run was in links there (Sessions is admins' only)
+        await _with_sessions(db, latest)
+    return {
+        "days": days,
+        "roles": await offload(roles.chosen, db), "configured": getattr(state.agent, "configured", {}), "models": models,
+        "context": await offload(sessions.context_settings, db),   # Task 39B: the ceiling and the stage-end floor, in tokens
+        "repeats": await offload(sessions.repeats_by_day, db, days),   # Task 58A: reads asked again, a day
+        # Task 58B: soft targets for each kind of turn, and the turns over them, a day
+        "targets": await offload(turn_targets.targets, db), "target_words": turn_targets.WORDS,
+        "review_goal": turn_targets.REVIEW_GOAL, "over_target": await offload(turn_targets.over_by_day, db, days),
+        "totals": _speed(await db.aone("SELECT " + CALL_STATS + " FROM agent_calls WHERE started > ?", (since,))),
+        "by_model": [_speed(r) for r in await db.aall("SELECT model, " + CALL_STATS + " FROM agent_calls WHERE started > ? "
+                                                "GROUP BY model ORDER BY calls DESC", (since,))],
+        "by_purpose": [_speed(r) for r in await db.aall("SELECT purpose, " + CALL_STATS + " FROM agent_calls WHERE started > ? "
+                                                  "GROUP BY purpose ORDER BY calls DESC", (since,))],
+        "runs": [dict(r, trace=None if r["run"].startswith("call-") else langfuse_trace.trace_id(r["run"]),
+                      target=turn_targets.of_run(state.traces.folder, r["run"])) for r in latest],
+        # the failed calls of the period, newest first (Task 35A: the Failed tile opens them). Not "failed": the page reads
+        # a "failed" in an answer as a late error (packages/shared/src/api/client.ts)
+        "failed_calls": await db.aall("SELECT c.id, c.run, c.purpose, c.model, c.asked, c.tool, c.error, c.started, c.seconds, "
+                                "u.name AS user_name, u.email AS user_email FROM agent_calls c LEFT JOIN users u ON u.id = c.user_id "
+                                "WHERE c.started > ? AND c.error != '' ORDER BY c.id DESC LIMIT 200", (since,)),
+        # where a run's trace opens in Langfuse ({url}/project/{project}/traces/{trace}), when one is in use
+        "langfuse": await state.traces.langfuse.link(),
+    }
+
+
+def _runs_of(calls):
+    """Calls (agent_calls rows with user_name and user_email) as runs: the calls of one turn of the agent together."""
     runs = {}
-    for call in reversed(calls):
+    for call in sorted(calls, key=lambda c: c["id"]):
         key = call["run"] or "call-{}".format(call["id"])
         run = runs.setdefault(key, {"run": key, "started": call["started"], "calls": 0, "seconds": 0.0, "tokens": 0, "errors": 0,
-                                     "purposes": [], "models": [], "tools": [], "user_name": call["user_name"], "user_email": call["user_email"]})
+                                     "purposes": [], "models": [], "tools": [], "user_id": call["user_id"],
+                                     "user_name": call["user_name"], "user_email": call["user_email"]})
         run["calls"] += 1
         run["seconds"] = max(run["seconds"], call["started"] + call["seconds"] - run["started"])
         run["tokens"] += call["prompt_tokens"] + call["answer_tokens"]
@@ -1537,19 +1945,58 @@ async def agent_report(request: Request, days: int = 7, user: dict = Depends(adm
             if value and value not in run[field]:
                 run[field].append(value)
         run["user_name"] = run["user_name"] or call["user_name"]
-    return {
-        "days": days,
-        "roles": await offload(roles.chosen, db), "configured": getattr(state.agent, "configured", {}), "models": models,
-        "totals": _speed(await db.aone("SELECT " + CALL_STATS + " FROM agent_calls WHERE started > ?", (since,))),
-        "by_model": [_speed(r) for r in await db.aall("SELECT model, " + CALL_STATS + " FROM agent_calls WHERE started > ? "
-                                                "GROUP BY model ORDER BY calls DESC", (since,))],
-        "by_purpose": [_speed(r) for r in await db.aall("SELECT purpose, " + CALL_STATS + " FROM agent_calls WHERE started > ? "
-                                                  "GROUP BY purpose ORDER BY calls DESC", (since,))],
-        "runs": [dict(r, trace=None if r["run"].startswith("call-") else langfuse_trace.trace_id(r["run"]))
-                 for r in sorted(runs.values(), key=lambda r: r["started"], reverse=True)[:40]],
-        # where a run's trace opens in Langfuse ({url}/project/{project}/traces/{trace}), when one is in use
-        "langfuse": await state.traces.langfuse.link(),
-    }
+        run["user_id"] = run["user_id"] or call["user_id"]
+    return runs
+
+
+RUN_SLACK = 3   # seconds around a run in which its session's events are looked for
+
+
+async def _with_sessions(db, runs):
+    """Each run's likely Claude session (Task 35A fix 15), as "session": its ref, or None. A call does not name its
+    session, so it is the session of the run's person with the most events while the run went on (the turn's message,
+    what Claude wrote, its tools): a best match, which the page says. A run of no person, or with no Claude session (a
+    caption, a check), has none. One query for all the runs."""
+    for run in runs:
+        run["session"] = None
+    asked = [(n, r) for n, r in enumerate(runs) if r.get("user_id")]
+    if not asked:
+        return runs
+    values = ", ".join("(CAST(? AS integer), CAST(? AS bigint), to_timestamp(?), to_timestamp(?))" for _ in asked)
+    params = [x for n, r in asked for x in (n, r["user_id"], r["started"] - RUN_SLACK, r["started"] + r["seconds"] + RUN_SLACK)]
+    found = await db.aall(
+        "SELECT r.n, s.ref, COUNT(*) AS events FROM (VALUES " + values + ") AS r(n, uid, lo, hi) "
+        "JOIN claude_sessions s ON s.user_id = r.uid JOIN claude_events e ON e.session_id = s.id "
+        "AND e.at >= r.lo AND e.at <= r.hi GROUP BY r.n, s.ref", params)
+    best = {}
+    for row in found:
+        was = best.get(row["n"])
+        if was is None or (row["events"], was[1]) > (was[0], row["ref"]):
+            best[row["n"]] = (row["events"], row["ref"])
+    for n, (_, ref) in best.items():
+        runs[n]["session"] = ref
+    return runs
+
+
+async def session_runs(db, session):
+    """The runs that went on in a Claude session (the other way round from _with_sessions): its person's runs while it
+    was in use whose events are this session's, newest first, at most 40."""
+    calls = await db.aall(
+        "SELECT c.*, u.name AS user_name, u.email AS user_email FROM agent_calls c LEFT JOIN users u ON u.id = c.user_id "
+        "WHERE c.user_id = ? AND c.started >= ? AND c.started <= ? ORDER BY c.id DESC LIMIT 2000",
+        (session["user_id"], session["started"] - RUN_SLACK, session["active"] + RUN_SLACK))
+    runs = sorted(_runs_of(calls).values(), key=lambda r: r["started"], reverse=True)
+    await _with_sessions(db, runs)
+    return [dict(r, trace=None if r["run"].startswith("call-") else langfuse_trace.trace_id(r["run"]))
+            for r in runs if r["session"] == session["ref"]][:40]
+
+
+@router.get("/skill-quality")
+async def skill_quality(request: Request, days: int = 7, org: int = 0, user: dict = Depends(admin_user)):
+    """Task 37E: per skill, in the last `days` days (1, 7 or 30), for one organization (`org`) or all: how often it ran,
+    its turns finished or failed, its jobs' failures and retakes, and its grade (skill_stats.py). Titles only, never a
+    skill's text; users' own skills as one group. An admin's only (staff.ADMIN_ONLY "skill-quality")."""
+    return await offload(skill_stats.report, request.app.state.db, days, org or None)
 
 
 @router.get("/agent/runs/{run}")
@@ -1562,9 +2009,41 @@ async def agent_run(run: str, request: Request, user: dict = Depends(admin_user)
         found = await db.aall("SELECT * FROM agent_calls WHERE run = ? ORDER BY id", (run,))
     if not found:
         raise HTTPException(404, "No such run.")
+    # Task 58A: each call's rounds (what each call to the model was for, and its tokens), kept as long as the call
+    found = [dict(call, rounds=await offload(request.app.state.traces.rounds, call["id"])) for call in found]
+    for call in found:   # Task 59: how each cut the call planned was to open and end (built-in card, motion step, ...)
+        try:
+            call["cut_routes"] = await _cut_routes(request.app.state, call["id"])
+        except Exception as problem:   # words Langfuse could not give back, a row that can't be read: the view still opens
+            print("Cut routes of call {} not read: {}".format(call["id"], problem))
+            call["cut_routes"] = []
     who = await db.aone("SELECT name, email FROM users WHERE id = ?", (found[0]["user_id"],)) if found[0]["user_id"] else None
     return {"run": run, "calls": found, "user": who, "trace": None if run.startswith("call-") else langfuse_trace.trace_id(run),
             "langfuse": await request.app.state.traces.langfuse.link()}
+
+
+async def _cut_routes(state, call_id):
+    """Task 59: the routes of the assemble steps of a call's answer (agent.cut_routes), read from its kept words; [] when
+    it planned no cut or its words are gone. An ending named by library id is read from its row."""
+    kept = await _exchange(state, call_id)   # as the call's words are read (Langfuse, when it keeps them alone)
+    answer = (kept or {}).get("answer") if isinstance(kept, dict) else None
+    if isinstance(answer, str):
+        try:
+            answer = json.loads(answer)
+        except ValueError:
+            answer = None
+    steps = answer.get("steps") if isinstance(answer, dict) else None
+    if not isinstance(steps, list) or not any(isinstance(s, dict) and s.get("tool") == agent.ASSEMBLE_TOOL for s in steps):
+        return []
+    ids = [i for i in (agent.ending_use(s) for s in steps if isinstance(s, dict) and s.get("tool") == agent.ASSEMBLE_TOOL) if i and i > 0]
+    rows = {}
+    if ids:
+        for row in await state.db.aall("SELECT id, workflow, settings FROM generations WHERE id IN ({})".format(", ".join("?" * len(ids))), tuple(ids)):
+            try:   # one row that can't be read never takes the run view down: its ending is then said without its route
+                rows[row["id"]] = (row["workflow"], row["settings"] if isinstance(row["settings"], dict) else json.loads(row["settings"] or "{}"))
+            except (TypeError, ValueError):
+                continue
+    return agent.cut_routes(steps, rows)
 
 
 async def _exchange(state, call_id):
@@ -1633,6 +2112,37 @@ async def call_to_dataset(call_id: int, body: dict, request: Request, user: dict
         raise HTTPException(502, "Langfuse did not answer ({}).".format(type(error).__name__))
     await offload(audit.record, request, user, "Kept an agent call in a Langfuse dataset", str(call_id), name)
     return {"dataset": name, "item": item.get("id")}
+
+
+@router.put("/agent/targets")
+async def agent_targets(body: dict, request: Request, user: dict = Depends(admin_user)):
+    """Task 58B: the soft targets in tokens read, {kind: tokens} (turn_targets.KINDS). Nothing is stopped by them."""
+    state = request.app.state
+    before = await offload(turn_targets.targets, state.db)
+    try:
+        found = await offload(turn_targets.save, state.db, body)
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    changed = ["{}: {:,} to {:,}".format(k, before[k], found[k]) for k in found if found[k] != before[k]]
+    if changed:
+        await offload(audit.record, request, user, "Changed the agent's token targets", "", "; ".join(changed))
+    return {"targets": found}
+
+
+@router.put("/agent/context")
+async def agent_context(body: dict, request: Request, user: dict = Depends(admin_user)):
+    """Task 39B: when an agent tab's Claude session is compacted besides 90 % of its window: {"ceiling", "stage_floor"}
+    in tokens (sessions.CONTEXT_SETTINGS). Takes effect from the next message."""
+    state = request.app.state
+    before = await offload(sessions.context_settings, state.db)
+    try:
+        found = await offload(sessions.save_context_settings, state.db, body)
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    changed = ["{}: {:,} to {:,}".format(k, before[k], found[k]) for k in found if found[k] != before[k]]
+    if changed:
+        await offload(audit.record, request, user, "Changed when agent sessions are compacted", "", "; ".join(changed))
+    return {"context": found}
 
 
 @router.put("/agent/roles")
@@ -2494,10 +3004,15 @@ EXPORTS = {
             "j.credits_required, j.credits_reserved, j.credits_consumed, j.credits_refunded, j.seconds_requested, j.server, "
             "j.retries, j.output_size, "
             "{created} AS created_utc, round(CAST(extract(epoch FROM j.started - j.created) AS NUMERIC), 1) AS wait_seconds, "
-            "round(CAST(extract(epoch FROM j.finished - j.started) AS NUMERIC), 1) AS run_seconds, j.error FROM jobs j JOIN users u ON u.id = j.user_id ORDER BY j.created DESC",
+            "round(CAST(extract(epoch FROM j.finished - j.started) AS NUMERIC), 1) AS run_seconds, j.error, "
+            "o.ref AS organization, o.name AS organization_name, COALESCE(top.name, p.name) AS project, "
+            "j.slowest_step, j.steps AS _steps, j.created AS _created, j.started AS _started, j.finished AS _finished "
+            "FROM jobs j JOIN users u ON u.id = j.user_id LEFT JOIN organizations o ON o.id = j.org_id "
+            "LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN projects top ON top.id = p.parent_id "
+            "{where} ORDER BY j.created DESC",
     "credits": "SELECT c.id, u.email AS user, o.ref AS organization, o.name AS organization_name, c.amount, c.reason, c.job_id, "
                "c.project_id AS module, c.model, c.cost_usd, c.note, {created} AS created_utc "
-               "FROM credit_events c JOIN users u ON u.id = c.user_id LEFT JOIN organizations o ON o.id = c.org_id ORDER BY c.id DESC",
+               "FROM credit_events c JOIN users u ON u.id = c.user_id LEFT JOIN organizations o ON o.id = c.org_id {where} ORDER BY c.id DESC",
     "audit": "SELECT id, actor_email AS actor, action, target, detail, ip, {created} AS created_utc "
              "FROM audit_log ORDER BY id DESC",
 }
@@ -2517,13 +3032,37 @@ def _cell(value):
     return value
 
 
+def _with_steps(row, since):
+    """A row of the Jobs export with its steps' record (the _ columns) turned into one column per step."""
+    job = {"steps": row.pop("_steps", None), "created": row.pop("_created", None), "finished": row.pop("_finished", None),
+           "started": row.pop("_started", None), "status": row.get("status")}
+    return dict(row, slowest_step=row.get("slowest_step") or "", **job_steps.csv_columns(job, since))
+
+
 @router.get("/export/{name}.csv")
 async def export(name: str, request: Request, user: dict = Depends(admin_user)):
     if name not in EXPORTS:
         raise HTTPException(404, "No such export.")
-    db = request.app.state.db
+    state = request.app.state
+    db = state.db
     table = {"users": "u", "jobs": "j", "credits": "c"}.get(name)
-    rows = await db.aall(EXPORTS[name].format(created=db.utc_text(table + ".created" if table else "created")))
+    # Task 35A: the Jobs list's and the Credit log's export follow the filters they show (the same query words)
+    asked = request.query_params
+    clause, params = "", []
+    if name == "jobs":
+        clause, params = job_filter(asked.get("status", ""), asked.get("q", ""), asked.get("org", ""), asked.get("project", ""),
+                                    asked.get("slowest", ""))
+    elif name == "credits":
+        clause, params = credit_filter(state, asked.get("reason", ""), asked.get("q", ""), asked.get("org", ""),
+                                       asked.get("period", ""), asked.get("start", ""), asked.get("end", ""))
+    if name == "jobs" and not sees_orgs(user):
+        clause, params = job_filter(asked.get("status", ""), asked.get("q", ""), slowest=asked.get("slowest", ""))
+    rows = await db.aall(EXPORTS[name].format(created=db.utc_text(table + ".created" if table else "created"), where=clause), params)
+    if name == "jobs" and not sees_orgs(user):   # no organization columns for a role that doesn't see them
+        rows = [{k: v for k, v in row.items() if k not in ("organization", "organization_name")} for row in rows]
+    if name == "jobs":   # Task 56: one column per step (its seconds), from the record each job kept
+        since = await offload(job_steps.recorded_from, db)
+        rows = [_with_steps(row, since) for row in rows]
     out = io.StringIO()
     writer = csv.writer(out)
     if rows:   # credits in shown credits (Task 8: 1 credit = ₹1), not the stored units
@@ -2540,28 +3079,35 @@ async def export(name: str, request: Request, user: dict = Depends(admin_user)):
 @router.get("/skills")
 async def admin_list_skills(user: dict = Depends(admin_user)):
     """Every skill with its full recipe, for the admin console's Skills section."""
-    return {"skills": [{"id": s["id"], "title": s["title"], "desc": s["desc"], "version": s["version"],
-                        "words": s["words"].pattern, "text": s["text"]} for s in skills.load()]}
+    return {"skills": [_skill_row(s) for s in skills.load()]}
+
+
+def _skill_row(s):
+    """A Studio skill as the console shows it (Task 37A): its "Use when" description, stage, uses and mark in place of
+    the trigger words, which no longer pick a skill; "kind" says whether users see it (skill) or only the agent."""
+    kind = "guide" if s.get("guide") else "note" if s.get("note") else "craft" if s.get("craft") else "skill"
+    return {"id": s["id"], "title": s["title"], "desc": s["desc"], "version": s["version"], "description": s.get("description") or "",
+            "stage": s.get("stage") or "", "uses": skills.uses_text(s), "mark": s.get("mark") or "", "kind": kind,
+            "hidden": skills.hidden(s), "text": s["text"]}
 
 
 @router.post("/skills")
 async def admin_create_skill(body: dict, request: Request, user: dict = Depends(admin_user)):
     """Make a new skill. The id becomes the file name and the /command, and must not already be in use."""
     sid = skills._line(body.get("id")).lower()
-    if skills.find(sid):
+    if skills.find(sid) or skills.file_there(sid):   # also a file there that is not a Studio skill (Task 37A review)
         raise HTTPException(400, "A skill with the id “{}” already exists.".format(sid))
     try:
         saved = skills.save(body)
     except ValueError as err:
         raise HTTPException(400, str(err))
     await offload(audit.record, request, user, "Created skill", saved["id"], saved["title"])
-    return {"skill": {"id": saved["id"], "title": saved["title"], "desc": saved["desc"], "version": saved["version"],
-                      "words": saved["words"].pattern, "text": saved["text"]}}
+    return {"skill": _skill_row(saved)}
 
 
 @router.put("/skills/{skill_id}")
 async def admin_update_skill(skill_id: str, body: dict, request: Request, user: dict = Depends(admin_user)):
-    """Change a skill's title, description, trigger words, version or steps. The id (file name) stays the same."""
+    """Change a skill's title, description, "Use when" description, version or steps. The id (file name) stays the same."""
     if not skills.find(skill_id):
         raise HTTPException(404, "No such skill.")
     try:
@@ -2569,8 +3115,7 @@ async def admin_update_skill(skill_id: str, body: dict, request: Request, user: 
     except ValueError as err:
         raise HTTPException(400, str(err))
     await offload(audit.record, request, user, "Edited skill", saved["id"], saved["title"])
-    return {"skill": {"id": saved["id"], "title": saved["title"], "desc": saved["desc"], "version": saved["version"],
-                      "words": saved["words"].pattern, "text": saved["text"]}}
+    return {"skill": _skill_row(saved)}
 
 
 @router.delete("/skills/{skill_id}")
@@ -2584,7 +3129,8 @@ async def admin_delete_skill(skill_id: str, request: Request, user: dict = Depen
     return {"ok": True}
 
 
-# Skills drafted in a chat ("make this a skill", the agent's skill_draft): they wait here until an admin publishes them.
+# Skills drafted in a chat before Task 37C ("make this a skill" makes the user's own skill now): they wait here until an
+# admin publishes or discards them. Each is checked for Studio's skill text again before it is published.
 
 @router.get("/skills/drafts")
 async def admin_list_skill_drafts(user: dict = Depends(admin_user)):
@@ -2597,13 +3143,20 @@ async def admin_publish_skill_draft(draft_id: str, body: dict, request: Request,
     """Make a draft a skill the agent uses, with the admin's changes to its title, desc, words or text. Admins only."""
     if user["role"] != "admin":
         raise HTTPException(403, "Only an admin can publish a skill.")
+    changes = {k: v for k, v in (body or {}).items() if k in ("title", "desc", "description", "text")}
+    draft = next((d for d in await offload(skills.drafts) if d["id"] == str(draft_id)), None)
+    if draft is not None:   # Task 37C: a draft may hold a Studio skill's text (made before the check): never published so
+        merged = dict(draft, **{k: str(v) for k, v in changes.items() if isinstance(v, str)})
+        problem = await offload(user_skills.studio_copy, merged["text"], merged["title"],
+                                merged.get("description") or merged.get("desc") or "")
+        if problem:
+            raise HTTPException(400, problem)
     try:
-        saved = await offload(skills.publish, draft_id, {k: v for k, v in (body or {}).items() if k in ("title", "desc", "words", "text")})
+        saved = await offload(skills.publish, draft_id, changes)
     except ValueError as err:
         raise HTTPException(400, str(err))
     await offload(audit.record, request, user, "Published skill", saved["id"], saved["title"])
-    return {"skill": {"id": saved["id"], "title": saved["title"], "desc": saved["desc"], "version": saved["version"],
-                      "words": saved["words"].pattern, "text": saved["text"]}}
+    return {"skill": _skill_row(saved)}
 
 
 @router.delete("/skills/drafts/{draft_id}")
@@ -2791,7 +3344,9 @@ async def session_detail(ref: str, request: Request, after: int = 0, user: dict 
     if row is None:
         raise HTTPException(404, "No such session.")
     found = await offload(sessions.events, db, row["id"], after)
-    return {"session": _session_out(request, row), "events": found, "more": len(found) == 500}
+    # the runs that went on in it (Task 35A fix 15), with the first page of its events only
+    runs = await session_runs(db, row) if not after else None
+    return {"session": _session_out(request, row), "events": found, "more": len(found) == 500, "runs": runs}
 
 
 # ---------------------------------------------------------------- organizations: restoring a deleted one (Task 4)

@@ -37,7 +37,10 @@ export function PlaceGroup({
   limit,
   room,
   actions,
+  preview,
 }: {
+  /** the studio's page it shows on, to open in a new tab (Task 35A: each place says where it shows, with a Preview) */
+  preview?: string;
   place: PlaceInfo;
   items: AdminItem[];
   limit: number;
@@ -71,6 +74,11 @@ export function PlaceGroup({
       <div className={css('sm-head')}>
         <h2 id={heading}>{place.title}</h2>
         <span className={css('sm-count' + (full ? ' full' : ''))}>{`${items.length} of ${limit}`}</span>
+        {preview && (
+          <a className="btn small" href={preview} target="_blank" rel="noopener" aria-label={`Preview ${place.title}`}>
+            Preview
+          </a>
+        )}
         <button
           type="button"
           className="btn primary small"
@@ -95,6 +103,11 @@ export function PlaceGroup({
           }}
         />
       </div>
+      {place.shows && (
+        <p className="muted small" data-testid="place-shows">
+          {'Shows on: ' + place.shows}
+        </p>
+      )}
       {sending && (
         <div className={css('sm-sending')} role="status">
           <span>

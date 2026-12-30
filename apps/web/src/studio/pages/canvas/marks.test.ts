@@ -3,6 +3,7 @@ import {
   emptyMarks,
   fullness,
   mergeMarks,
+  putBackMarks,
   readMarks,
   sameMarks,
   sendable,
@@ -150,5 +151,17 @@ describe('what is sent', () => {
     });
     expect(Object.keys(sendable(marks).free).sort()).toEqual(['1', 'kit:9', 'stack:a']);
     expect(readMarks({ free: { '1': { x: 0, y: 0, after: 7 } } }).free['1'].after).toBe(7);
+  });
+});
+
+describe('marks kept in the browser put back (putBackMarks)', () => {
+  it("a text the copy deleted that the board changed since is kept, with the board's edit", () => {
+    const copyBase = M({}, { t: { text: 'a', at: 1 }, u: { text: 'u', at: 1 } });
+    const copyNow = M({}, { u: { text: 'u', at: 1 } }); // the copy deleted t (older)
+    const board = M({}, { t: { text: 'edited later', at: 5 }, u: { text: 'u', at: 1 } });
+    expect(putBackMarks(copyBase, board, copyNow).items).toEqual(board.items);
+    // the board didn't change it: the copy's deletion is put back
+    const untouched = M({}, { t: { text: 'a', at: 1 }, u: { text: 'u', at: 1 } });
+    expect(putBackMarks(copyBase, untouched, copyNow).items).toEqual({ u: { text: 'u', at: 1 } });
   });
 });

@@ -70,9 +70,12 @@ def test_workflow_info_gives_one_in_full_with_its_prompt_guide(monkeypatch, tmp_
     guides(monkeypatch, tmp_path)
     found = agent.workflow_info(OFFERS, " video/@seedance_2_5 ")
     offer, guide = found.split("\n\n", 1)
-    assert json.loads(offer) == OFFERS[0] and guide.startswith(agent.PROMPT_GUIDES)
+    # Task 39B: what only chooses a model ("about", "pick_when") is in "Workflows" already, not repeated here
+    lean = {k: v for k, v in OFFERS[0].items() if k not in agent.INFO_LEFT_OUT}
+    assert json.loads(offer) == lean and guide.startswith(agent.PROMPT_GUIDES)
     assert prompters.part(["video/@seedance_2_5"]) in guide
-    assert agent.workflow_info(OFFERS, "image/@nano_banana_pro") == json.dumps(OFFERS[1])   # no guide: the workflow alone
+    assert agent.workflow_info(OFFERS, "image/@nano_banana_pro") == json.dumps(
+        {k: v for k, v in OFFERS[1].items() if k not in agent.INFO_LEFT_OUT})   # no guide: the workflow alone
     missing = agent.workflow_info(OFFERS, "video/nope")
     assert missing.startswith("There is no workflow \"video/nope\"") and "image/@seedream_5" in missing
     assert "workflow_info" in agent.native_tools(agent.TOOLS)

@@ -3,7 +3,7 @@
 // what happened in the note at the bottom left.
 
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { uploadFile } from '@scene/shared/api/canvas';
 import { openViewer } from '../../../common/media/Viewer';
@@ -61,6 +61,9 @@ export function useCanvasActions({
     [navigate],
   );
 
+  // the items by id, made once for each list (not on every click that opens one)
+  const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+
   /** Put one take of a stack on top. It stays there until the user switches again or a new take comes. */
   const pickTake = useCallback(
     (stack: Stack, key: Key) => {
@@ -76,7 +79,6 @@ export function useCanvasActions({
   const open = useCallback(
     (item: Item) => {
       const stack = arranged?.spots.get(item.id)?.stack;
-      const byId = new Map(items.map((i) => [i.id, i]));
       const takes =
         arranged && stack && stack.members.length > 1
           ? {
@@ -84,7 +86,10 @@ export function useCanvasActions({
                 .reverse()
                 .map((id) => byId.get(id as number))
                 .filter((i): i is Item => !!i), // oldest first
-              chosen: stacked(arranged.layout, stack.key, stack.members)[0] as number,
+              chosen: stacked(arranged.layout, stack.key, stack.members, (key) => {
+                const found = byId.get(key as number);
+                return found?.approval === 'approved' ? Number(found.approval_at) || 0 : -1;
+              })[0] as number,
               choose: (take: Item) => pickTake(stack, take.id),
             }
           : null;
@@ -114,7 +119,7 @@ export function useCanvasActions({
             ],
       });
     },
-    [arranged, items, pickTake, rerun, reuseSeed],
+    [arranged, byId, pickTake, rerun, reuseSeed],
   );
 
   const download = useCallback((list: Item[]) => {

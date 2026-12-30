@@ -23,3 +23,21 @@
 .key-line code {
   font: 12px/18px var(--mono);
 }
+/* APIs & servers (Task 35A): one short card a provider, in a grid that folds to one column on a phone */
+.provider-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.provider-tile {
+  margin: 0;
+  min-width: 0;
+}
+.provider-tile h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+.provider-tile h2 a:hover {
+  text-decoration: underline;
+}

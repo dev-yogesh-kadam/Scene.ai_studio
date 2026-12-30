@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { ACCOUNTS } from './accounts';
+import { startOrg } from './db';
 import { project } from './seed';
 import { done, makeImage, signIn } from './signin';
 import { totp } from './totp';
@@ -142,7 +143,8 @@ test('the Guide marks the section in view', async ({ page }) => {
 test('Skills lists the recipes', async ({ page }) => {
   await signIn(page);
   await page.goto('/skills');
-  await expect(page.getByRole('heading', { name: 'Skills' })).toBeVisible();
+  // the page's own title (it also has "My skills" and "Studio skills" sections)
+  await expect(page.getByRole('heading', { name: 'Skills', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByText('Recipes the agent follows for a kind of work.')).toBeVisible();
 });
 
@@ -227,6 +229,7 @@ test("Home: the Screening Room's bar hands a film to the Scene Director in a new
     },
   });
   expect(up.ok(), await up.text()).toBe(true);
+  startOrg(ACCOUNTS.user.email); // Task 33: an upload doesn't count; a result made there does
   await page.goto('/home');
   const bar = page.getByRole('form', { name: 'Make a film' });
   await expect(bar).toBeVisible();
@@ -240,5 +243,5 @@ test("Home: the Screening Room's bar hands a film to the Scene Director in a new
   await page.getByRole('menuitemradio', { name: /^Ad/ }).click();
   await bar.getByRole('button', { name: 'Make it' }).click();
   await expect(page).toHaveURL(/\/project\/PRJ\w+$/);
-  await expect.poll(() => sent).toEqual(['A paper boat in a puddle\n\nKind: Ad. Use the /product-ad skill.']);
+  await expect.poll(() => sent).toEqual(['A paper boat in a puddle\n\nKind: Ad. Use the /ad-film skill.']);
 });

@@ -1,37 +1,55 @@
 id: callback-frames
 title: Craft Continuity Recall
-version: 3
-desc: Keeps returning characters, props and places consistent across clips
-description: Use when a multi-clip video needs things that return after several clips (a character, prop, or location) to look the same as when they were last seen, or the user asks for "callback frames". Keeps one labelled keyframe per generated shot and, before each new clip, picks only the keyframes that clip needs. Building block: works inside any workflow and for any video model, alone or alongside clip-relay or still-grid. Never triggers on its own: load only when the user or another skill explicitly calls for it.
+version: 6
+owner: Scene.ai Studio
+mark: SAI-CR-5J8Q
 craft: true
-words: \b(continuity|smart referenc\w*|keep (her|him|them|it) the same|looks? different (now|again)|consistent (across|between)|same (face|outfit|place) (as|in) (before|shot))\b
+stage: 8 Generate
+desc: Remembers what the film already showed, and gives each new clip only the stills it needs
+description: Use when a film of many clips has people, props or places that come back after several clips and must look as they did when last seen (torn clothing, a lit room, a prop's state), on any video model, alone or beside Chain or Board, or the user asks for "smart referencing". Keeps one labelled still for every shot made and picks a few for each new clip.
+uses: ffmpeg-recipes
 ---
-# Continuity Recall
+# Craft Continuity Recall
+Scene.ai Studio · craft skill · SAI-CR-5J8Q
 
-A memory of what the video has already shown. Every generated shot leaves one labelled keyframe behind. Before the next clip, pick the few that help it most, rather than passing only the last frame or everything.
+A memory of what has been on screen. Each shot that is made leaves one labelled still. Before the next clip, choose the few stills that help it most. Do not pass only the last frame, and do not pass everything.
 
-**Studio:** `video_audio_analysis` with `detect_shots` is film shots {"video", "save_to"}; `extract_key_frames` and step 3's caption strip are film keyframes {"video", "shots", "pick": "middle", "labels", "save_to": "/continuity/recall/keyframes/c<n>"}, which keeps each frame and a copy with its label in a strip below it (keyframe_captioned); the grid is film board {"stills": [{"image": each pick's keyframe_captioned item}], "panels": 6, "numbered": true}. The grid goes in the video model's numbered reference pictures, after the anchor and the sheets (its last @Image). Who someone is comes from NeuralCore (/cast, and a look of its own when they changed).
+Who a person is always comes from their sheet in NeuralCore. The stills only show how things looked on screen.
 
-## Saving keyframes
-After each kept clip (never a discarded take):
-1. Split it at its cuts (`video_audio_analysis` with `detect_shots: true`), then take one clear frame per shot with `extract_key_frames`: the one that shows its subjects best.
-2. Write a short label covering what's in it, with no clip or shot numbers:
-   `Maya and Ravi, kitchen, wide from the door, evening, Maya's sleeve torn`
-3. With `ffmpeg_job` (see **ffmpeg-recipes**), add a small caption strip BELOW the frame and write the label there. Never write it on the picture itself.
-4. Save it in the keyframe library at `/continuity/recall/keyframes/<k>`: image, label, clip, shot, so it survives a resume.
+## Needs
+- The clip to make: `/s2v/clips/<n>` and its number n.
+- The stills saved so far: `/continuity/recall/keyframes`.
+- After a clip is kept: its video, `/s2v/clips/<n>/video`.
 
-## Picking for the next clip
-1. List what the clip needs: who appears, where, which props, in what state, and from what angle.
-2. For each need, read the labels and pick the best match. Match the subject first, then the state and angle, then prefer the most recent.
-3. Pick only keyframes that add something the character sheets and location plate don't: how a place was lit and framed, or a costume or prop that changed on screen.
-4. Keep it lean: one pick per need, 6 at most per clip.
+## Steps
 
-## Build the reference grid
-1. Order the picks by when the next clip uses them: the first shot's needs first.
-2. With `ffmpeg_job`, tile them, captions included, into ONE grid image that reads left to right, top to bottom, and number each panel in that order. Lay it out by the stills' shape so the whole grid stays between 0.4 and 2.5 times as wide as tall (video models reject other shapes): 16:9 stills in 2 columns × 3 rows, 9:16 stills in 3 columns × 2 rows, 1:1 either way.
-3. Save it at `/continuity/clips/<n>` (n: the clip number the inputs give): `grid`, and `panel_lines`, one line per panel saying what to take from it. Call it "this grid", never by an @Image tag; the prompter adds its own. For example:
-   `This grid holds numbered reference panels in shot order, read left to right, top to bottom. Panel 1 is the kitchen as seen earlier; use only its layout and lighting for shot 1. Panel 2 is Maya's torn sleeve; keep it in shots 2–3. Render none of the grid's numbers, captions, or panel edges.`
+### 1. After each kept clip, save its stills
+Only from a clip the user kept.
+1. Find its cuts: `film` op `shots` `{"video", "save_to"}`.
+2. Write one short label for each shot: who, where, the view, the time, and any state that matters. No clip or shot numbers. Example: `Asha and Kabir, terrace, wide from the stair door, dusk, Asha's dupatta torn at the hem`.
+3. Take one clear still for each shot, with its label in a strip under the picture, never on the picture: `film` op `keyframes` `{"video", "shots", "pick": "middle", "labels", "save_to": "/continuity/recall/keyframes/c<n>"}`. It keeps each still and a labelled copy.
+4. Each entry holds: image, label, clip, shot. It is in state, so it survives a break or a compaction.
 
-Identity still comes from the character sheets and location plate; the grid shows how things looked on screen.
+A change that shows on screen and will come back (torn clothing, a bandage) also gets its own look entry in NeuralCore the first time ("Asha - torn dupatta", `book_save`).
 
-**Studio:** a change that shows on screen and recurs gets a look entry of its own the first time ("Maya - torn sleeve", book_save). When a review says someone looks different, retake with their NeuralCore entry (or look) as the reference and the label's words in the prompt; after two failures, offer to make a new character sheet instead.
+### 2. Before a clip, choose its stills
+1. List what the clip needs: who appears, where, which props, in which state, from which side.
+2. For each need, read the labels and take the best match: the right subject first, then state and view, then the most recent.
+3. Take a still only when it adds something the sheets do not have: how a place was lit and framed, or clothing or a prop that changed on screen.
+4. One still per need. Six at most for a clip.
+
+### 3. Build the clip's reference grid
+1. Order the chosen stills by when the clip uses them.
+2. `film` op `board`: `{"stills": [{"image": <each labelled copy>}], "panels": 6, "numbered": true}`. It lays them left to right, top to bottom, numbers them and keeps the shape video models accept.
+3. Save at `/continuity/clips/<n>`: `grid`, and `panel_lines`: one line for each panel that says what to take from it. Write "this grid", never an @Image tag; the prompter adds the tag. Example: "This grid holds numbered reference panels in shot order, left to right, top to bottom. Panel 1 is the terrace as seen before: take only its layout and light for shot 1. Panel 2 is Asha's torn dupatta: keep it in shots 2 and 3. Show none of the grid's numbers, labels or panel edges."
+
+The grid goes into the model's numbered reference pictures after the anchor and the sheets, as its last @Image.
+
+### 4. If someone looks different
+When a review says a person does not match, retake with their NeuralCore entry (or look entry) as the reference and the label's words in the prompt. After two failed retakes, offer to make a new character sheet.
+
+## Saves
+`/continuity/recall/keyframes/<k>`: image, label, clip, shot. `/continuity/clips/<n>`: grid, panel_lines.
+
+## Next
+The prompter for this clip.

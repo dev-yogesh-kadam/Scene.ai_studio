@@ -88,6 +88,9 @@ def shown(state, user):
     admin's read-only view of someone's studio. The studio's public address goes with it, for the links they copy
     ("" = the address their browser opened it at)."""
     user = dict(user, public_url=state.settings.public_url.strip().rstrip("/"))
+    # The idle sign-out (Task 36) the page keeps a timer for: none in an admin's read-only view (its own hour).
+    idle = 0 if user.get("viewing") else max(state.settings.idle_minutes, 0)
+    user.update(idle_minutes=idle, idle_left=user.get("idle_left", idle * 60) if idle else 0)
     if user["role"] == "admin" and not user.get("viewing") and state.settings.console_port:
         return dict(user, console={"url": state.settings.console_url, "port": state.settings.console_port})
     return user
@@ -99,10 +102,11 @@ def new_session(request, user_id, console=False, view_as=None):
     token = new_token()
     lifetime = VIEW_SECONDS if view_as else state.settings.console_hours * 3600 if console else state.settings.session_days * 86400
     state.db.run("DELETE FROM sessions WHERE expires < ?", (time.time(),))
-    state.db.run("INSERT INTO sessions (token_hash, user_id, created, expires, console, ip, agent, seen, view_as) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                 (token_hash(token), user_id, time.time(), time.time() + lifetime, int(console), client_address(request),
-                  request.headers.get("user-agent", "")[:200], time.time(), view_as))
+    now = time.time()   # signing in is a person at the keyboard: `active` starts here (deps.session_user)
+    state.db.run("INSERT INTO sessions (token_hash, user_id, created, expires, console, ip, agent, seen, view_as, active) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (token_hash(token), user_id, now, now + lifetime, int(console), client_address(request),
+                  request.headers.get("user-agent", "")[:200], now, view_as, now))
     return token, lifetime
 
 
@@ -264,6 +268,18 @@ async def logout(request: Request, response: Response):
         await request.app.state.db.arun("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
     response.delete_cookie(COOKIE)
     return {"ok": True}
+
+
+@router.post("/active", dependencies=[limited("active", 120, 600)])
+async def activity(request: Request, user: dict = Depends(current_user)):
+    """A person is at the keyboard (Task 36): the page sends this at most once every few minutes while someone moves
+    the mouse, types, scrolls or touches a Studio tab, and when they choose Stay signed in. The only thing that writes
+    `sessions.active`, which every request compares (deps.session_user); a ping after the idle limit is already a 401
+    there, so it can't bring a session back."""
+    idle = request.app.state.settings.idle_minutes
+    await request.app.state.db.arun("UPDATE sessions SET active = ? WHERE token_hash = ? AND console = 0 AND view_as IS NULL",
+                                    (time.time(), token_hash(request.cookies.get(COOKIE))))
+    return {"ok": True, "idle_minutes": max(idle, 0), "idle_left": max(idle, 0) * 60}
 
 
 def credit_notice(db, user):

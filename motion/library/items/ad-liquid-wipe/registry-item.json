@@ -1,0 +1,25 @@
+{
+  "name": "ad-liquid-wipe",
+  "type": "hyperframes:component",
+  "title": "Liquid Wipe",
+  "description": "Transition: the to shot is revealed behind a wavy liquid edge that rises or crosses the frame, its waves changing as it moves, with a lip of accent colour just ahead, ending on the to shot held still. Slots: from, to (each a shot or a picture).",
+  "tags": ["ad", "transition", "wipe", "liquid", "wave", "pour", "slots"],
+  "duration": 2.5,
+  "license": "The studio's own (Task 61).",
+  "families": ["transition"],
+  "fits": ["any"],
+  "needs": ["a video plate"],
+  "seconds": [1, 4],
+  "shapes": ["16:9", "9:16", "1:1"],
+  "variables": [
+    {"id": "direction", "type": "enum", "label": "Which way the liquid moves", "default": "up", "options": ["up", "left", "right"]},
+    {"id": "accent", "type": "color", "label": "Colour of the lip", "default": "#f4efe4"},
+    {"id": "lip", "type": "boolean", "label": "Lip of colour ahead of the edge", "default": true},
+    {"id": "waves", "type": "number", "label": "Waves across the edge (2 to 6)", "default": 3, "min": 2, "max": 6},
+    {"id": "at", "type": "number", "label": "When the wipe starts (s)", "default": 0.3, "min": 0, "max": 3},
+    {"id": "seconds", "type": "number", "label": "How long the wipe takes (s)", "default": 1.2, "min": 0.5, "max": 2.5}
+  ],
+  "files": [
+    {"path": "ad-liquid-wipe.html", "target": "compositions/ad/ad-liquid-wipe.html", "type": "hyperframes:composition"}
+  ]
+}
