@@ -520,6 +520,35 @@ def test_fonts_are_local_and_a_google_link_to_them_becomes_the_copy_here(tmp_pat
 
 
 @needs_fonts
+def test_an_items_font_choices_are_staged_only_when_its_values_pick_one(tmp_path):
+    # F4: a family named only in <style data-font-options> is staged when a host's data-variable-values names it, its
+    # other choices left in comments (HyperFrames' check reads no family there), and a later stage can still pick one
+    project = tmp_path / "p"
+    (project / "compositions").mkdir(parents=True)
+    mount = '<div data-composition-src="compositions/item.html"{}></div>'
+    (project / "index.html").write_text("<html><head></head><body>{}</body></html>".format(mount.format("")), encoding="utf-8")
+    (project / "compositions" / "item.html").write_text(
+        '<template><style>.f1{font-family:"Montserrat",sans-serif}</style>\n<style data-font-options>\n'
+        '  .f2 { font-family: "Inter", sans-serif; }\n  .f3 { font-family: "Syne", sans-serif; }\n</style><p>x</p></template>',
+        encoding="utf-8")
+    assert fonts.stage(project) == []
+    index = (project / "index.html").read_text(encoding="utf-8")
+    item = (project / "compositions" / "item.html").read_text(encoding="utf-8")
+    assert 'font-family:"Montserrat"' in index and 'font-family:"Inter"' not in index and 'font-family:"Syne"' not in index
+    assert sorted(p.name for p in (project / "lib" / "fonts").iterdir()) == ["montserrat@6.0.0"]
+    assert '/* .f2 { font-family: "Inter", sans-serif; } */' in item and '/* .f3 { font-family: "Syne", sans-serif; } */' in item
+    # the values come later (a template row's, film_templates.apply): staged again, the choice comes out of its comment
+    (project / "index.html").write_text(index.replace(mount.format(""), mount.format(" data-variable-values='{\"font\":\"syne\"}'")),
+                                        encoding="utf-8")
+    assert fonts.stage(project) == []
+    index = (project / "index.html").read_text(encoding="utf-8")
+    item = (project / "compositions" / "item.html").read_text(encoding="utf-8")
+    assert 'font-family:"Syne"' in index and 'font-family:"Inter"' not in index
+    assert "\n.f3 { font-family: \"Syne\", sans-serif; }\n" in item and '/* .f2 { font-family: "Inter", sans-serif; } */' in item
+    assert fonts.stage(project) == [] and (project / "compositions" / "item.html").read_text(encoding="utf-8") == item   # again: the same
+
+
+@needs_fonts
 def test_a_font_that_isnt_here_is_refused_and_nothing_reaches_a_font_site(tmp_path):
     with pytest.raises(motion.MotionError, match="Pacifico is not on this studio"):
         motion.check_page(page(more='<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pacifico">'), 320, 180, 1,

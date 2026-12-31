@@ -13,6 +13,7 @@ HyperFrames step runs with its downloads sent to a dead proxy).
 """
 
 import html
+import json
 import re
 import shutil
 from pathlib import Path
@@ -224,20 +225,89 @@ def css_for(families, prefix="lib/fonts"):
     return "\n".join(rules), files
 
 
+OPTIONS_OPEN = re.compile(r"<style\b[^<>]*\bdata-font-options\b[^<>]*>", re.IGNORECASE)
+VARIABLE_VALUES = re.compile(r"""\bdata-variable-values\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+
+
+OPTION_RULE = re.compile(r"[^{}]+\{[^{}]*\}")
+
+
+def _option_blocks(text, keep=None):
+    """(text without its <style data-font-options> blocks, [what those blocks hold], text with each block's rules
+    commented out but those whose families are all in `keep`), found in linear time. A rule is kept in a comment, not
+    taken out, so a later stage (a template row's values put in after it) can still find it; HyperFrames' check reads
+    no family in a comment, so an unstaged choice is not an error there."""
+    low, at, kept, options, rewritten = text.lower(), 0, [], [], []
+    while True:
+        opened = OPTIONS_OPEN.search(text, at)
+        closed = low.find("</style", opened.end()) if opened else -1
+        if closed < 0:
+            kept.append(text[at:])
+            rewritten.append(text[at:])
+            return "".join(kept), options, "".join(rewritten)
+        block = text[opened.end():closed]
+        options.append(block)
+        if keep is not None:
+            rules = [r.strip() for r in OPTION_RULE.findall(block.replace("/*", " ").replace("*/", " "))]
+            block = "\n" + "\n".join(r if all(n.lower() in keep for n in named_in(r)) else "/* {} */".format(r)
+                                     for r in rules) + "\n"
+        ends = low.find(">", closed)
+        ends = len(text) if ends < 0 else ends + 1
+        kept.append(text[at:opened.start()])
+        rewritten.append(text[at:opened.end()] + block + text[closed:ends])
+        at = ends
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value.strip().lower()
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def chosen_values(texts):
+    """Every string value given to the project's mounted items (their hosts' data-variable-values, where a template
+    row's values go too: film_templates.apply), in lower case."""
+    found = set()
+    for text in texts:
+        for m in VARIABLE_VALUES.finditer(text):
+            try:
+                found.update(_strings(json.loads(html.unescape(m.group(1) if m.group(1) is not None else m.group(2)))))
+            except ValueError:
+                continue
+    return found
+
+
 def stage(project, words=None):
     """Put the local fonts a staged project names in it (lib/fonts/ and @font-face rules first in index.html's head)
     and take out the Google Fonts links and @imports whose families are all here. Returns the families named that
-    aren't here ([] when every one is). Safe to run again."""
+    aren't here ([] when every one is). Safe to run again.
+    A family named only in a <style data-font-options> block (an item's font choices, each a class its script picks
+    from a variable) is staged only when a value given to the project's items names it: HyperFrames puts every staged
+    face in the page as a data URI, and six families of faces made one 4 s logo item render ~10 s longer (F4)."""
     project = Path(project)
     pages = [p for p in project.rglob("*") if p.is_file() and p.suffix.lower() in (".html", ".css")
              and p.relative_to(project).parts[0] != "lib"]
     texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in pages}
-    named = list(dict.fromkeys(n for text in [words or "", *texts.values()] for n in named_in(text)))
+    plain, options = [], []
+    for text in texts.values():
+        kept, held, _ = _option_blocks(text)
+        plain.append(kept)
+        options += held
+    named = list(dict.fromkeys(n for text in [words or "", *plain] for n in named_in(text)))
+    if options:
+        given = chosen_values(texts.values())
+        named += [n for n in dict.fromkeys(n for block in options for n in named_in(block))
+                  if n.lower() in given and n not in named]
     local = [n for n in named if n.lower() in FAMILY_OF and package_dir(*FAMILY_OF[n.lower()][1:]).is_dir()]
     missing = [n for n in named if n not in local]
     covered = {n.lower() for n in local}
     for page, text in texts.items():   # a Google link (or @import) whose families are all here: the local faces stand in
-        changed = without_hints(text)
+        changed = without_hints(_option_blocks(text, covered)[2] if options else text)
         changed = GOOGLE_LINK.sub(lambda m: "" if _all_here(m.group(1), covered) else m.group(0), changed)
         changed = GOOGLE_IMPORT.sub(lambda m: "" if _all_here(_url(m), covered) else m.group(0), changed)
         if changed != text:

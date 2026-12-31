@@ -10,11 +10,16 @@ import { api } from '../common/api';
 import { promptOf, withPrompt } from '../common/landing/words';
 import { tabTitle } from '../common/format';
 import { AuthPage } from './pages/auth/AuthPage';
-import { LandingPage, SignInBelow } from './pages/landing/LandingPage';
 import { LANDING } from './pages';
 import { here } from './place';
 import { isVideoPage, returnAddress } from './links';
 import { awayOf } from './idle';
+
+// The landing (also under the sign-in form) is fetched as this page comes up, beside the studio's answer to whether new
+// accounts are open, and drawn once both are here: a signed-in user's first load doesn't carry it.
+const landingPage = () => import('./pages/landing/LandingPage');
+const LandingPage = lazy(() => landingPage().then((found) => ({ default: found.LandingPage })));
+const SignInBelow = lazy(() => landingPage().then((found) => ({ default: found.SignInBelow })));
 
 const JoinSignedOut = lazy(() => import('./pages/join/JoinPage').then((found) => ({ default: found.JoinSignedOut })));
 
@@ -29,6 +34,7 @@ export function SignedOut({ onSignedIn }: { onSignedIn: (user: Me) => void }) {
   });
   useEffect(() => {
     tabTitle();
+    void landingPage().catch(() => {}); // not loaded: the page drawing it says so (main.tsx loads the new build)
   }, []);
 
   // Signing in lands on Home (Task 25); a prompt typed on the landing page waits there, in the prompt box.
@@ -83,24 +89,32 @@ export function SignedOut({ onSignedIn }: { onSignedIn: (user: Me) => void }) {
   }
   // A link an admin sent with the invite code (?invite=) opens Create account, the code filled in.
   const register = (at === '/signup' || new URLSearchParams(location.search).has('invite')) && shown.signup_open;
-  if (at === '/' && !register) return <LandingPage signupOpen={shown.signup_open} />;
+  if (at === '/' && !register)
+    return (
+      <Suspense fallback={null}>
+        <LandingPage signupOpen={shown.signup_open} />
+      </Suspense>
+    );
+  // the whole page at once, the landing's parts under the form included
   return (
-    <AuthPage
-      key={register ? 'register' : 'login'}
-      info={shown}
-      start={register ? 'register' : 'login'}
-      onSignedIn={signedIn}
-      below={(openForm) => (
-        <SignInBelow
-          signupOpen={shown.signup_open}
-          open={openForm}
-          // A prompt picked further down waits for after signing in (it fills Home's prompt box); the form comes up to get there.
-          pick={(text) => {
-            void navigate(withPrompt(location.pathname, text), { replace: true });
-            openForm(shown.signup_open ? 'register' : 'login');
-          }}
-        />
-      )}
-    />
+    <Suspense fallback={null}>
+      <AuthPage
+        key={register ? 'register' : 'login'}
+        info={shown}
+        start={register ? 'register' : 'login'}
+        onSignedIn={signedIn}
+        below={(openForm) => (
+          <SignInBelow
+            signupOpen={shown.signup_open}
+            open={openForm}
+            // A prompt picked further down waits for after signing in (it fills Home's prompt box); the form comes up to get there.
+            pick={(text) => {
+              void navigate(withPrompt(location.pathname, text), { replace: true });
+              openForm(shown.signup_open ? 'register' : 'login');
+            }}
+          />
+        )}
+      />
+    </Suspense>
   );
 }

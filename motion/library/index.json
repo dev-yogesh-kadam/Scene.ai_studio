@@ -310,12 +310,12 @@
    ]
   },
   "ad-mark-draw": {
-   "check_seconds": 13.4,
-   "cost": 10.2,
+   "check_seconds": 4.6,
+   "cost": 6.2,
    "families": [
     "logo"
    ],
-   "files": "1bb0032e82bcd993",
+   "files": "1c60713bea5a55f8",
    "fits": [
     "any"
    ],
@@ -326,8 +326,8 @@
     "words",
     "a video plate"
    ],
-   "render_per_second": 10.2,
-   "render_seconds": 29.7,
+   "render_per_second": 6.2,
+   "render_seconds": 20.4,
    "seconds": [
     2.5,
     8
@@ -342,8 +342,8 @@
     "1:1"
    ],
    "size": "1920x1080",
-   "status": "slow",
-   "tested": "83 s",
+   "status": "works",
+   "tested": "62 s",
    "warnings": [
     "compositions/ad/ad-mark-draw.html at 0.222 s: (library item) Text is hidden beneath an opaque element. (Give the text its own zone, raise its stacking order above the covering element, or mark intenti",
     "compositions/ad/ad-mark-draw.html at 0.222 s: Element extends outside a clipping layout container. (Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overfl",

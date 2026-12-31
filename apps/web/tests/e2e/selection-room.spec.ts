@@ -274,6 +274,10 @@ test('the info panel of a copy of item 913 says exactly the true facts', async (
   const viewer = page.getByRole('dialog', { name: 'Viewer' });
   await expect(viewer).toBeVisible();
   const facts = viewer.locator('dl').first();
+  // the canvas lists its items light (Task 46B): the viewer shows the light facts at once and the whole item's when
+  // GET /api/library/{id} has come (wholeItem.ts); the facts are read once it has, and it must come
+  await expect(viewer.getByTestId('viewer-prompt-loading')).toHaveCount(0, { timeout: 15_000 });
+  await expect(viewer.getByTestId('viewer-details-failed')).toHaveCount(0);
   const labels = await facts.locator('dt').allInnerTexts();
   const values = await facts.locator('dd').allInnerTexts();
   const rows = Object.fromEntries(labels.map((label, i) => [label.trim(), values[i].trim()]));

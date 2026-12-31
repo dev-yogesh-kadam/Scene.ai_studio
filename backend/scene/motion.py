@@ -1034,6 +1034,8 @@ async def render_project(source, target, fps=30, fmt="mp4", media_files=None, fr
             # off the event loop: copying the media and items, and checking each 3D model again (glb.check_file)
             approved = await asyncio.to_thread(_stage, project, media_files, any_item=any_item, brand=brand)
             variables = prepare(project, Path(tmp)) if prepare else None
+            if prepare:   # a row's values may pick an item's font (fonts.stage: a <style data-font-options> family)
+                await asyncio.to_thread(fonts.stage, project)
             width, height, seconds = await asyncio.to_thread(check_project, project)   # never on the event loop
             ducked = await sound.apply_ducks(project)   # data-duck-under: the bed's volume lane, from the voice's own file
             for page in project.rglob("*.html"):   # checked: now sealed, for Chrome
