@@ -10,6 +10,8 @@
 // credits but not organizations (Support, Finance) sees the tiles and the Credit log only, as it saw Credits before.
 // On an organization's page, People and Who used what are one People list (a person opens their page, on their use
 // here), and its credit log has the date filter.
+// 31 Dec: Join, for the admin emails of org_join_emails only (admin_join.py): join the organization, and any of its
+// projects, as a listed member, and leave again. Everyone else never sees the card (the server says allowed: false).
 
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -541,6 +543,7 @@ function OrgPage({ ref_ }: { ref_: string }) {
           />
         </div>
       </div>
+      <JoinCard org={{ ref: o.ref, name: o.name }} after={after} />
       <OrgModels key={o.model_source} org={{ ref: o.ref, name: o.name, model_source: o.model_source }} />
       <div className={css('card')} data-testid="org-people">
         <div className={css('card-head')}>
@@ -570,6 +573,119 @@ function OrgPage({ ref_ }: { ref_: string }) {
           }}
         />
       )}
+    </div>
+  );
+}
+
+type JoinState = { allowed: boolean; role?: string | null; projects?: { id: number; name: string; role: string | null }[] };
+const PROJECT_ROLE: Record<string, string> = { manager: 'Manager', creator: 'Creator', viewer: 'Viewer' };
+
+/** Join (31 Dec): the signed-in admin joins this organization and its projects as a listed member, or leaves. Only for
+ *  the emails in org_join_emails: for anyone else the card is not there. */
+export function JoinCard({ org, after }: { org: { ref: string; name: string }; after: () => void }) {
+  const client = useQueryClient();
+  const key = ['console', 'organization', org.ref, 'join'];
+  const query = useQuery({ queryKey: key, queryFn: () => api<JoinState>(`/api/admin/organizations/${org.ref}/join`) });
+  const [picked, setPicked] = useState<string | null>(null);
+  const [projectRole, setProjectRole] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState(false);
+  if (!query.data?.allowed) return null;
+  const mine = query.data.role ?? null;
+  // the role chosen here, else the one they have, else Manager
+  const role = picked ?? (mine && mine !== 'owner' ? mine : 'manager');
+  const send = (path: string, json?: object) => {
+    setBusy(true);
+    void api<JoinState>(`/api/admin/organizations/${org.ref}${path}`, { method: 'POST', json: json ?? {} })
+      .then((next) => {
+        client.setQueryData(key, next);
+        after();
+      }, failed)
+      .finally(() => setBusy(false));
+  };
+  const projects = query.data.projects ?? [];
+  return (
+    <div className={css('card')} data-testid="org-join">
+      <div className={css('card-head')}>
+        <h2>Join</h2>
+        <span className="muted small">
+          {mine
+            ? `You're in ${org.name} as ${ROLE[mine] || mine}: its people see you in its team.`
+            : `Join ${org.name} as a member: it shows in your Studio, and its people see you in its team.`}
+        </span>
+      </div>
+      <div className="row">
+        {mine !== 'owner' && (
+          <>
+            <select
+              className={css('filter')}
+              aria-label="Your role in the organization"
+              value={role}
+              onChange={(e) => setPicked(e.target.value)}
+            >
+              <option value="manager">Manager</option>
+              <option value="member">Creator</option>
+              <option value="viewer">Viewer</option>
+            </select>
+            <button className="btn small primary" disabled={busy || mine === role} onClick={() => send('/join', { role })}>
+              {mine ? 'Change role' : 'Join organization'}
+            </button>
+          </>
+        )}
+        {mine && mine !== 'owner' && (
+          <button
+            className="btn small quiet danger"
+            disabled={busy}
+            onClick={() =>
+              void sure(`Leave ${org.name}? You leave its projects too. Your work there stays.`).then((yes) => {
+                if (yes) send('/leave');
+              })
+            }
+          >
+            Leave
+          </button>
+        )}
+      </div>
+      <Table
+        head={['Project', 'You', '']}
+        rows={projects.map((p) => {
+          const pick = projectRole[p.id] ?? p.role ?? 'creator';
+          return [
+            p.name,
+            p.role ? PROJECT_ROLE[p.role] || p.role : <span className="muted">Not in it</span>,
+            mine ? (
+              <span key="a" className="row" onClick={(e) => e.stopPropagation()}>
+                <select
+                  className={css('filter')}
+                  aria-label={`Your role in ${p.name}`}
+                  value={pick}
+                  onChange={(e) => setProjectRole((was) => ({ ...was, [p.id]: e.target.value }))}
+                >
+                  <option value="manager">Manager</option>
+                  <option value="creator">Creator</option>
+                  <option value="viewer">Viewer</option>
+                </select>
+                <button
+                  className="btn small"
+                  disabled={busy || pick === p.role}
+                  onClick={() => send(`/projects/${p.id}/join`, { role: pick })}
+                >
+                  {p.role ? 'Change' : 'Join'}
+                </button>
+                {p.role && (
+                  <button className="btn small quiet" disabled={busy} onClick={() => send(`/projects/${p.id}/leave`)}>
+                    Leave
+                  </button>
+                )}
+              </span>
+            ) : (
+              <span key="a" className="muted small">
+                Join the organization first
+              </span>
+            ),
+          ];
+        })}
+        empty="No projects yet."
+      />
     </div>
   );
 }

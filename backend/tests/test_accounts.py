@@ -177,65 +177,31 @@ def model_seen(monkeypatch, client):
     return seen
 
 
-def test_a_member_never_gets_a_subscription_not_even_by_sending_its_id(client, monkeypatch):
+def test_studio_uses_one_isolated_login_for_every_signed_in_user(client, monkeypatch, tmp_path):
     main, anthropic = accounts_in(client)
-    db = client.app.state.db
-    owner = register(client)   # the first account: an admin
-    db.run("UPDATE provider_keys SET owner_id = ? WHERE id = ?", (owner["id"], main["id"]))
-    client.cookies.clear()
-    register(client, email="member@example.com", name="Mo")
+    state = client.app.state
+    owner = register(client)
+    state.db.run("UPDATE provider_keys SET owner_id = ? WHERE id = ?", (owner["id"], main["id"]))
+    key = registry.add_key(state.db, anthropic["id"], "sk-ant-team-key-0001", "Team key", status="ok")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "vscode"))
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "editor-token")
     seen = model_seen(monkeypatch, client)
-    # nothing set up for a member: told so, in the stream, and nothing reaches the model as the subscription
-    shown = client.get("/api/agent/account", params={"run": "tab1", "project_id": quick_id(client)}).json()
-    assert shown == {"account": None, "accounts": [], "default": None}
-    picked = client.post("/api/agent/plan", json={"instruction": "hi", "run": "tab1", "account": main["id"]})
-    assert picked.status_code == 403 and "serves only" in picked.json()["detail"]
-    assert client.put("/api/agent/account/default", json={"account": main["id"]}).status_code == 403
-    assert claude.may_run(claude_accounts.by_id(db, client.app.state.settings, main["id"]), {"id": 999, "role": "member"}) is False
-    # with an API key, the member's chat runs on it, never the owner's subscription
-    key_id = registry.add_key(db, anthropic["id"], "sk-ant-team-key-0001", "Team key", status="ok")
-    assert client.post("/api/agent/plan", json={"instruction": "hi", "run": "tab1"}).json()["reply"] == "Hi."
-    assert seen[-1]["id"] == key_id and seen[-1]["kind"] == claude.KEY
-    assert client.get("/api/agent/account", params={"run": "tab1", "project_id": quick_id(client)}).json()["accounts"] == []   # no choice: no names
+    state.settings.signups_per_day = 0
+    for i in range(6):
+        if i:
+            client.cookies.clear()
+            register(client, email=f"member{i}@example.com", name=f"Tester {i}")
+        shown = client.get("/api/agent/account", params={"run": "tab1", "project_id": quick_id(client)}).json()
+        assert shown == {"account": None, "accounts": [], "default": None}
+        assert client.post("/api/agent/plan", json={"instruction": "hi", "run": "tab1"}).json()["reply"] == "Hi."
+        assert seen[-1]["id"] == main["id"] and seen[-1]["kind"] == claude.SUBSCRIPTION
+        assert seen[-1]["config_dir"] == str(claude_accounts.studio_folder(state.settings))
+        env = claude_connection._quiet_environment(seen[-1]["config_dir"])
+        assert env["CLAUDE_CONFIG_DIR"] != str(tmp_path / "vscode") and "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    assert not claude.may_run(seen[-1], None)
+    assert client.post("/api/agent/plan", json={"instruction":"hi", "account":key, "run":"tab1"}).status_code == 403
+    assert client.put("/api/agent/account/default", json={"account":main["id"]}).status_code == 410
 
-
-def test_nothing_set_up_says_so(client):
-    with pytest.raises(claude.Failed, match="isn't set up for your account yet. Ask an admin."):
-        asyncio.run(claude.guarded(claude_accounts.for_work(client.app.state.db, client.app.state.settings, {"id": 2, "role": "member"})))
-
-
-# ---------------------------------------------------------------- a chat keeps its account
-
-def test_a_chat_stays_on_its_account_across_a_restart_and_moves_only_when_picked(client, monkeypatch):
-    from scene.main import create_app
-    from fastapi.testclient import TestClient
-    main, anthropic = accounts_in(client)
-    db = client.app.state.db
-    owner = register(client)   # the first account: an admin
-    db.run("UPDATE provider_keys SET owner_id = ? WHERE id = ?", (owner["id"], main["id"]))
-    key_id = registry.add_key(db, anthropic["id"], "sk-ant-team-key-0001", "Team key", status="ok", priority=5)
-    seen = model_seen(monkeypatch, client)
-    # the owner's new chat takes their own subscription
-    assert client.post("/api/agent/plan", json={"instruction": "hi", "run": "tab1"}).json()["account"]["id"] == main["id"]
-    shown = client.get("/api/agent/account", params={"run": "tab1", "project_id": quick_id(client)}).json()
-    assert shown["account"]["label"] == "Main account" and {a["id"] for a in shown["accounts"]} == {main["id"], key_id}
-    # their default changes: the chat stays where it is, a new chat takes the new default
-    assert client.put("/api/agent/account/default", json={"account": key_id}).json() == {"default": key_id}
-    client.post("/api/agent/plan", json={"instruction": "again", "run": "tab1"})
-    assert seen[-1]["id"] == main["id"]
-    client.post("/api/agent/plan", json={"instruction": "hi", "run": "tab2"})
-    assert seen[-1]["id"] == key_id
-    # a restart: the chat still runs on its account (kept in its thread, in the database)
-    with TestClient(create_app(client.app.state.settings)) as again:
-        again.cookies.update(client.cookies)
-        assert again.get("/api/agent/account", params={"run": "tab1", "project_id": quick_id(client)}).json()["account"]["id"] == main["id"]
-    # picked by hand: the same folder (the key and the first account share Claude Code's own) goes on in its session
-    planned = client.post("/api/agent/plan", json={"instruction": "on the key", "run": "tab1", "account": key_id}).json()
-    assert seen[-1]["id"] == key_id and planned["account"]["id"] == key_id
-    assert any("now runs on Team key" in str(a.get("text")) for a in planned["activity"])
-    with db.transaction():
-        row = db.one("SELECT account_id FROM claude_sessions WHERE run = 'tab1'")
-    assert row["account_id"] == key_id
 
 
 def test_another_folder_starts_a_new_session_carrying_the_whole_conversation():
@@ -246,7 +212,7 @@ def test_another_folder_starts_a_new_session_carrying_the_whole_conversation():
     assert thread["id"] is None and thread["new_folder"] and thread["folder"] == "C:/x/3"
 
 
-def test_the_first_accounts_old_sessions_still_resume(client):
+def test_legacy_chat_does_not_resume_in_the_editor_folder(client):
     """A thread kept before there were accounts (no "account" in it) goes on with the first account, in its session."""
     main, _ = accounts_in(client)
     admin = register(client)   # the first account: an admin
@@ -261,8 +227,7 @@ def test_the_first_accounts_old_sessions_still_resume(client):
         thread = agent_threads._thread(state, user, 0, {"run": "tab1", "history": [{"reply": "x"}]}, "claude/sonnet", "SYSTEM")
     finally:
         claude.ACCOUNT.set(None)
-    assert thread["id"] == "s-from-before" and thread["account"] == main["id"] and not thread.get("new_folder")
-
+    assert thread["id"] is None and thread["account"] == main["id"] and thread.get("new_folder")
 
 # ---------------------------------------------------------------- signing in
 
@@ -287,61 +252,19 @@ def test_signing_in_one_account_never_disturbs_another(here, tmp_path):
     assert asyncio.run(claude_connection.signin(True, str(a)))["signed_in"] is True   # untouched: it never signed out
 
 
-def test_the_console_adds_a_subscription_once_and_lists_it_without_a_key(client, here, tmp_path):
-    register(client)   # the first account: the admin
+def test_console_has_one_account_and_no_owner_or_fallback_settings(client, here):
+    register(client)
     admin = console(client)
-    main, _ = accounts_in(client)
-    started = admin.post("/api/admin/claude-connection/accounts/signin").json()
-    assert started["link"].startswith("https://") and started["pending"].startswith("new-")
-    folder = claude_accounts.root(client.app.state.settings) / started["pending"]
-    (folder / "fake-email.txt").write_text("second@example.com", encoding="utf-8")
-    added = admin.post("/api/admin/claude-connection/accounts/signin/code",
-                       json={"pending": started["pending"], "code": "good-code#s1", "label": "Second"}).json()
-    new = next(a for a in added["accounts"] if a["id"] == added["added"])
-    assert new["email"] == "second@example.com" and new["kind"] == "subscription" and new["signed_in"] is True
-    assert "config_dir" not in new and "api_key" not in new
-    row = registry.key(client.app.state.db, added["added"])
-    assert row["config_dir"].endswith(str(added["added"])) and row["owner_id"] is None
-    # the same Claude account twice: refused, its folder removed
-    again = admin.post("/api/admin/claude-connection/accounts/signin").json()
-    again_folder = claude_accounts.root(client.app.state.settings) / again["pending"]
-    (again_folder / "fake-email.txt").write_text("second@example.com", encoding="utf-8")
-    refused = admin.post("/api/admin/claude-connection/accounts/signin/code",
-                         json={"pending": again["pending"], "code": "good-code#s1"})
-    assert refused.status_code == 400 and "added already" in refused.json()["detail"] and not again_folder.exists()
-    url = "/api/admin/claude-connection/accounts/{}".format(main["id"])
-    result = admin.patch(url, json={"owner_id": "everyone"})
-    assert result.status_code == 200
-    shared = next(a for a in result.json()["accounts"] if a["id"] == main["id"])
-    assert shared["shared"] and shared["owner_id"] is None
-    result = admin.patch(url, json={"owner_id": None})
-    assert not next(a for a in result.json()["accounts"] if a["id"] == main["id"])["shared"]
-    # owner, rename, switch off: each in the audit log
-    owner = client.app.state.db.one("SELECT id FROM users ORDER BY id LIMIT 1")["id"]
-    admin.patch("/api/admin/claude-connection/accounts/{}".format(main["id"]), json={"owner_id": owner, "label": "Yogesh's Max"})
-    listed = admin.get("/api/admin/claude-connection/accounts").json()
-    first = next(a for a in listed["accounts"] if a["id"] == main["id"])
-    assert first["owner_id"] == owner and first["label"] == "Yogesh's Max"
-    logged = [r["action"] for r in client.app.state.db.all("SELECT action FROM audit_log")]
-    assert "Added a Claude subscription" in logged and "Changed a Claude account" in logged
-    assert "good-code" not in json.dumps(client.app.state.db.all("SELECT * FROM audit_log"), default=str)
+    path = "/api/admin/claude-connection/accounts"
+    listing = admin.get(path).json()
+    assert "owners" not in listing and "takeover" not in listing
+    [account] = listing["accounts"]
+    assert account["label"] == "Studio Claude" and "config_dir" not in account
+    assert admin.patch(f"{path}/{account['id']}", json={"owner_id": 1}).status_code == 400
+    assert admin.put(path+"/takeover", json={"mode":"auto"}).status_code in (404,405)
+    assert admin.post(path+"/signin").status_code in (404,405)
 
 
-def test_removing_an_account_in_use_asks_first_and_says_how_many_chats(client):
-    register(client)   # the first account: the admin
-    admin = console(client)
-    main, _ = accounts_in(client)
-    db = client.app.state.db
-    user = db.one("SELECT id FROM users ORDER BY id LIMIT 1")["id"]
-    db.run("INSERT INTO claude_sessions (ref, user_id, run, started, active, account_id) VALUES ('SESx', ?, 'tab1', 1, 1, ?)",
-           (user, main["id"]))
-    asked = admin.delete("/api/admin/claude-connection/accounts/{}".format(main["id"]))
-    assert asked.status_code == 409 and asked.json()["detail"].startswith("1 chat uses Main account")
-    assert admin.delete("/api/admin/claude-connection/accounts/{}?confirm=true".format(main["id"])).status_code == 200
-    assert registry.key(db, main["id"]) is None
-
-
-# ---------------------------------------------------------------- the migration
 
 def test_the_migration_makes_the_signed_in_account_the_first_and_goes_back(scratch):  # noqa: F811
     from scene import schema

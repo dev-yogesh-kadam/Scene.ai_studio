@@ -29,8 +29,8 @@ from ..db import as_everyone, offload
 from ..comfy import workflows
 from ..security import LIMITS
 from .agent_threads import (  # noqa: F401 (the names are workspace's too: tests and plans.py use them here)
-    MAX_MOVES, OVERLOADED_WAITS, THREAD_NOT_KEPT, AccountOut, _hosted_claude, _keep_thread, _keep_unanswered, _missed_text, _on_account,
-    _said, _session_of, _skill_sending, _skill_sent, _take_over, _thread, _thread_run, _traced_takeover, chat_account, compact,
+    OVERLOADED_WAITS, THREAD_NOT_KEPT, AccountOut, _hosted_claude, _keep_thread, _keep_unanswered, _missed_text,
+    _said, _session_of, _skill_sending, _skill_sent, _account_out, _thread, _thread_run, chat_account, compact,
     forget_sessions, row_model)
 from .film_ops import (  # noqa: F401 (the names are workspace's too: plans.py and the tests use them here)
     BUILD_BRIEF_CHARS, BUILD_FILES_CHARS, BUILD_GUIDE_CHARS, BUILD_GUIDES, BUILD_PICTURES, FFMPEG_FIELDS, FILM_WAIT, MAX_CLIPS, MOTION_WORKFLOW,
@@ -443,13 +443,7 @@ async def agent_account(request: Request, run: str = "", project_id: int = 0, us
 
 @router.put("/agent/account/default")
 async def agent_default_account(body: dict, request: Request, user: dict = Depends(current_user)):
-    """The account the person's new chats take (Settings): {"account": id | null}. Only one they may use."""
-    state = request.app.state
-    try:
-        chosen = await offload(claude_accounts.set_default, state.db, state.settings, user, (body or {}).get("account"))
-    except PermissionError as error:
-        raise HTTPException(403, str(error))
-    return {"default": chosen}
+    raise HTTPException(410, "Studio uses one Claude account.")
 
 
 @router.get("/agent/status")
@@ -457,14 +451,18 @@ async def agent_status(request: Request, user: dict = Depends(current_user)):
     try:
         # "model" is the one used when the user has not picked another; "models" is what they can pick from.
         brain = request.app.state.agent
-        models = await brain.models()
+        models = await brain.offered()
         credits = request.app.state.credits
         prices = await offload(credits.llm_prices)
-        return {"online": True, "model": await brain.pick_model(), "models": models, "hosted": [{"id": s["id"], "name": s["name"]} for s in brain.services.values()],
+        return {"online": True, "model": await brain.pick_model(), "models": models, "hosted": [{"id": s["id"], "name": s["name"]} for s in brain.services.values()] + ([{"id":"chatgpt", "name":"ChatGPT"}] if any(m.startswith("chatgpt/") for m in models) else []),
                 "prices": {m: prices[m] for m in models if m in prices},   # credits per message; a model not listed is free
                 "by_tokens": [m for m in models if m not in prices and credits.token_prices(m)],   # charged by the tokens they use
                 # the effort levels each Claude model takes, and the one it uses when none is picked
-                "efforts": {m: dict(zip(("levels", "default"), claude.efforts(m))) for m in models if m.startswith("claude/")}}
+                "efforts": {m: dict(zip(("levels", "default"), claude.efforts(m) if m.startswith("claude/") else brain.chatgpt.efforts(m)))
+                            for m in models if m.startswith("claude/") or (m.startswith("chatgpt/") and brain.chatgpt is not None)},
+                # a ChatGPT model's card: its own words and context window (Claude's are known on the page)
+                "details": {m: {k: v for k, v in (brain.chatgpt.info.get(m) or {}).items() if k in ("about", "context")}
+                            for m in models if m.startswith("chatgpt/") and brain.chatgpt is not None}}
     except agent.AgentError as error:
         return {"online": False, "detail": str(error)}
 
@@ -759,15 +757,12 @@ def _answerable(state, user, item_id):
 
 
 def _made_here(state, user, item_id):
-    """A result of the user's that a review or a retake may work on: one they made, still theirs to open (in an
-    organization's project, while they are let in), in a project where they may make things now (an older project
-    starts nothing: sharing.OLDER). One in no project is reviewed as before."""
+    """A result a review or a retake may work on: any of the module's, whoever made it, when this person's project role
+    lets them make things (31 Dec, the user's rule: inside a module nothing is personal; sharing.module_item), in a
+    project where they may make things now (an older project starts nothing: sharing.OLDER)."""
     db = state.db
-    row = None
-    if isinstance(item_id, int) and not isinstance(item_id, bool):
-        with as_everyone():
-            row = db.one("SELECT * FROM generations WHERE id = ? AND user_id = ?", (item_id, user["id"]))
-    if row is None or sharing.item_role(db, user["id"], row) is None:
+    row = sharing.module_item(db, user["id"], item_id) if isinstance(item_id, int) and not isinstance(item_id, bool) else None
+    if row is None:
         raise HTTPException(404, "No such item.")
     if not row["project_id"]:   # an older item in no project: nothing is made for it there
         raise HTTPException(409, sharing.NO_PROJECT)
@@ -1481,6 +1476,30 @@ async def _planned(request, user, body, instruction, project, payer):
     repeat_seen = {}             # a read's name and arguments -> the number of its first call (cleared by any write)
     repeat_count = [0]
 
+    # 31 Dec: a file a tool refused (not here, another module's, only to look at) is never tried again and again: the
+    # second refusal of the same file in a message tells the model to stop and say so, and a message with two or more
+    # such refusals and nothing made is "blocked": it is not asked again, and a run does not go on by itself after it.
+    refused_files = {}   # library id -> how many times a tool refused it in this message
+    blocked = [False]
+
+    def refusal_checked(name, call, result):
+        if not isinstance(result, agent_steps.Failed) or not REFUSED_FILE.search(str(result)):
+            return result
+        ids = _item_ids(call) or [0]
+        again = []
+        for item_id in ids:
+            refused_files[item_id] = refused_files.get(item_id, 0) + 1
+            if refused_files[item_id] >= 2:
+                again.append(item_id)
+        if sum(refused_files.values()) >= 2:
+            blocked[0] = True
+        if again:
+            return agent_steps.Failed("{} Refused again: stop trying {} in this message, by its id or any other way. "
+                                      "Plan nothing that needs it; say in your reply, in plain words, which file can't be "
+                                      "used here and why.".format(str(result), ", ".join("item {}".format(i) for i in again if i)
+                                                                   or "this"), result.why)
+        return result
+
     def repeat_checked(name, tool):
         """Task 58A: a read (READ_REPEATS) with the same name and arguments as one earlier in this message is answered
         "Same as your call N", until a tool that changes anything runs (then every read counts as new)."""
@@ -1488,14 +1507,14 @@ async def _planned(request, user, body, instruction, project, payer):
             repeat_count[0] += 1
             if name not in READ_REPEATS or (name == "read_skill" and str(call.get("op") or "").strip() in rules_on_demand.IDS):
                 repeat_seen.clear()
-                return await tool(call)
+                return refusal_checked(name, call, await tool(call))
             key = name + json.dumps(call, sort_keys=True, default=str, ensure_ascii=False)
             if key in repeat_seen:
                 turn_stats["repeats"] += 1
                 noted_ok("check", "Asked again for {}: given call {}'s answer".format(name, repeat_seen[key]))
                 return "Same as your call {} in this turn; its result is above.".format(repeat_seen[key])
             number = repeat_count[0]
-            result = await tool(call)
+            result = refusal_checked(name, call, await tool(call))
             if not isinstance(result, agent_steps.Failed):   # a read that failed may be tried again
                 repeat_seen[key] = number
             return result
@@ -1511,21 +1530,17 @@ async def _planned(request, user, body, instruction, project, payer):
     except agent.AgentError:
         effort_model = body.get("model") or state.agent.model or ""
     claude.EFFORT.set(claude.chosen_effort(effort_model, body.get("effort")))
+    if str(effort_model).startswith("chatgpt/") and state.agent.chatgpt is not None:   # ChatGPT's own levels
+        from .. import chatgpt
+        chatgpt.EFFORT.set(state.agent.chatgpt.chosen(effort_model, body.get("effort")))
     # The Claude account this chat runs on (claude_accounts.py): its own, the one the person picked for it now, or their
     # default. Every call of this message, its small jobs too, runs on it (claude.ACCOUNT).
     try:
         account, account_changed, account_before = await offload(chat_account, state, user, project, body)
     except PermissionError as error:
         raise HTTPException(403, str(error))
-    # An account that ran out rests until it resets (claude_takeover.py): this message does not try it first, it goes
-    # on an API key at once, or stops and says when it is back.
-    moved_from = []   # (the account this message moved from, why), once it moved to an API key
-    if account_changed == "took_over":   # the key a stopped message offered, chosen: it took over, its account kept to return to
-        moved_from.append((account_before, "resting" if claude_takeover.resting(account_before) else "out"))
-    if account_changed != "picked" and account.get("id") is not None and not account.get("refused") and claude_takeover.resting(account):
-        key = await _take_over(state, account, "resting", None, body.get("model") or state.agent.model or "", rest=False)
-        moved_from.append((account, "resting"))
-        account = key
+    if not str(effort_model).startswith("chatgpt/") and account.get("id") is not None and claude_takeover.resting(account):
+        await _account_out(state, account, account.get("rest_reason") or "resting", None, rest=False)
     claude.ACCOUNT.set(account)
 
     # Every step of the work, live (steps.py): each row has an id, and is sent again with it whenever it changes.
@@ -1600,11 +1615,7 @@ async def _planned(request, user, body, instruction, project, payer):
 
     # What was made lately here, so "the music you just made" can be put on "this video" without attaching either.
     # The whole films come first, those a long run made too (its other working files are left out).
-    scope, args = ("project_id = ?", (project,)) if project else ("project_id IS NULL", ())
-    films = await state.db.aall("SELECT id, kind, name FROM generations WHERE user_id = ? AND " + scope + " AND workflow IN ("
-                         + ", ".join("?" * len(placement.FINISHED)) + ") ORDER BY created DESC LIMIT 3", (user["id"], *args, *placement.FINISHED))
-    lately = await state.db.aall("SELECT id, kind, name FROM generations WHERE user_id = ? AND run = '' AND " + scope
-                          + " ORDER BY created DESC LIMIT 8", (user["id"], *args))
+    films, lately = await offload(_made_lately, state.db, user["id"], project)
     recent = [{"id": r["id"], "kind": r["kind"], "name": r["name"]}
               for r in films + [r for r in lately if r["id"] not in {f["id"] for f in films}]]
     # "mine": the page offers what only the maker may do (Export for Premiere) on their own items alone
@@ -1833,13 +1844,29 @@ async def _planned(request, user, body, instruction, project, payer):
                 continue
             schema = dict(schema, resolutions=allowed)
         schemas[listed["id"]] = schema
+    # Every model offered to this person, by kind, and the chat models of the picker: what the agent answers from when
+    # asked which models it uses or has ("Workflows" above stays the list it plans on)
+    overview_providers = getattr(state.catalog, "providers", None)
+    overview = []
+    for listed in every_workflow:
+        locked = listed["id"] in locked_here or listed["id"] in refused_here   # shown, marked, never used
+        if listed["id"] not in usable_ids and not locked:
+            continue
+        wf = overview_providers.get(listed["id"]) if overview_providers is not None else None
+        overview.append({"title": listed["title"], "group": model_rules.group_of(wf, listed["id"]),
+                         "paid": bool(((((wf or {}).get("profile") or {}).get("provider") or {}).get("limits") or {}).get("paid")),
+                         "default": listed["id"] == default and not locked, "locked": locked})
+    try:
+        assistant_models = await state.agent.offered()
+    except Exception:   # no chat model listed (a test's agent): the kinds alone
+        assistant_models = []
     if chat_pins:
         yield activity_ok("plan", "Uses the models chosen for this chat: {}".format(
             ", ".join(schemas[w]["title"] for w in chat_pins if w in schemas)
             or "none of them is switched on now"))
     # The pictures the user names in the message ("Maya - @3", "location - Bonfire Clearing - @10") are kept in the
     # project's kit under those names: every agent tab knows them from then on, by name and by id.
-    folder, outputs = state.assets_dir / str(user["id"]), await offload(state.outputs.folder, user["id"])
+    folder, outputs = state.assets_dir / str(user["id"]), state.outputs   # files in their makers' folders
     said_names = memory.named_in(instruction, selection[:tagged])
     named = await offload(memory.keep_named, state.db, folder, outputs, user["id"], said_names, project or None)
     if named:
@@ -1873,7 +1900,9 @@ async def _planned(request, user, body, instruction, project, payer):
     reachable = True
     try:
         chosen_model = await state.agent.pick_model(body.get("model"))
-    except agent.AgentError:
+    except agent.AgentError as error:
+        if str(chosen_model).startswith("chatgpt/"):
+            raise HTTPException(400, str(error))
         reachable = False   # the model is asked below, and that says what is wrong (nothing paid is sent)
     # Something must be left before the message (the flat price, or a credit for a model priced by its tokens): of the
     # person's day and month in the organization, and of its balance. A model with no price is refused, never free.
@@ -1960,10 +1989,10 @@ async def _planned(request, user, body, instruction, project, payer):
     shared = await offload(core.Core, state.db, user["id"], run, project)
     await offload(shared.adopt)   # a run a tab kept for itself before episodes shared theirs carries on in the episode
     kinds = {**book_items, **{s["id"]: {"name": s["name"], "kind": s["kind"], "mine": s["id"] not in others_made} for s in selection}}
-    if run:   # a long run names its references by library id from its state: any of the project's items, or the run's own
-        kinds = {**{r["id"]: {"name": r["name"], "kind": r["kind"]} for r in await state.db.aall(
-            "SELECT id, name, kind FROM generations WHERE user_id = ? AND " + ("project_id = ?" if project else "project_id IS NULL")
-            + " ORDER BY run = ? DESC, id DESC LIMIT ?", (user["id"], *([project] if project else []), run, RUN_ITEMS))}, **kinds}
+    if run:   # a long run names its references by library id from its state: any of the module's items, whoever made
+        # them (31 Dec, the user's rule: inside a module nothing is personal; a fork goes on with its owner's files)
+        kinds = {**{r["id"]: {"name": r["name"], "kind": r["kind"]} for r in await offload(_run_items, state.db, user["id"], project, run)},
+                 **kinds}
     videos = [s for s in selection if s.get("seconds")]
 
     with_tools = body.get("tools", True) is not False
@@ -2214,7 +2243,7 @@ async def _planned(request, user, body, instruction, project, payer):
         elif call.get("item"):
             if await offload(kit.item_in_module, state.db, user["id"], project, call["item"]) is None:
                 return no(await offload(kit.refusal, state.db, user["id"], call["item"], "There is no library item {}.".format(call["item"])))
-            asset = await offload(kit.add_item, state.db, folder, state.outputs.folder(user["id"]), user["id"], project or None, call["item"],
+            asset = await offload(kit.add_item, state.db, folder, state.outputs, user["id"], project or None, call["item"],
                                  name, kit.tag_of(said_type), always_on, True, about)
             if not asset:
                 return no("There is no library item {}.".format(call["item"]))
@@ -3925,7 +3954,7 @@ async def _planned(request, user, body, instruction, project, payer):
                                                       leave_out=locked_crafts | skills.unlisted_prompters(picked, lookup.studio)) if with_tools else "",
                                      explain if with_tools else None, canvas_boards if with_tools and project else None, detailed, craft_given,
                                      _added_part(added, replaced, stopped, added_agreed),
-                                     paid="\n\n".join(t for t in (agent.paid_part(held_paid), model_note) if t), place=assets_said, project_assets=asset_names,
+                                     paid="\n\n".join(t for t in (agent.paid_part(held_paid), model_note, agent.models_overview(assistant_models, chosen_model, overview)) if t), place=assets_said, project_assets=asset_names,
                                      rules=[rules_on_demand.part(r) for r in rules_now] if with_tools else ())
         parts = agent.with_credits_note(parts, body.get("old_credits"))   # a conversation from before Task 8
         full = "\n\n".join(text for _, text in parts)
@@ -3940,17 +3969,9 @@ async def _planned(request, user, body, instruction, project, payer):
                 parts[at:at] = [rules_on_demand.part(r) for r in earlier_rules]
                 full = "\n\n".join(text for _, text in parts)
             thread["rules_given"] = [r for r in rules_on_demand.IDS if r in set(given) | set(rules_now)]
-        if moved_from and thread is not None:   # it went on an API key before asking (its account rests)
-            thread.setdefault("home", moved_from[0][0]["id"])
-        if account_changed == "returned":   # back on its own account, which is there again (claude_takeover.RETURN)
-            noted("book", "{} is back, so this chat runs on it again{}.".format(
-                account["label"], ", in a new Claude session carrying the whole conversation" if thread is not None and thread.get("new_folder") else ""),
-                safe=agent_steps.SWITCHED, kind="account")
-        elif account_changed and account_changed != "took_over" and account.get("id") is not None:   # picked, or its own can't be used
+        if account_changed and account.get("id") is not None:
             said = claude_accounts.SWITCHED.format(account["label"]) if thread is not None and thread.get("new_folder") else                 "This chat now runs on {}.".format(account["label"])
             noted("book", said, safe=agent_steps.SWITCHED, kind="account")
-        for gone, why in moved_from:
-            noted("switch", claude_takeover.line(gone, why, account), safe=agent_steps.SWITCHED, kind="account")
         traces.SESSION.set(thread["key"] if thread is not None else "")   # the Agent tab, as Langfuse shows it
 
         # The answer's shape names the workflows a step may use: every readable one switched on for the user, sorted, not
@@ -3972,19 +3993,13 @@ async def _planned(request, user, body, instruction, project, payer):
                 tracker.thinking_off()
 
         async def answered(asking):
-            """asked_with(asking), carried on when the account can't answer (claude_takeover.py). Anthropic overloaded: the
-            same account again after a short wait (OVERLOADED_WAITS). The account out (its limit, billing, signed out, a
-            key's budget spent): it rests, and the message goes on on the next API key by priority, at once ("auto"), or
-            stops and offers it ("ask"); with none, it stops and says which account is out and when it resets
-            (AccountOut). Work the cut-off turn had done is never done again: the next account is told what was done
-            and asked to go on, not sent the message as if nothing happened."""
-            nonlocal account
-            waits, moves, text = list(OVERLOADED_WAITS), 0, asking
+            """Retry temporary overloads on the same account only."""
+            waits, text = list(OVERLOADED_WAITS), asking
             while True:
                 said_before = len(tools_said)
                 try:
                     got = await asked_with(text)
-                    if claude_takeover.resting(account):   # picked by hand while it rested, and it answered: it is back
+                    if not chosen_model.startswith("chatgpt/") and claude_takeover.resting(account):   # picked by hand while it rested, and it answered: it is back
                         await offload(claude_takeover.wake, state.db, account["id"])
                     return got
                 except agent.ContextLost:
@@ -4001,37 +4016,19 @@ async def _planned(request, user, body, instruction, project, payer):
                         if done:
                             text = claude_takeover.continuing(done, text, overloaded=True)
                         continue
-                    if reason not in claude_takeover.OUT or moves >= MAX_MOVES:
+                    if reason not in claude_takeover.OUT:
                         raise
                     gone = cause.account if cause.account and cause.account.get("id") is not None else account
                     if thread is not None and done:   # kept with the conversation, so whatever comes next does not redo it
                         thread["interrupted"] = done
                     try:
-                        key = await _take_over(state, gone, reason, cause.resets_at, chosen_model)
+                        await _account_out(state, gone, reason, cause.resets_at)
                     except AccountOut:
                         if thread is not None:
                             await offload(_keep_unanswered, state, user, project, body, thread)
                             if thread.get("record"):
-                                await offload(thread["record"], "note", "{} ran out ({}); nothing took over".format(gone.get("label"), reason))
+                                await offload(thread["record"], "note", "{} ran out ({})".format(gone.get("label"), reason))
                         raise
-                    moves += 1
-                    account = key
-                    claude.ACCOUNT.set(key)   # the rest of this message, its small jobs too, runs on the key
-                    if thread is not None:
-                        thread.setdefault("home", gone["id"])
-                        _on_account(thread, key)
-                        thread.pop("interrupted", None)
-                        if thread.get("record"):
-                            await offload(thread["record"], "note", "Takeover: {} → API key {} ({}{}){}".format(
-                                gone.get("label"), key["label"], reason,
-                                ", resets {}".format(time.strftime("%H:%M", time.localtime(cause.resets_at))) if cause.resets_at else "",
-                                ", a new session carrying the whole conversation" if not thread.get("id") else ", the same session"))
-                        if thread.get("row"):
-                            await offload(claude_accounts.note_session, state.db, thread["row"], key["id"])
-                    noted("switch", claude_takeover.line(gone, reason, key), safe=agent_steps.SWITCHED, kind="account")
-                    _traced_takeover(state, gone, key, reason)
-                    whole = thread is None or not thread.get("id")   # a new session: it is given the whole conversation
-                    text = claude_takeover.continuing(done, full if whole else text)
 
         if thread is None:
             answer = await answered(full)
@@ -4045,8 +4042,7 @@ async def _planned(request, user, body, instruction, project, payer):
                 await offload(record, "model", "Model changed: {} → {}".format(row["model"], chosen_model), {"from": row["model"], "to": chosen_model})
             if account_changed and account.get("id") is not None:
                 await offload(record, "note", "Account changed{}: {} → {}{}".format(
-                    {"picked": " by the person", "took_over": " (the person continued on the API key offered)",
-                     "returned": " (back on its own account)"}.get(account_changed, " (the earlier one can't be used now)"),
+                    " by the person" if account_changed == "picked" else " (the earlier one can't be used now)",
                     (account_before or {}).get("label") or "none",
                     account["label"], ", a new session carrying the whole conversation" if thread.get("new_folder") else ""))
             await offload(record, "user", message)
@@ -4309,7 +4305,7 @@ async def _planned(request, user, body, instruction, project, payer):
     refused_video = in_assets and any(reason == project_assets.VIDEO_HERE for _, reason in dropped)
     if refused_video and not steps and (claims(answer) or "module" not in str(answer.get("reply") or "").lower()):
         answer["reply"] = project_assets.VIDEO_HERE
-    if not steps and not made_now and not refused_video and (claims(answer) or went_ahead(answer)):
+    if not steps and not made_now and not refused_video and not blocked[0] and (claims(answer) or went_ahead(answer)):
         yield activity_ok("retry", "The first answer said it was making something but planned nothing, so I asked again"
                        if claims(answer) else "The message approved the last idea but nothing was planned, so I asked again")
         yield status("Thinking again…")
@@ -4452,7 +4448,7 @@ async def _planned(request, user, body, instruction, project, payer):
            # says is only part of the work ("more_to_make": the rest of the shots, the final cut) goes on the same way,
            # so a video is carried through to its final cut without the user saying "go on" after every plan.
            "continues": bool(run and not batch_card and not answer.get("question") and not answer.get("questions")
-                             and answer.get("stopped") is not True and (
+                             and answer.get("stopped") is not True and not (blocked[0] and not steps) and (
                (long_skill and (steps or await offload(shared.saved_since, since)))
                or (steps and answer.get("more_to_make") is True))),
            "tokens": tokens, "skills_made": drafted, "explain": explain,
@@ -4533,6 +4529,65 @@ def _referenced(proposed, shared):
     except runs.RunError as error:
         return None, "{}".format(error)
     return out, slot
+
+
+# A tool's refusal of a library file: not here (another module or project), only to look at, gone (31 Dec loop guard)
+REFUSED_FILE = re.compile(r"is not here|not in your library|in another module|could not be looked at|no longer in the "
+                          r"(?:library|module)|may only look at it|is unavailable", re.I)
+ITEM_KEYS = {"item", "items", "audio", "video", "image", "source", "music", "transcript", "words_from", "clips", "lut",
+             "inputs", "uses", "start_from", "settings", "media", "end_video"}
+
+
+def _item_ids(call, depth=0):
+    """The library ids a tool call names (its "item", "audio", "video", inputs' "item"...), for the refusal guard."""
+    found = []
+    if depth > 4:
+        return found
+    if isinstance(call, dict):
+        for key, value in call.items():
+            if key in ITEM_KEYS:
+                if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                    found.append(value)
+                else:
+                    found.extend(_item_ids(value, depth + 1))
+    elif isinstance(call, list):
+        for value in call:
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                found.append(value)
+            else:
+                found.extend(_item_ids(value, depth + 1))
+    return list(dict.fromkeys(found))
+
+
+def _made_lately(db, user_id, project):
+    """(the newest whole films, the newest other results) made here: in a module, whoever made them (31 Dec, the
+    user's rule: inside a module nothing is personal), when this person is let in; outside a project, their own."""
+    finished = ", ".join("?" * len(placement.FINISHED))
+    if project:
+        if sharing.role_in(db, user_id, project)[0] is None:
+            return [], []
+        with as_everyone():
+            return (db.all("SELECT id, kind, name FROM generations WHERE project_id = ? AND workflow IN (" + finished
+                           + ") ORDER BY created DESC LIMIT 3", (project, *placement.FINISHED)),
+                    db.all("SELECT id, kind, name FROM generations WHERE project_id = ? AND run = '' ORDER BY created DESC LIMIT 8",
+                           (project,)))
+    return (db.all("SELECT id, kind, name FROM generations WHERE user_id = ? AND project_id IS NULL AND workflow IN (" + finished
+                   + ") ORDER BY created DESC LIMIT 3", (user_id, *placement.FINISHED)),
+            db.all("SELECT id, kind, name FROM generations WHERE user_id = ? AND run = '' AND project_id IS NULL ORDER BY created DESC LIMIT 8",
+                   (user_id,)))
+
+
+def _run_items(db, user_id, project, run):
+    """The items a long run may name by id: the module's, whoever made them, when this person is let into it (the run's
+    own first); outside a project the person's own."""
+    if project:
+        if sharing.role_in(db, user_id, project)[0] is None:
+            return []
+        with as_everyone():
+            return db.all("SELECT id, name, kind FROM generations WHERE project_id = ? ORDER BY run = ? DESC, id DESC LIMIT ?",
+                          (project, run, RUN_ITEMS))
+    return db.all("SELECT id, name, kind FROM generations WHERE user_id = ? AND project_id IS NULL ORDER BY run = ? DESC, id DESC LIMIT ?",
+                  (user_id, run, RUN_ITEMS))
 
 
 def _start_items(db, shared, project, schema, proposed, kinds):

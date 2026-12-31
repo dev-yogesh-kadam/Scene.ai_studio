@@ -311,5 +311,7 @@ export type Models = {
   prices: Record<string, number>;
   byTokens: string[];
   efforts: Record<string, { levels: string[]; default: string | null }>;
+  /** a ChatGPT model's card: its own words and context window (Claude's come from claudeModels) */
+  details?: Record<string, { about?: string; context?: string }>;
   shown: (name: string) => string;
 };

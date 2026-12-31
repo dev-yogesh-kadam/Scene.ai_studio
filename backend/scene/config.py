@@ -17,6 +17,12 @@ class Settings:
     # model picker.
     claude_models: str = "claude-opus-5-5, claude-opus-5-6, claude-sonnet-5-5, haiku, claude-haiku-4-5, claude-sonnet-5, claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6"   # the models to offer, as Claude Code names them
     claude_fast_model: str = "haiku"   # one of claude_models for the small jobs (captions, notes, checks); empty = the one in use
+    # Models kept out of the composer's picker, comma separated: a Claude one by its claude_models name ("haiku": it
+    # still does the small jobs as claude_fast_model), a ChatGPT one as "chatgpt/<model>"
+    hidden_models: str = ""
+    # The console's Join (admin_join.py): the Studio admin emails, comma separated, that may join any organization and
+    # its projects as a listed member. Empty: nobody.
+    org_join_emails: str = ""
     # The model that writes motion projects' pages (agent.builder), one of claude_models ("claude-opus-5-5"); empty = the
     # strongest offered (the first Opus). The user pays for its tokens: a cheaper one ("claude-sonnet-5-5") writes for
     # less, and less well.

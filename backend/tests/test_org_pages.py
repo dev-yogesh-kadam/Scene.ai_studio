@@ -4,6 +4,7 @@ whole organization (fix 5), the Analytics page for the Owner and the Studio admi
 project credit limits (fix 4: Manager and above, in projects they may manage), and Studio accounts gone from Studio with
 its invite links in the console (fix 17)."""
 
+import pytest
 from orgs_help import older_project, user_id
 from scene import orgs
 from scene.db import as_everyone
@@ -25,6 +26,7 @@ def page_codes(client, ref):
 OK_ALL = {"settings": 200, "team": 200, "analytics": 200, "plan": 200}
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_fix_18_each_role_gets_only_its_pages_from_the_server(client):
     w = world(client)
     north = w["north"]
@@ -85,6 +87,7 @@ def test_fix_2_settings_say_the_models_read_only_and_a_manager_gets_team_data(cl
     assert "public_links" not in changed.json() and "models" not in changed.json()
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_fix_5_manage_team_shows_each_persons_spend_in_the_whole_organization(client):
     w = world(client)
     north = w["north"]
@@ -105,6 +108,7 @@ def test_fix_5_manage_team_shows_each_persons_spend_in_the_whole_organization(cl
         assert people[VI["email"]]["used_today"] == 0
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_fix_3_analytics_is_the_whole_organization_and_by_project_for_the_owner_and_admin(client):
     w = world(client)
     north = w["north"]
@@ -130,6 +134,7 @@ def limits(client, project_id, **body):
     return client.put("/api/projects/{}/credit-limits".format(project_id), json=body)
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_fix_4_module_limits_set_by_manager_owner_and_admin_refused_below_and_outside(client):
     w = world(client)
     # Max is in "Shared"'s people list; "Open" is only opened to all of North; he is in neither "Owen's" nor "Cy's"

@@ -176,6 +176,7 @@ def test_the_owner_has_no_limit_and_an_admin_follows_the_admins_limit(client):
         credits.charge(bob, 1, "generation")
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_a_studio_admin_passes_every_limit_but_not_the_balance(client):
     _, south, _ = team(client)
     credits = client.app.state.credits

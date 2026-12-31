@@ -229,28 +229,20 @@ def test_an_unknown_mode_left_in_the_database_is_claude_on_this_pc():
 
 # ---------------------------------------------------------------- the console's routes (the app, on the test database)
 
-def test_the_console_card_switches_the_connection_and_never_shows_a_key(client, fake_claude):
+def test_console_cannot_switch_studio_to_api_billing(client, fake_claude):
     from test_api import console, register
     register(client)
     desk = console(client)
     shown = desk.put("/api/admin/claude-connection", json={"mode": "api_key", "api_key": API_KEY})
-    assert shown.status_code == 200 and API_KEY not in shown.text
-    body = shown.json()
-    assert body["connection"]["mode"] == "api_key" and body["connection"]["has_api_key"] is True
-    assert claude.CONNECTION == {"mode": "api_key", "api_key": API_KEY}   # in use at once, no restart
+    assert shown.status_code == 405 and API_KEY not in shown.text
+    assert claude.CONNECTION["mode"] == "this_pc"
+    assert claude.CONNECTION["config_dir"].endswith("studio")
     assert API_KEY not in desk.get("/api/admin/claude-connection").text
-    audit = desk.get("/api/admin/audit").json()["entries"][0]
-    assert audit["action"] == "Changed the Claude connection" and API_KEY not in json.dumps(audit)
-    assert desk.put("/api/admin/claude-connection", json={"mode": "nothing"}).status_code == 400
-    desk.put("/api/admin/claude-connection", json={"mode": "this_pc"})
-    assert claude.CONNECTION["mode"] == "this_pc" and client.get("/api/auth/state").json()["signup_open"] is True
-    assert "signup_testing" not in desk.get("/api/admin/settings").json()
-    desk.put("/api/admin/claude-connection", json={"mode": "api_key"})
-    assert client.get("/api/auth/state").json()["signup_open"] is True   # the key was kept
+
 
 
 def test_only_admins_see_the_claude_connection(client):
     from test_staff_roles import staff_member
     desk, _, _ = staff_member(client, "support")
     assert desk.get("/api/admin/claude-connection").status_code == 403
-    assert desk.put("/api/admin/claude-connection", json={"mode": "api_key"}).status_code == 403
+    assert desk.post("/api/admin/chatgpt/login").status_code == 403

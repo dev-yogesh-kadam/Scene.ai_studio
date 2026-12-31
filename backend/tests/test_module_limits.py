@@ -151,6 +151,7 @@ def test_twenty_charges_at_once_in_one_module_and_in_two_modules_never_pass_a_li
     money_check(client)
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_the_owner_is_stopped_by_a_module_and_a_studio_admin_is_not(client):
     north, _, film = team(client, admin=False)
     credits = client.app.state.credits

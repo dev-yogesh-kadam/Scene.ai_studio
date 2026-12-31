@@ -190,11 +190,6 @@ function Reply({ chat, run, onPick }: { chat: AgentChat; run: Run; onPick: OnPic
       {run.out && newest && (
         // the chat's account ran out: the message is back in the box, to send on the key offered or another model
         <div className={s['account-out']} data-testid="account-out">
-          {run.out.offer && (
-            <button type="button" className="btn small primary" onClick={() => chat.continueOn(run.out!.offer!.id)}>
-              {`Continue on ${run.out.offer.label}`}
-            </button>
-          )}
           <button type="button" className="btn small" onClick={() => chat.openModels?.()}>
             Choose another model
           </button>

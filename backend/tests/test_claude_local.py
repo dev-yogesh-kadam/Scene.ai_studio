@@ -261,7 +261,7 @@ def test_signed_out_says_the_fix(here, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_AUTH", "signed_out")
     found = asyncio.run(claude_connection.status(run_claude=True))
     assert found["online"] is False and found["signed_in"] is False and found["account"] == ""
-    assert found["detail"] == "Signed out. Press Sign in on Claude on this PC, in Servers & APIs → Providers."
+    assert found["detail"] == "Signed out. Open APIs & servers → Claude & ChatGPT and sign in to Studio Claude."
 
 
 def test_the_sign_in_is_kept_five_minutes_and_check_asks_again(here, monkeypatch):
@@ -465,11 +465,11 @@ def test_the_console_picks_it_and_its_card_says_how_it_is(client, here):
     assert shown["online"] is True and shown["account"] == "owner@example.com" and shown["plan"] == "pro"
     tested = desk.post("/api/admin/claude-connection/test").json()["test"]
     assert tested["online"] is True and tested["signed_in"] is True
-    picked = desk.put("/api/admin/providers/agent", json={"provider_id": anthropic["id"]}).json()
-    assert picked["testing"] == "" and claude.CONNECTION["mode"] == "api_key"
+    assert desk.put("/api/admin/providers/agent", json={"provider_id": anthropic["id"]}).status_code == 400
+    assert claude.CONNECTION["mode"] == "this_pc"
     assert client.get("/api/auth/state").json()["signup_open"] is True
     picks = [e for e in desk.get("/api/admin/audit").json()["entries"] if e["action"] == "Picked the agent's provider"]
-    assert "Anthropic" in json.dumps(picks[0]) and "Claude on this PC" in json.dumps(picks[1])   # newest first
+    assert "Claude on this PC" in json.dumps(picks[0])
 
 
 # ---------------------------------------------------------------- signing in and out from the console

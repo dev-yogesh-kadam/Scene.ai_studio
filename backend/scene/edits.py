@@ -72,12 +72,20 @@ async def run(job, folder, db, node_path="", tmp_dir=None, progress=None, assets
         """One of the user's library items and its file. It may have been deleted since the job was queued.
         kind: "video", "image", "audio", "sound" for an audio item or a video whose sound is wanted, or a tuple of kinds."""
         kinds = ("audio", "video") if kind == "sound" else kind if isinstance(kind, tuple) else (kind,)
-        row = db.one("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind IN ({})".format(", ".join("?" * len(kinds))),
-                     (item_id, job["user_id"], *kinds))
-        if row is None or not (folder / row["filename"]).is_file():
+        # the job's person may still use it (31 Dec: any of the module's by their project role, sharing.module_item),
+        # read from its maker's folder
+        from . import sharing
+        if outputs is not None:
+            row = sharing.module_item(db, job["user_id"], item_id, kinds)
+            path = sharing.item_file(outputs, row) if row else None
+        else:   # given only the person's own folder: their own items
+            row = db.one("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind IN ({})".format(", ".join("?" * len(kinds))),
+                         (item_id, job["user_id"], *kinds))
+            path = folder / row["filename"] if row else None
+        if path is None or not path.is_file():
             raise media.MediaError("{} this was to be made from is no longer in the library.".format(
                 {"video": "A video", "image": "A picture", "audio": "The sound", "sound": "The sound"}.get(kind, "A file")))
-        return folder / row["filename"]
+        return path
 
     if job["settings"].get("batch") and outputs is not None and job.get("project_id"):
         def item(item_id, kind="video"):   # noqa: F811 (a batch row: the module's files, by the module's own rule)
@@ -102,7 +110,7 @@ async def run(job, folder, db, node_path="", tmp_dir=None, progress=None, assets
         if op in ("html", "export") and assets_dir is not None and job.get("project_id"):   # the module's brand, as it is now (brand.py)
             given = dict(given, _brand=await offload(brands.of_module, db, job["user_id"], job["project_id"], assets_dir))
         if op == "export" or (op == "html" and job["settings"].get("update")):   # the film itself: its row and its page's media
-            given = dict(given, _lookup=exports.lookup_for(db, job["user_id"], folder), _folder=folder)
+            given = dict(given, _lookup=exports.lookup_for(db, job["user_id"], folder, outputs), _folder=folder)
         if op == "capture":
             given = dict(given, _db=db)
         made = await make(given, item, target, node_path, tmp_dir)

@@ -224,9 +224,10 @@ def _shut_out(db, user_id, module):
 
 
 def item_in_module(db, user_id, module, item_id, kind=None):
-    """A library item the agent may read or use in this module (a row of generations), or None. In a module: one made
-    there by this user, or by the owner of a project shared with them (keeper_of); outside any project: the user's own
-    that is in none. An item of another module or project is never one, whoever made it."""
+    """A library item the agent may read or use in this module (a row of generations), or None. In a module: any made
+    there, whoever made it, when this person's project role lets them in (31 Dec 2026, the user's rule: inside a module
+    nothing is personal; sharing.module_item); outside any project: the user's own that is in none. An item of another
+    module or project is never one, whoever made it."""
     if isinstance(item_id, bool) or not isinstance(item_id, int) or not item_id:
         return None
     kinds = ([kind] if isinstance(kind, str) else list(kind)) if kind else []
@@ -235,10 +236,8 @@ def item_in_module(db, user_id, module, item_id, kind=None):
         return db.one("SELECT * FROM generations WHERE id = ? AND user_id = ? AND project_id IS NULL" + which, (item_id, user_id, *kinds))
     if _shut_out(db, user_id, module):
         return None
-    keeper = keeper_of(db, user_id, module)
-    with as_everyone() if keeper != user_id else contextlib.nullcontext():
-        return db.one("SELECT * FROM generations WHERE id = ? AND user_id IN (?, ?) AND project_id = ?" + which,
-                      (item_id, user_id, keeper, module, *kinds))
+    from . import sharing
+    return sharing.module_item(db, user_id, item_id, kinds, module=module, need="viewer")
 
 
 def entry_in_module(db, user_id, module, asset_id, kind=None):
@@ -254,9 +253,10 @@ def entry_in_module(db, user_id, module, asset_id, kind=None):
 
 
 def refusal(db, user_id, item_id, otherwise):
-    """What the agent is told of an item id item_in_module did not give: ELSEWHERE when it is the user's own in another
-    module or project, else `otherwise`."""
-    if isinstance(item_id, int) and not isinstance(item_id, bool) and db.one("SELECT 1 FROM generations WHERE id = ? AND user_id = ?", (item_id, user_id)):
+    """What the agent is told of an item id item_in_module did not give: ELSEWHERE when it is one this person may open
+    in another module or project (theirs, or a teammate's: 31 Dec, nothing is personal in a module), else `otherwise`."""
+    from . import sharing
+    if isinstance(item_id, int) and not isinstance(item_id, bool) and sharing.module_item(db, user_id, item_id, need="viewer"):
         return ELSEWHERE
     return otherwise
 
@@ -326,10 +326,25 @@ def _add(db, folder, user_id, project, digest, size, write, filename, kind, name
     return asset
 
 
+def _maker_file(outputs, row, user_id):
+    """An item's file: in its maker's folder (`outputs` the studio's folders), or, given only the person's own folder,
+    their own item's; None for another person's then."""
+    if hasattr(outputs, "folder"):
+        return outputs.folder(row["user_id"]) / row["filename"]
+    return Path(outputs) / row["filename"] if row["user_id"] == user_id else None
+
+
 def add_item(db, folder, outputs, user_id, project, item_id, name="", tag="other", always=False, named=True, about=""):
-    """Add a library item (a result on the canvas, an attached file) to a project's kit. None if there is no such item."""
-    row = db.one("SELECT id, name, kind, filename, about FROM generations WHERE id = ? AND user_id = ?", (item_id, user_id))
-    source = outputs / row["filename"] if row else None
+    """Add a library item (a result on the canvas, an attached file) to a project's kit. None if there is no such item.
+    Any of the module's, whoever made it, when this person's role lets them make things (31 Dec, the user's rule: inside
+    a module nothing is personal; sharing.module_item); out of any project their own. `outputs`: the studio's folders of
+    results (its file is in its maker's), or the person's own folder."""
+    from . import sharing
+    if project:
+        row = sharing.module_item(db, user_id, item_id, module=project)
+    else:
+        row = db.one("SELECT * FROM generations WHERE id = ? AND user_id = ?", (item_id, user_id))
+    source = _maker_file(outputs, row, user_id) if row else None
     if not source or not source.is_file():
         return None
     return add(db, folder, user_id, project, source.read_bytes(), Path(row["filename"]).name, row["kind"], name or row["name"], tag, always,

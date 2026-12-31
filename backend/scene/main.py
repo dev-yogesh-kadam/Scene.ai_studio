@@ -329,7 +329,8 @@ def create_app(settings=None):
         vault.seal_stored(db)   # secrets saved before they were encrypted
     endpoints.seed(db, settings)   # the servers and APIs of the console's Servers section
     provider_registry.seed(db, settings)   # the providers and keys (migrations 0015-0019): where every model comes from
-    claude_accounts.seed(db)   # the agent's first Claude account, on a new database (migration 0028)
+    claude_accounts.seed(db)
+    claude_accounts.make_private(claude_accounts.studio_folder(settings))
     staff.configure(db)   # the console's roles as an admin last saved them
     catalog = Catalog(ProviderWorkflows(db))   # the providers' models, offered as workflows
     router = Router(db, settings)   # which provider and key run each model
@@ -339,6 +340,10 @@ def create_app(settings=None):
     agent = Agent(settings.agent_model, services=list(filter(None, [
         claude.service(settings.claude_models, settings.claude_timeout, settings.claude_fast_model, storage / "claude-home",
                        settings.claude_context)])))
+    from .chatgpt import Connection
+    agent.chatgpt = Connection(storage / "studio-chatgpt")
+    agent.hidden = {m.strip() for m in settings.hidden_models.split(",") if m.strip()}
+    claude_accounts.make_private(agent.chatgpt.home)
     agent.motion_model = settings.claude_motion_model   # who writes the motion pages (agent.builder)
     claude_connection.apply(db, settings)   # how the studio reaches Claude Code, as an admin picked it in the console
     # Each account's usage as last reported (claude_accounts.py, migration 0028), for the console's list
@@ -346,7 +351,7 @@ def create_app(settings=None):
     claude.ON_LIMITS = claude_connection.keep_limits(db)
 
     async def pick_account():
-        """Work with no chat behind it: the API key, else a subscription of the one it runs for (claude_accounts.for_work)."""
+        """Background work uses the same Studio account as chat."""
         return await offload(claude_accounts.for_work, db, settings, claude.CALLER.get())
     claude.PICK = pick_account
     claude.SPEND = claude_takeover.Spending(db)   # API keys' monthly budgets for the agent (migration 0030)
@@ -491,6 +496,7 @@ def create_app(settings=None):
         for worker in workers + list(app.state.plans.tasks.values()):   # a plan goes on after the next start
             worker.cancel()
         try:   # the agent turns still running: stopped and marked interrupted (a turn never goes on by itself)
+            await agent.chatgpt.close()
             await asyncio.wait_for(app.state.turns.close(), timeout=10)
         except (asyncio.TimeoutError, Exception):
             pass

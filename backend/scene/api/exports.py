@@ -17,12 +17,13 @@ _queueing = asyncio.Lock()   # the check and the queueing of a frames export as 
 
 
 def _film(request, user, item_id):
-    """The film, the person's own and theirs to open (an organization's project they are still let into)."""
+    """The film, theirs or any of its module's when their project role lets them make things (31 Dec, the user's rule:
+    inside a module nothing is personal; sharing.module_item)."""
     db = request.app.state.db
-    row = db.one("SELECT * FROM generations WHERE id = ? AND user_id = ?", (int(item_id), user["id"]))
-    if row is None or sharing.item_role(db, user["id"], row) is None:
-        raise HTTPException(404, "No such film. Only its owner exports it.")
-    if not (request.app.state.outputs.folder(user["id"]) / row["filename"]).is_file():
+    row = sharing.module_item(db, user["id"], int(item_id))
+    if row is None:
+        raise HTTPException(404, "No such film here, or you may only look at it here.")
+    if not sharing.item_file(request.app.state.outputs, row).is_file():
         raise HTTPException(409, "The film's file is missing.")
     return dict(row, settings=json.loads(row["settings"]), context=json.loads(row["context"]))
 

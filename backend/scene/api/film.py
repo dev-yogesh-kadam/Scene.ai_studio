@@ -76,27 +76,28 @@ def queue(request, user, body, module=None):
     target = _project_id(request, user, body.get("project_id")) or None   # where the result is filed
 
     def own(item_id, kinds, what):
-        """The id of one of the user's items of one of these kinds, whose file is there."""
+        """The id of an item of one of these kinds this person may use, whose file is there: theirs, or any of the
+        module's when their project role lets them make things (31 Dec, the user's rule: inside a module nothing is
+        personal; sharing.module_item), never another module's or another organization's."""
         if isinstance(item_id, bool) or not isinstance(item_id, int):
             raise HTTPException(400, "Name {} by its library id.".format(what))
-        row = state.db.one("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind IN ({})".format(", ".join("?" * len(kinds))),
-                           (item_id, user["id"], *kinds))
-        if row is not None and sharing.item_role(state.db, user["id"], row) is None:
-            row = None   # made in an organization's project they are no longer let into
+        row = sharing.module_item(state.db, user["id"], item_id, kinds)
         if row is not None and not sharing.source_fits(state.db, user["id"], row, target):
             row = None   # an organization's item is never copied out of its organization (sharing.source_fits)
-        if row is None or not (folder / row["filename"]).is_file():
-            raise HTTPException(404, "{} is not in your library.".format(what[0].upper() + what[1:]))
-        if module is not None and (row["project_id"] or 0) != module:
+        if row is not None and module is not None and (row["project_id"] or 0) != module:
             raise HTTPException(403, kit.ELSEWHERE)
+        if row is None or not sharing.item_file(state.outputs, row).is_file():
+            raise HTTPException(404, "{} is not here: it is in another module or project, or you may only look at it here."
+                                .format(what[0].upper() + what[1:]))
         own.rows[row["id"]] = row
         return row["id"]
 
     own.rows = {}
+    own.outputs = state.outputs   # the files of what own() let through are in their makers' folders (_looks)
 
     def kind_of(item_id):
         """The library kind of one of the user's items, already checked by own()."""
-        return state.db.one("SELECT kind FROM generations WHERE id = ? AND user_id = ?", (item_id, user["id"]))["kind"]
+        return own.rows[item_id]["kind"] if item_id in own.rows else             sharing.module_item(state.db, user["id"], item_id)["kind"]
 
     def size():
         given = body.get("size", list(film.SQUARE))
@@ -171,9 +172,9 @@ def queue(request, user, body, module=None):
         settings.update(video=own(body.get("video"), ("video",), "the clip"),
                         transcript=own(body.get("transcript"), ("text",), "the transcription with its words' times"),
                         style=style, place=place, fixes=fixes)
-        row = state.db.one("SELECT filename FROM generations WHERE id = ?", (settings["transcript"],))
+        row = own.rows.get(settings["transcript"])
         try:   # Marathi (or a transcript in Urdu letters, or broken letters) is refused before anything is queued
-            problem = captions.language_problem((folder / row["filename"]).read_text(encoding="utf-8", errors="replace"))
+            problem = captions.language_problem(sharing.item_file(state.outputs, row).read_text(encoding="utf-8", errors="replace"))
         except OSError:
             problem = ""
         if problem:
@@ -571,7 +572,7 @@ def _looks(op, body, settings, own, folder):
             if body.get("lut") is not None:   # a .cube file of the user's library, as the grade's LUT
                 settings["lut"] = own(body.get("lut"), ("text",), "the LUT (.cube)")
                 row = settings["lut"]
-                looks.check_lut(folder / _filename(own, row))
+                looks.check_lut(sharing.item_file(own.outputs, own.rows[row]))
             if body.get("compare") is not None:
                 given = body["compare"]
                 mixed = [k for k in ("grade", "preset", "videos") if body.get(k) is not None]
@@ -600,7 +601,7 @@ def _looks(op, body, settings, own, folder):
                 settings["more"] = [own(v, ("video",), "a clip to grade") for v in _list(body["videos"], GRADED_MORE, "the other clips")]
             if settings["kind"] == "video":   # each clip fits one render, or it is refused now with what to do
                 for clip in [settings["source"], *settings.get("more", [])]:
-                    looks.queue_check("grade", folder / _filename(own, clip), settings)
+                    looks.queue_check("grade", sharing.item_file(own.outputs, own.rows[clip]), settings)
             return "{}{}".format(settings["grade"].get("preset") or "a grade of its own",
                                  " · {} clips".format(1 + len(settings["more"])) if settings.get("more") else "")
         if op == "cutout":
@@ -629,7 +630,7 @@ def _looks(op, body, settings, own, folder):
                     raise looks.LookError("points are 2 to {} {{\"at\", \"rate\"}}, each at its own time.".format(looks.SPEED_POINTS_MOST))
                 settings["points"] = sorted(points, key=lambda p: p["at"])
             _stretch(body, settings)
-            looks.queue_check("speed", folder / _filename(own, settings["video"]), settings)   # its result fits one render
+            looks.queue_check("speed", sharing.item_file(own.outputs, own.rows[settings["video"]]), settings)   # its result fits one render
             way = settings.get("preset") or ("{:g}x".format(settings["rate"]) if "rate" in settings else "{} points".format(len(settings["points"])))
             return "speed {}".format(way)
         start, end = _span([body.get("from"), body.get("to")], "from and to")   # hide

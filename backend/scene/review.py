@@ -283,7 +283,8 @@ async def review_sound(state, user_id, item, asked=None):
     """Check a sound the agent made (music, a voice track): its length against what was asked, its loudness and its
     silences, measured with ffmpeg (media.audio_check, the film tool's audio_check), not by a model: nothing is
     charged. Keeps the verdict with the item."""
-    path = await offload(state.outputs.folder, user_id) / item["filename"]
+    owner = item.get("user_id") or user_id   # anyone of the module may have made it: its file and row are its maker's
+    path = await offload(state.outputs.folder, owner) / item["filename"]
     if item["kind"] != "audio":
         raise ReviewError("Only sounds are checked this way.")
     if not path.is_file():
@@ -292,5 +293,6 @@ async def review_sound(state, user_id, item, asked=None):
         verdict = sound_verdict(await media.audio_check(path), asked)
     except media.MediaError as error:
         raise ReviewError(str(error))
-    await state.db.arun("UPDATE generations SET review = ? WHERE id = ? AND user_id = ?", (json.dumps(verdict), item["id"], user_id))
+    with as_everyone():
+        await state.db.arun("UPDATE generations SET review = ? WHERE id = ? AND user_id = ?", (json.dumps(verdict), item["id"], owner))
     return verdict

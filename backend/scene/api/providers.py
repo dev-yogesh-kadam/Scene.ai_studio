@@ -410,12 +410,14 @@ async def remove_key(key_id: int, request: Request, user: dict = Depends(admin_u
 
 @router.put("/agent")
 async def set_agent(body: dict, request: Request, user: dict = Depends(admin_user)):
-    """Which provider the agent uses: Claude on this PC or Anthropic. On Claude on this PC, a personal subscription,
-    sign-up stays closed and only admins use the agent."""
+    """Only Studio's isolated Claude connection can serve Claude chats."""
     state = request.app.state
     fixed = set(getattr(state.settings, "from_environment", None) or ())
     if "claude_connection" in fixed:
         raise HTTPException(400, "The connection is set by the environment variable SCENE_CLAUDE_CONNECTION: change it there.")
+    local = next((p for p in await offload(registry.providers, state.db) if p["kind"] == "claude_local"), None)
+    if not local or str(body.get("provider_id")) != str(local["id"]):
+        raise HTTPException(400, "Studio uses one Claude subscription.")
     try:
         row = await offload(registry.set_agent_provider, state.db, body.get("provider_id"))
     except ValueError as error:

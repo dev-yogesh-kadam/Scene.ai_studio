@@ -2,7 +2,7 @@
 // and effort on the Chat tab, and the image / video / audio models this chat is pinned to on the others), and whether a plan runs at once or
 // waits (PermissionPicker).
 
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../../common/components/Icon/Icon';
 import { popover, s as pop } from '../../../common/components/Popover';
 import { cx } from '../../../common/cx';
@@ -249,8 +249,8 @@ function InfoCard({
 /** What the Chat tab needs of a chat: an agent's, or Scene Director's own choice (Director.tsx). */
 export type ChatModels = Pick<AgentChat, 'models' | 'effortsOf' | 'effortOf' | 'setModel' | 'setEffort' | 'priceText'>;
 
-/** The Chat tab: "Agent selects" (Pro: Opus 5.5 at medium effort, said under its name), the Featured models, then all of
- * them. The row of the model in use is highlighted with its tick and its effort ("· Medium"), and scrolled into view on
+/** The Chat tab: "Agent selects" (Pro: Opus 5.5 at medium effort, said under its name), then every model in one list,
+ * by its maker (Claude, OpenAI). The row of the model in use is highlighted with its tick and its effort ("· Medium"), and scrolled into view on
  * opening. Hovering a row (or the › on it) shows its card with its effort levels; → and ← change the effort of the
  * focused row. */
 export function ChatPane({ chat, close, search = '' }: { chat: ChatModels; close: () => void; search?: string }) {
@@ -280,8 +280,11 @@ export function ChatPane({ chat, close, search = '' }: { chat: ChatModels; close
   const shown = models.list.filter(
     (n) => !words || `${claudeLabel(n)} ${claudeInfo(n)?.about || ''} ${n}`.toLowerCase().includes(words),
   );
-  const featured = shown.filter(isFeatured);
-  const rest = shown.filter((n) => !isFeatured(n));
+  // one list, by maker: Claude's models (the featured ones first), then ChatGPT's under OpenAI
+  const makers: [string, string[]][] = [
+    ['Claude', shown.filter((n) => !n.startsWith('chatgpt/')).sort((a, b) => Number(isFeatured(b)) - Number(isFeatured(a)))],
+    ['OpenAI', shown.filter((n) => n.startsWith('chatgpt/'))],
+  ];
   const step = (name: string, by: number) => {
     const { levels } = chat.effortsOf(name);
     if (!levels.length) return;
@@ -290,12 +293,13 @@ export function ChatPane({ chat, close, search = '' }: { chat: ChatModels; close
   };
   const cardOf = (name: string) => {
     const info = claudeInfo(name);
+    const own = models.details?.[name]; // a ChatGPT model's words and context window
     const { levels } = chat.effortsOf(name);
     const now = effortFor(name);
     return (
       <InfoCard
         card={card!}
-        tile={<ModelLogo name="claude" />}
+        tile={<ModelLogo name={name.startsWith('chatgpt/') ? 'chatgpt' : 'claude'} />}
         title={
           info ? (
             <>
@@ -305,8 +309,8 @@ export function ChatPane({ chat, close, search = '' }: { chat: ChatModels; close
             models.shown(name)
           )
         }
-        about={info?.about || ''}
-        facts={info ? [['Context', info.context]] : []}
+        about={info?.about || own?.about || ''}
+        facts={info ? [['Context', info.context]] : own?.context ? [['Context', own.context]] : []}
       >
         {levels.length > 0 && (
           <>
@@ -342,7 +346,7 @@ export function ChatPane({ chat, close, search = '' }: { chat: ChatModels; close
             className={cx(pop['pop-item'], s['pick-row'])}
             role="menuitemradio"
             aria-checked={on}
-            title={`${claudeLabel(name)} · ${chat.priceText(name)}`}
+            title={`${info ? claudeLabel(name) : models.shown(name)} · ${chat.priceText(name)}`}
             onMouseEnter={(e) => {
               const c = cardAt(name, e.currentTarget.parentElement as HTMLElement);
               if (c?.side) setCard(c);
@@ -365,7 +369,7 @@ export function ChatPane({ chat, close, search = '' }: { chat: ChatModels; close
             }}
           >
             <span className={s['pick-tile']} aria-hidden>
-              <ModelLogo name="claude" />
+              <ModelLogo name={name.startsWith('chatgpt/') ? 'chatgpt' : 'claude'} />
             </span>
             <span className={s['pick-name']}>
               <b>{info ? info.family : models.shown(name)}</b>
@@ -421,10 +425,15 @@ export function ChatPane({ chat, close, search = '' }: { chat: ChatModels; close
           </span>
         </button>
       )}
-      {featured.length > 0 && <div className={s['pick-section']}>Featured</div>}
-      {featured.map(row)}
-      {rest.length > 0 && <div className={s['pick-section']}>{featured.length ? 'All models' : 'Models'}</div>}
-      {rest.map(row)}
+      {makers.map(
+        ([maker, names]) =>
+          names.length > 0 && (
+            <Fragment key={maker}>
+              <div className={s['pick-section']}>{maker}</div>
+              {names.map(row)}
+            </Fragment>
+          ),
+      )}
       {!shown.length && <p className={s['pin-empty']}>No model matches “{search}”.</p>}
       {card?.side && cardOf(card.name)}
     </div>

@@ -56,7 +56,7 @@ def _org_state(db, org_id, user_id):
                      "FROM organizations o WHERE o.id = ?", (user_id, user_id, org_id))
     if row is None or row["deleted"]:
         return False, None, False
-    return True, orgs.effective(row["role"]), bool(row["admin"]) and orgs.VIEWING.get() != user_id
+    return True, orgs.effective(row["role"]), orgs.ADMIN_EVERYWHERE and bool(row["admin"]) and orgs.VIEWING.get() != user_id
 
 
 def role_in(db, user_id, project_id, deleted_too=False):
@@ -130,6 +130,30 @@ def item_open(db, user_id, item_id, need="viewer"):
         row = db.one("SELECT * FROM generations WHERE id = ?", (item_id,))
     role = item_role(db, user_id, row)
     return row if role and RANK[role] >= RANK[need] else None
+
+
+def module_item(db, user_id, item_id, kinds=(), module=None, need="creator"):
+    """A library item (a row of generations) this person may use, or None (31 Dec 2026, the user's rule: inside a
+    module nothing is personal). Whoever made it, the project role decides (item_role): `need` or more ("creator":
+    to use it in a tool or as a source; "viewer": to look). `module`: the module (or project) it has to be in, strictly
+    (0: in none, the person's own); None for any place their role lets them in. Never across modules or organizations:
+    an item of another module is never one, and sources stay in their organization (source_fits, by the caller)."""
+    if isinstance(item_id, bool) or not isinstance(item_id, int) or item_id <= 0:
+        return None
+    kinds = ([kinds] if isinstance(kinds, str) else list(kinds or []))
+    with as_everyone():
+        row = db.one("SELECT * FROM generations WHERE id = ?", (item_id,))
+    if row is None or (kinds and row["kind"] not in kinds):
+        return None
+    if module is not None and (row["project_id"] or 0) != (module or 0):
+        return None
+    role = item_role(db, user_id, row)
+    return row if role and RANK[role] >= RANK[need] else None
+
+
+def item_file(outputs, row):
+    """The file of a library item: in its maker's folder of results, whoever uses it."""
+    return outputs.folder(row["user_id"]) / row["filename"]
 
 
 def source_fits(db, user_id, row, project_id):

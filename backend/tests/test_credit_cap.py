@@ -99,6 +99,7 @@ def test_charges_that_fit_together_both_pass(database, slow_used):
     assert credits.used(who.org_id, who.user_id)[0] == 120
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_what_was_already_used_the_owner_and_a_studio_admin_are_not_capped(database):
     db = database
     credits = credits_of(db)

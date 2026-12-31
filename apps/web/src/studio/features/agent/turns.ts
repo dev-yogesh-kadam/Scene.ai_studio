@@ -262,7 +262,6 @@ export async function settle(chat: AgentChat, pending: Pending, end: Ending, ori
   forget(chat, pending.turn);
   const known = run && chat.runs.find((r) => r.turn && r.turn === pending.turn);
   if (run && !known) chat.runs.push(run);
-  chat.takeover = false; // sent once, with the message it was chosen for
   chat.busy = false;
   chat.pending = null;
   chat.changed(true);

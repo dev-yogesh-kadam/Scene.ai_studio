@@ -86,9 +86,6 @@ export class AgentChat {
   account: ClaudeAccountChoice | null = null;
   accounts: ClaudeAccountChoice[] = [];
   accountPick: number | null = null;
-  // The API key a stopped message offered was chosen (Ask me first): sent with the next message, so the studio keeps the
-  // chat's own account to return to. Opens the model picker, from a message whose account ran out.
-  takeover = false;
   openModels: (() => void) | null = null;
   version = 0;
   // Saving: `rev` is the copy's version, one more at every save, and the studio keeps only a newer one than it has, so
@@ -162,12 +159,6 @@ export class AgentChat {
   /** What opens the model picker (the picker sets it while it is shown). */
   setModelOpener(open: (() => void) | null) {
     this.openModels = open;
-  }
-  /** Go on, on the API key a stopped message offered (its account ran out; Ask me first): the box holds the message. */
-  continueOn(id: number) {
-    this.accountPick = id;
-    this.takeover = true;
-    void this.send();
   }
   /** The account to show: the one picked for the next message, else the chat's. */
   get accountShown(): ClaudeAccountChoice | null {
@@ -377,7 +368,9 @@ export class AgentChat {
       ? `${shownCredits(prices[name])} cr a message`
       : name && byTokens.includes(name)
         ? 'Charged by tokens'
-        : 'Free';
+        : name?.startsWith('chatgpt/')
+          ? 'Set a credit price in Admin'
+          : 'Free';
   }
   effortsOf(name: string | null) {
     return (name && this.models.efforts[name]) || { levels: [] as string[], default: null };

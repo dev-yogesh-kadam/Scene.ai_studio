@@ -424,3 +424,10 @@ def client(tmp_path, request):
             yield test_client
         finally:
             claude.converse = live
+
+
+@pytest.fixture
+def admin_everywhere(monkeypatch):
+    """A Studio admin acts as the Owner in every organization (Task 32's rule; off since 31 Dec: orgs.ADMIN_EVERYWHERE)."""
+    from scene import orgs
+    monkeypatch.setattr(orgs, "ADMIN_EVERYWHERE", True)

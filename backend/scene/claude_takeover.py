@@ -1,28 +1,4 @@
-"""Automatic takeover, Claude to Claude (migration 0030; docs/claude-on-this-pc.md, "Takeover").
-
-A chat runs on its account (claude_accounts.py). When that account can't answer, its usage limit reached ("limit"),
-it can't pay ("billing"), it is signed out or its key refused ("signed_out"), or a key's monthly budget is spent
-("budget"), the chat goes on, on the next Anthropic **API key** by priority. Never on another subscription, and never on
-another family of models: only keys of the Anthropic provider are looked at (claude_accounts.every). Anything else
-(an ordinary error, a call the policy refused, a long answer, Stop) is never taken over. Anthropic overloaded is waited
-out on the same account: another account doesn't help there (workspace, OVERLOADED_WAITS).
-
-- **Where to** (`successor`): a key that is on and works, is not resting, has a monthly budget with room for a turn
-  (RESERVE["turn"]) and has the chat's model (its models as the provider last listed them; a key never checked is
-  tried). A key whose organization ran out (its limits and its credit are the organization's) takes the others of that
-  organization out with it.
-- **Resting** (`rest`): the account that ran out rests until the reset time Claude reported, else REST seconds, so the
-  next messages don't try it first (claude_account_rests: it survives a restart). A refused key is marked
-  invalid instead, until an admin checks it again.
-- **Money** (`Spending`, claude.SPEND): with a budget, each call the agent makes on the key reserves an estimate first
-  (RESERVE), so calls at once can't pass the budget together, and settles what its tokens cost after (credits.
-  CLAUDE_PRICES: an estimate). A key without a budget never takes over, and its use is not counted. At WARN of the
-  budget the admins are told (health.problems: an alert); at 100% the key is not used for the agent.
-- **Settings** (settings rows, the console): `claude_takeover` "auto" (take over at once) or "ask" (the chat stops and
-  offers the key); `claude_takeover_return` "1": a moved chat returns to its own account on its first message after it
-  is back, "0": it stays on the key.
-
-The functions here touch the database: async code runs them through db.offload."""
+"""Claude account cooldowns, interrupted turns and monthly API spending."""
 
 import time
 
@@ -30,38 +6,11 @@ from . import claude, claude_accounts, credits
 from .db import as_everyone, offload
 from .providers import registry
 
-MODE, RETURN = "claude_takeover", "claude_takeover_return"   # settings rows
-MODES = ("auto", "ask")
 REST = 15 * 60               # seconds an account that ran out rests when Claude gave no reset time
 RESERVE = {"call": 0.25, "turn": 2.0}   # US dollars a call reserves on a key's budget while it runs: an estimate
 WARN = 0.8                   # the share of a budget at which the admins are told
-OUT = ("limit", "billing", "signed_out", "budget")   # what takes a chat to an API key
+OUT = ("limit", "billing", "signed_out", "budget")   # account errors that stop the message
 ORGANIZATION = ("limit", "billing")   # an API key out for these: its organization is (its limits and credit are shared)
-
-
-# ---------------------------------------------------------------- settings
-
-def settings_of(db):
-    """{"mode": "auto" | "ask", "return_home": bool}."""
-    mode = db.setting(MODE, "auto")
-    return {"mode": mode if mode in MODES else "auto", "return_home": db.setting(RETURN, "1") != "0"}
-
-
-def save_settings(db, body):
-    """Change {"mode", "return_home"} (either). Returns what changed, in words for the audit log."""
-    said, now = [], settings_of(db)
-    if "mode" in body:
-        if body["mode"] not in MODES:
-            raise ValueError("Takeover is auto or ask.")
-        if body["mode"] != now["mode"]:
-            db.set_setting(MODE, body["mode"])
-            said.append("takeover: {}".format("take over automatically" if body["mode"] == "auto" else "ask me first"))
-    if "return_home" in body:
-        back = bool(body["return_home"])
-        if back != now["return_home"]:
-            db.set_setting(RETURN, "1" if back else "0")
-            said.append("moved chats return to their account: {}".format("yes" if back else "no"))
-    return said
 
 
 # ---------------------------------------------------------------- budgets
@@ -229,39 +178,6 @@ def rest(db, settings, account, reason, resets_at=None, now=None):
 OUT_SAID = {"limit": "Reached its usage limit.", "billing": "Could not pay for a message.", "signed_out": "Signed out."}
 
 
-def _has_model(db, key_id, model):
-    """Whether the key offers the model (its models as the provider last listed them); a key never listed: unknown,
-    tried."""
-    with as_everyone():
-        rows = db.all("SELECT model_id FROM provider_models WHERE key_id = ?", (int(key_id),))
-    if not rows:
-        return True
-    wanted = str(model or "").lower().split("/")[-1]
-    names = [str(r["model_id"]).lower() for r in rows]
-    return any(wanted == name or wanted in name for name in names)
-
-
-def successor(db, settings, account, reason, model, now=None):
-    """The API key a chat on `account` goes on, after it ran out for `reason`: (key account, "") or (None, why): "none"
-    (no API key), "budget" (no key with a budget that has room), "model" (no key has the model), "resting"."""
-    now = now or time.time()
-    keys = [a for a in claude_accounts.every(db, settings)
-            if a["kind"] == claude.KEY and claude_accounts.works(a) and a["id"] != (account or {}).get("id")]
-    if not keys:
-        return None, "none"
-    organization = _organization(account) if (account or {}).get("kind") == claude.KEY and reason in ORGANIZATION else ""
-    awake = [a for a in keys if not resting(a, now) and not (organization and _organization(a) == organization)]
-    if not awake:
-        return None, "resting"
-    room = budgets(db, now)
-    funded = [a for a in awake if a["id"] in room
-              and room[a["id"]]["spent_usd"] + room[a["id"]]["reserved_usd"] + RESERVE["turn"] <= room[a["id"]]["monthly_usd"]]
-    if not funded:
-        return None, "budget"
-    found = next((a for a in funded if _has_model(db, a["id"], model)), None)
-    return (found, "") if found else (None, "model")
-
-
 def _clock(when):
     """A reset time as the chat says it: "14:30", or "26 Dec, 09:00" when it is not within the day."""
     if not when:
@@ -272,11 +188,6 @@ def _clock(when):
 HEAD = {"limit": "{} reached its limit", "billing": "{} can't pay for more messages", "signed_out": "{} is signed out",
         "budget": "{} has spent its monthly budget", "resting": "{} is resting after reaching its limit",
         "out": "{} can't answer now"}
-WHY = {"none": "There is no API key to continue on.",
-       "resting": "The API keys are resting too.",
-       "budget": "No API key has a monthly budget with room left (an admin sets one in Servers & APIs → Providers).",
-       "model": "No API key has {model}. Choose another model.",
-       "": ""}
 
 
 def _head(account, reason):
@@ -287,22 +198,8 @@ def _back(reason, until):
     return " It is back at {}.".format(_clock(until)) if until and reason in ("limit", "billing", "resting") else ""
 
 
-def out_words(account, reason, until, why, model=""):
-    """What the chat says when its account ran out and nothing takes over: which account, when it is back, why no key
-    can go on."""
-    return "{}.{} {}".format(_head(account, reason), _back(reason, until), WHY.get(why, "").format(model=model or "this model")).strip()
-
-
-def asking_words(account, reason, until, key):
-    """Ask me first: the account is out, and the key that could go on is offered."""
-    return "{}.{} Continue on the API key{}? It is billed per use.".format(
-        _head(account, reason), _back(reason, until), "" if (key or {}).get("label") in ("", None, "API key") else " ({})".format(key["label"]))
-
-
-def line(account, reason, key):
-    """The one line the chat shows when it moves: "Main account reached its limit. Continuing on the API key." """
-    return "{}. Continuing on the API key{}.".format(
-        _head(account, reason), "" if (key or {}).get("label") in ("", None, "API key") else " ({})".format(key["label"]))
+def out_words(account, reason, until):
+    return "{}.{}".format(_head(account, reason), _back(reason, until))
 
 
 CONTINUE = ("{why} Before it stopped you had already done this:\n{done}\nDon't do any of it again: nothing may be rendered "

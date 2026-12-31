@@ -79,6 +79,8 @@ def current(db, settings):
                 if saved is not None:
                     value = vault.reveal(saved) if field in KEYS else saved
         found[field] = str(value or "").strip()
+    if registered is not None and "claude_connection" not in fixed:
+        found["claude_connection"] = claude.LOCAL_SIGNIN
     if found["claude_connection"] not in MODES:
         found["claude_connection"] = claude.LOCAL_SIGNIN
     found["fixed"] = sorted(fixed)
@@ -88,7 +90,11 @@ def current(db, settings):
 def apply(db, settings):
     """Put the connection in use in claude.CONNECTION: every call to Claude after this one goes by it."""
     found = current(db, settings)
+    from .claude_accounts import studio_folder
     claude.CONNECTION = {"mode": found["claude_connection"], "api_key": found["anthropic_api_key"]}
+    if found["claude_connection"] == claude.LOCAL_SIGNIN:
+        claude.CONNECTION["api_key"] = ""
+        claude.CONNECTION["config_dir"] = str(studio_folder(settings))
 
 
 def public(db, settings):

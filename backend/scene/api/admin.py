@@ -997,6 +997,67 @@ async def organization_person(ref: str, user_id: int, request: Request, user: di
             "role": role["role"] if role else None, "usage": usage}
 
 
+# ---------------------------------------------------------------- Join (31 Dec: one admin, org_join_emails)
+
+@router.get("/organizations/{ref}/join")
+async def organization_join_state(ref: str, request: Request, user: dict = Depends(admin_user)):
+    """Whether the signed-in admin may join organizations (admin_join.allowed); if so, their role here and its projects."""
+    from .. import admin_join
+    if not admin_join.allowed(request.app.state.settings, user):
+        return {"allowed": False}
+    return await offload(admin_join.state, request.app.state.db, ref, user["id"])
+
+
+@router.post("/organizations/{ref}/join")
+async def organization_join(ref: str, body: dict, request: Request, user: dict = Depends(admin_user)):
+    """The admin joins the organization as a listed member ({role}: manager, member or viewer), or changes their role."""
+    from .. import admin_join
+    state = request.app.state
+    admin_join.require(state.settings, user)
+    org, was = await offload(admin_join.join, state.db, ref, user, str(body.get("role") or ""))
+    role = orgs_labels(body.get("role"))
+    await offload(audit.record, request, user, "Joined an organization" if was is None else "Changed own role in an organization",
+                  org["ref"], "{} as {}".format(org["name"], role))
+    return await offload(admin_join.state, state.db, ref, user["id"])
+
+
+@router.post("/organizations/{ref}/leave")
+async def organization_leave(ref: str, request: Request, user: dict = Depends(admin_user)):
+    from .. import admin_join
+    state = request.app.state
+    admin_join.require(state.settings, user)
+    org = await offload(admin_join.leave, state.db, ref, user["id"])
+    await offload(audit.record, request, user, "Left an organization", org["ref"], org["name"])
+    return await offload(admin_join.state, state.db, ref, user["id"])
+
+
+@router.post("/organizations/{ref}/projects/{project_id}/join")
+async def organization_project_join(ref: str, project_id: int, body: dict, request: Request, user: dict = Depends(admin_user)):
+    """The admin joins one of the organization's projects ({role}: viewer, creator or manager)."""
+    from .. import admin_join
+    state = request.app.state
+    admin_join.require(state.settings, user)
+    org, project = await offload(admin_join.join_project, state.db, ref, project_id, user, str(body.get("role") or ""))
+    await offload(audit.record, request, user, "Joined a project", org["ref"],
+                  "{} in {} as {}".format(project["name"], org["name"], str(body.get("role"))))
+    return await offload(admin_join.state, state.db, ref, user["id"])
+
+
+@router.post("/organizations/{ref}/projects/{project_id}/leave")
+async def organization_project_leave(ref: str, project_id: int, request: Request, user: dict = Depends(admin_user)):
+    from .. import admin_join
+    state = request.app.state
+    admin_join.require(state.settings, user)
+    org, project = await offload(admin_join.leave_project, state.db, ref, project_id, user["id"])
+    await offload(audit.record, request, user, "Left a project", org["ref"], "{} in {}".format(project["name"], org["name"]))
+    return await offload(admin_join.state, state.db, ref, user["id"])
+
+
+def orgs_labels(role):
+    from .. import orgs
+    return orgs.LABELS.get(str(role or ""), str(role or ""))
+
+
 @router.post("/organizations/{ref}/credits")
 async def organization_credits(ref: str, body: dict, request: Request, user: dict = Depends(admin_user)):
     """Add credits to an organization, or take them (a negative amount; never below 0), with a note. The only way credits
@@ -1510,24 +1571,31 @@ async def _claude_connection(state, fresh=False):
             "status": await health.model_server(state, fresh)}
 
 
+@router.get("/chatgpt/status")
+async def chatgpt_status(request: Request, user: dict = Depends(admin_user)):
+    return await request.app.state.agent.chatgpt.manage("status")
+
+
+@router.post("/chatgpt/{action}")
+async def chatgpt_action(action: str, request: Request, user: dict = Depends(admin_user)):
+    if action not in ("login", "logout", "cancel", "check"):
+        raise HTTPException(404, "Unknown connection action.")
+    connection = request.app.state.agent.chatgpt
+    try:
+        if action == "cancel":
+            await connection.close()
+            return await connection.manage("status")
+        result = await connection.manage(action)
+    except Exception:
+        raise HTTPException(502, "Could not reach Codex. Check the CLI installation and ChatGPT device sign-in settings.")
+    if action in ("login", "logout"):
+        await offload(audit.record, request, user, "ChatGPT " + action, "", "")
+    return result
+
+
 @router.get("/claude-connection")
 async def get_claude_connection(request: Request, fresh: bool = False, user: dict = Depends(admin_user)):
     return await _claude_connection(request.app.state, fresh)
-
-
-@router.put("/claude-connection")
-async def put_claude_connection(body: dict, request: Request, user: dict = Depends(admin_user)):
-    """Pick the connection and paste its key; a key left blank keeps the one there is. In use from the next call to
-    Claude, here and in the app's other processes, with no restart."""
-    state = request.app.state
-    try:
-        said = await offload(claude_connection.save, state.db, state.settings, body)
-    except ValueError as error:
-        raise HTTPException(400, str(error))
-    health.forget(state, "model")   # the card and the Overview show the new one at once
-    if said:
-        await offload(audit.record, request, user, "Changed the Claude connection", "", "; ".join(said))
-    return await _claude_connection(state, fresh=True)
 
 
 @router.post("/claude-connection/test")

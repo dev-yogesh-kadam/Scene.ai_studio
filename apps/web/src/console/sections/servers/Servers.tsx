@@ -15,6 +15,7 @@ import { useConsole, useSection } from '../shared/context';
 import { BackTo, Loaded, failed, sure } from '../shared/ui';
 import { classesOf } from '../../../common/cx';
 import { type ConnectionData } from './ClaudeConnection';
+import { ChatGPTConnection } from './ChatGPTConnection';
 import { ClaudeAccounts } from './ClaudeAccounts';
 import { ProviderPage, ProviderTile, ProvidersPart } from './Providers';
 import { RENDER_MACHINE, RenderMachine, type RenderMachineData } from './RenderMachine';
@@ -323,12 +324,10 @@ function OtherTiles({ d, refresh }: { d: Data; refresh: () => Promise<void> }) {
     <>
       <ProviderTile
         to="/endpoints/claude"
-        title="Anthropic · Claude"
+        title="Claude & ChatGPT"
         testid="tile-claude"
         dot={claude?.online ? 'online' : claude ? 'offline' : ''}
-        line={
-          claude?.online === false && claude.detail ? claude.detail : "The agent's Claude: its subscriptions and keys"
-        }
+        line={claude?.online === false && claude.detail ? claude.detail : 'Studio model connections'}
       />
       <ProviderTile
         to="/endpoints/comfyui"
@@ -379,7 +378,7 @@ function Page({ id, d, refresh }: { id: string; d: Data; refresh: () => Promise<
   const provider = /^\d+$/.test(id) ? d.providers.providers.find((p) => String(p.id) === id) : undefined;
   const title =
     id === 'claude'
-      ? 'Anthropic · Claude'
+      ? 'Claude & ChatGPT'
       : id === 'comfyui'
         ? 'ComfyUI address'
         : id === 'render'
@@ -400,7 +399,10 @@ function Page({ id, d, refresh }: { id: string; d: Data; refresh: () => Promise<
         <BackTo path="/endpoints" label="APIs & servers" />
       </div>
       {id === 'claude' ? (
-        <ClaudeAccounts />
+        <>
+          <ClaudeAccounts />
+          <ChatGPTConnection />
+        </>
       ) : id === 'comfyui' ? (
         <ComfyConnection initial={d.comfy.url} />
       ) : id === 'render' ? (

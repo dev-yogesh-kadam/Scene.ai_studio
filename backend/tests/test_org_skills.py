@@ -109,6 +109,7 @@ def ids(client):
 # ---------------------------------------------------------------- each role, allowed and refused
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_a_creator_shares_and_waits_and_only_owner_manager_and_studio_admin_approve(client, world):
     w = world
     skill = my_skill(client, CY)

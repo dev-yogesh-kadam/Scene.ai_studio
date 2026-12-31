@@ -430,6 +430,7 @@ def test_one_count_a_day_for_invites_and_people_added(client, monkeypatch):
 # ---------------------------------------------------------------- the Studio admin
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_the_studio_admin_sees_manages_and_generates_in_an_organization_they_are_not_in(client):
     w = world(client)
     db = db_of(client)
@@ -565,6 +566,7 @@ def test_only_the_projects_owner_opens_it_to_the_organization(client):
     assert client.put("/api/projects/{}/org-open".format(w["cys"]), json={"role": "viewer"}).status_code == 200
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_a_studio_admin_in_the_organization_is_not_stopped_by_a_used_limit_on_claude_calls(client):
     w = world(client)
     put_in_org(client, w["north"], ADMIN, role="member")
@@ -589,6 +591,7 @@ def test_only_the_projects_owner_lowers_a_stored_manager_by_adding_them_again(cl
     assert stored == "manager"
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_a_studio_admin_not_in_the_organization_is_not_in_whos_here(client):
     import json as json_
     from test_presence import presence_from, refs, wait
@@ -647,6 +650,7 @@ def test_a_viewer_gets_no_price_outside_a_project_either(client):
     assert client.post("/api/estimate", json={"workflow": "video/@seedance_2_5", "org": w["north"]}).status_code == 200
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_opening_an_organization_is_audited_once_an_hour(client):
     w = world(client)
     as_(client, ADMIN)

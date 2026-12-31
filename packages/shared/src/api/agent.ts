@@ -11,6 +11,8 @@ export type AgentStatus = {
   prices?: Record<string, number>;
   by_tokens?: string[];
   efforts?: Record<string, { levels: string[]; default: string | null }>;
+  /** a ChatGPT model's card: its own words and context window ("272K") */
+  details?: Record<string, { about?: string; context?: string }>;
   hosted?: { id: string; name: string }[];
 };
 

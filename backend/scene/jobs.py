@@ -1271,15 +1271,13 @@ class JobManager:
 
         async def lookup(key):
             if key not in cache:
-                with as_everyone():
-                    row = await self.db.aone("SELECT id, name, filename, workflow, kind, settings, context, project_id, "
-                                             "user_id FROM generations WHERE id = ? AND user_id = ?", (int(key), owner))
-                    if row and not await offload(sharing.item_role, self.db, owner, row):   # an organization they left
-                        row = None
+                # theirs, or any of its module's by their project role (31 Dec: inside a module nothing is personal)
+                row = await offload(sharing.module_item, self.db, owner, int(key))
                 if not row:
-                    raise premiere.ExportError(f"Item {key} is unavailable. Only the owner can export its source files.")
-                path = (folder / row["filename"]).resolve()
-                if not path.is_relative_to(folder) or not path.is_file():
+                    raise premiere.ExportError(f"Item {key} is unavailable here.")
+                place = (await offload(self.outputs.folder, row["user_id"])).resolve()   # in its maker's folder
+                path = (place / row["filename"]).resolve()
+                if not path.is_relative_to(place) or not path.is_file():
                     raise premiere.ExportError(f"The source file for {row['name']} is missing.")
                 if row["kind"] not in ("video", "audio", "image") or not re.fullmatch(r"\.[A-Za-z0-9]{1,8}", path.suffix):
                     raise premiere.ExportError("A source is not a supported media file.")

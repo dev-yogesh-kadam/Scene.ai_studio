@@ -111,6 +111,7 @@ async function loadStatus(chat: AgentChat) {
     const shown = (name: string) => {
       const [sid, ...rest] = name.split('/');
       if (sid === 'claude' && rest.length) return claudeLabel(name); // "Opus 5.5"
+      if (sid === 'chatgpt' && rest.length) return rest.join('/'); // "gpt-6.3-astra": the picker's OpenAI section says whose
       return rest.length && services[sid] ? `${rest.join('/')} · ${services[sid]}` : name;
     };
     chat.models = {
@@ -119,6 +120,7 @@ async function loadStatus(chat: AgentChat) {
       prices: state.prices || {},
       byTokens: state.by_tokens || [],
       efforts: state.efforts || {},
+      details: state.details || {},
       shown,
     };
     chat.status = {

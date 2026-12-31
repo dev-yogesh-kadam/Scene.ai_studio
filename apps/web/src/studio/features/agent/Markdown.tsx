@@ -244,7 +244,7 @@ function MediaCard({ table, id, known, onPick }: { table: string; id: number; kn
             <Icon name="download" />
             {label('Download')}
           </a>
-          {table === 'item' && known.kind === 'video' && known.mine !== false && (
+          {table === 'item' && known.kind === 'video' && (
             <button
               type="button"
               className={act}

@@ -294,23 +294,21 @@ def test_the_agents_provider_is_picked_and_the_personal_subscription_rules_hold(
     db, settings = client.app.state.db, client.app.state.settings
     picked = desk.put("/api/admin/providers/agent", json={"provider_id": local["id"]}).json()
     assert picked["agent_provider"] == local["id"] and picked["testing"] == claude_connection.TESTING
-    assert claude.CONNECTION == {"mode": claude.LOCAL_SIGNIN, "api_key": ""}   # no key, ever
+    assert claude.CONNECTION["mode"] == claude.LOCAL_SIGNIN and not claude.CONNECTION["api_key"]
+    assert claude.CONNECTION["config_dir"].endswith("studio")
     assert db.setting("claude_connection") == "this_pc"   # the old card's setting, kept beside it
     assert claude_connection.testing()   # a personal subscription
     assert desk.delete("/api/admin/providers/%d" % local["id"]).status_code == 400   # the agent uses it
-    desk.put("/api/admin/providers/agent", json={"provider_id": anthropic["id"]})
-    assert claude.CONNECTION["mode"] == claude.API_KEY and not claude_connection.testing()
+    assert desk.put("/api/admin/providers/agent", json={"provider_id": anthropic["id"]}).status_code == 400
+    assert claude.CONNECTION["mode"] == claude.LOCAL_SIGNIN and claude_connection.testing()
     assert desk.put("/api/admin/providers/agent", json={"provider_id": 999}).status_code == 400
 
 
-def test_the_old_claude_card_writes_the_registry(client):
+def test_legacy_key_never_replaces_the_studio_subscription(client):
     from scene import claude, claude_connection
     register(client)
     db, settings = client.app.state.db, client.app.state.settings
     claude_connection.save(db, settings, {"mode": "api_key", "api_key": "sk-ant-abcdefgh"})
-    anthropic = next(p for p in registry.providers(db) if p["kind"] == "anthropic")
-    assert registry.keys(db, anthropic["id"])[0]["last4"] == "efgh" and registry.agent_provider_id(db) == anthropic["id"]
-    assert claude.CONNECTION == {"mode": claude.API_KEY, "api_key": "sk-ant-abcdefgh"}
-    claude_connection.save(db, settings, {"mode": "this_pc"})
-    local = next(p for p in registry.providers(db) if p["kind"] == "claude_local")
-    assert registry.agent_provider_id(db) == local["id"] and claude.CONNECTION == {"mode": claude.LOCAL_SIGNIN, "api_key": "sk-ant-abcdefgh"}
+    assert claude.CONNECTION["mode"] == claude.LOCAL_SIGNIN
+    assert not claude.connection_account()["api_key"] and claude.connection_account()["config_dir"].endswith("studio")
+    assert claude.CONNECTION["api_key"] == ""

@@ -22,7 +22,9 @@ and adds people in a project) are sharing.role_in's and sharing.may_people's.
   is a Manager (AFTER_HANDOVER).
 - The organization's own Admin role is gone. A row still stored as 'admin' is read as a Manager (`effective`); the
   stored name stays allowed in the database so nothing breaks.
-- A Studio admin (users.role 'admin', `studio_admin`) acts as the Owner in every organization, whether in it or not,
+- 31 Dec 2026 (user's choice): ADMIN_EVERYWHERE is off, so a Studio admin is in an organization only as its members
+  are: by being in it (the console's Join, admin_join.py, for the emails of org_join_emails), with that role. What
+  follows describes it when on. A Studio admin (users.role 'admin', `studio_admin`) acts as the Owner in every organization, whether in it or not,
   but is not a member: not listed, not told. Not while viewing Studio as another person (VIEWING), and never for the
   console's other staff roles. Their work is paid by that organization's credits with no limit of a person, project or
   module (credits._fits); an empty balance or an organization switched off still stops it.
@@ -72,6 +74,10 @@ RULES = {
                "limits": False, "public_links": False, "rename": False, "hand_over": False, "delete": False, "see_all": False},
 }
 
+# Whether a Studio admin acts as the Owner in every organization, in it or not (Task 32). Off since 31 Dec 2026 (the
+# user's choice): an admin is in only the organizations they are in, with their role there, like anyone.
+ADMIN_EVERYWHERE = False
+
 # The user id of a person whose Studio an admin is viewing (api/deps.current_user): that account's own Studio admin
 # rights are off for the request (a read-only view shows what the person sees, never more).
 VIEWING = contextvars.ContextVar("orgs_viewing", default=None)
@@ -85,7 +91,7 @@ def effective(role):
 def studio_admin(db, user_id):
     """Whether this account has the Studio admin's rights in every organization: users.role 'admin', not disabled,
     and not while someone views Studio as them. The console's other staff roles never."""
-    if not user_id or VIEWING.get() == user_id:
+    if not ADMIN_EVERYWHERE or not user_id or VIEWING.get() == user_id:
         return False
     with as_everyone():
         row = db.one("SELECT 1 FROM users WHERE id = ? AND role = 'admin' AND disabled = 0", (user_id,))
@@ -101,7 +107,7 @@ def acting_role(db, org_id, user_id):
                      "FROM organizations o WHERE o.id = ? AND o.deleted IS NULL", (user_id, user_id, org_id)) if org_id else None
     if row is None:
         return None
-    if row["admin"] and VIEWING.get() != user_id:
+    if ADMIN_EVERYWHERE and row["admin"] and VIEWING.get() != user_id:
         return "owner"
     return effective(row["role"])
 

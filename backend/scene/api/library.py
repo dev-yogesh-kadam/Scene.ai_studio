@@ -74,10 +74,8 @@ def _own(request, user, item_id, need=None):
         raise HTTPException(404, "No such item.")
     if sharing.role_in(db, user["id"], row["project_id"])[0] is None:
         raise HTTPException(404, "No such item.")
-    if need is None:
-        if row["user_id"] != user["id"]:
-            raise HTTPException(404, "No such item.")
-        need = "creator"
+    if need is None:   # rename, move, delete: anyone of the project who makes things, whoever made it (31 Dec, the
+        need = "creator"   # user's rule: inside a project nothing is personal; the project role decides)
     sharing.require(db, user, row["project_id"], need)
     return row
 
@@ -575,21 +573,20 @@ async def item_about(item_id: int, request: Request, user: dict = Depends(curren
 
 
 async def _export_lookup(request, owner):
-    """Rows of the exporter's own library only, with safe local paths (premiere.build trusts nothing else)."""
+    """Rows the exporter may use (theirs, or any of its module's by their project role: sharing.module_item; 31 Dec),
+    with safe local paths in their makers' folders (premiere.build trusts nothing else)."""
     state = request.app.state
     folder = (await offload(state.outputs.folder, owner)).resolve()
     cache = {}
 
     async def lookup(key):
         if key not in cache:
-            row = await state.db.aone("SELECT id, name, filename, workflow, kind, settings, context, project_id, user_id "
-                                      "FROM generations WHERE id = ? AND user_id = ?", (key, owner))
-            if row and not await offload(sharing.item_role, state.db, owner, row):   # made in an organization they left
-                row = None
+            row = await offload(sharing.module_item, state.db, owner, key if isinstance(key, int) else int(key))
             if not row:
-                raise HTTPException(404, f"Item {key} is unavailable. Only the owner can export its source files.")
-            path = (folder / row["filename"]).resolve()
-            if not path.is_relative_to(folder) or not path.is_file():
+                raise HTTPException(404, f"Item {key} is unavailable here.")
+            place = (await offload(state.outputs.folder, row["user_id"])).resolve()
+            path = (place / row["filename"]).resolve()
+            if not path.is_relative_to(place) or not path.is_file():
                 raise HTTPException(409, f"The source file for {row['name']} is missing.")
             if row["kind"] not in ("video", "audio", "image") or not re.fullmatch(r"\.[A-Za-z0-9]{1,8}", path.suffix):
                 raise HTTPException(409, "A source is not a supported media file.")

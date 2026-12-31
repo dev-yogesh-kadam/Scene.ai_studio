@@ -60,7 +60,6 @@ export async function sendMessage(chat: AgentChat, typed?: Typed) {
           model: userPrefs.agent().model,
           effort: chat.effortOf(chat.models.current) || null,
           ...(chat.accountPick != null ? { account: chat.accountPick } : {}),
-          ...(chat.takeover ? { takeover: true } : {}),
           direction: chat.direction,
           ...(chat.env.session ? { run: chat.env.session } : {}),
           tab: chat.env.tabName(),

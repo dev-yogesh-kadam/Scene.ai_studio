@@ -270,6 +270,7 @@ def test_someone_already_added_from_outside_keeps_their_place_and_is_marked(clie
         assert asks_of(client, w[key])[0]["status"] == "done"
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_the_studio_admin_is_never_invited_and_never_added_as_a_guest(client):
     w = world(client)
     as_(client, OWEN)

@@ -314,6 +314,31 @@ describe('the Chat tab', () => {
     ]);
     expect(rows.join(' ')).not.toMatch(/Fable|Mythos/);
   });
+
+  it("a ChatGPT model's card has its own words, its context and its effort buttons", async () => {
+    const gpt = 'chatgpt/gpt-6.3-astra';
+    const chat = chatOn(fresh(), [...[...LIST].filter(offeredModel), gpt]);
+    const models = { ...chat.models, details: { [gpt]: { about: 'Our most capable model.', context: '272K' } } };
+    // inside the menu's box, so the › opens the row's card under it
+    render(
+      <div className="model-pop">
+        <ChatPane chat={{ ...chat, models }} close={() => {}} />
+      </div>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: `Effort for ${gpt}` }));
+    expect(screen.getByText('Our most capable model.')).toBeTruthy();
+    expect(screen.getByText('272K')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'High' })).toBeTruthy();
+  });
+
+  it('one list by maker: a Claude section, then OpenAI for ChatGPT models; no Featured or All models', () => {
+    const { container } = render(
+      <ChatPane chat={chatOn(fresh(), [...[...LIST].filter(offeredModel), 'chatgpt/gpt-6.3-astra'])} close={() => {}} />,
+    );
+    const sections = [...container.querySelectorAll('[class*="pick-section"]')].map((el) => el.textContent);
+    expect(sections).toEqual(['Claude', 'OpenAI']);
+    expect(screen.getAllByRole('menuitemradio').at(-1)?.textContent).toContain('gpt-6.3-astra');
+  });
 });
 
 describe('model names', () => {

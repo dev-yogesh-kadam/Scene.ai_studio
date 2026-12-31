@@ -95,6 +95,7 @@ def force(client, item, state):
 
 # ---------------------------------------------------------------- who may do what
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_every_cell_of_the_role_table_straight_to_the_server(client):
     film, ep = team(client)
     expected = {   # (person, the role it gives): what each target state answers, from Draft
@@ -408,6 +409,7 @@ def test_the_latest_approved_counts_by_the_fixture():
         assert approval.winner_first(approved)[0]["id"] == case["winner"]
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_a_studio_admin_sets_every_state_in_an_older_project_too(client):
     client.app.state.settings.signups_per_day = 0
     register(client)

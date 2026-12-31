@@ -3,6 +3,7 @@
 project roles of 2.3, guests, someone removed losing what they made there by every route, one Owner always, moving an
 older project, invites to an organization, public links forbidden, older projects, Quick creations, and the migration."""
 
+import pytest
 import asyncio
 import json
 import threading
@@ -83,6 +84,7 @@ def call(client, method, path, body):
     return client.request(method.upper(), path, json=body)
 
 
+@pytest.mark.usefixtures("admin_everywhere")   # Task 32's rule, off since 31 Dec
 def test_outsiders_get_404_on_every_route_and_a_studio_admin_is_there_as_owner(client):
     north, south, _ = team(client)
     dan = user_id(client, DAN["email"])

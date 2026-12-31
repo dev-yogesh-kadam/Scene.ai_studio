@@ -295,22 +295,24 @@ async def frames_job(directory, item_id, lookup, settings, progress, owner_folde
     return {"notes": made["notes"], "summary": "PNG frames, {}, {} fps".format(said["size"], said["fps"]), "export": said}
 
 
-def lookup_for(db, user_id, folder):
-    """lookup(id) -> the row of one of the person's own library items with its safe local "path", its settings and
-    context read (what layers.stage reads); raises ExportError for anything else (another person's, a missing file)."""
+def lookup_for(db, user_id, folder, outputs=None):
+    """lookup(id) -> the row of a library item this person may use (theirs, or any of its module's by their project
+    role: sharing.module_item) with its safe local "path" in its maker's folder (`outputs`; `folder`, the person's own,
+    without), its settings and context read (what layers.stage reads); raises ExportError for anything else."""
     import json
-    folder = Path(folder).resolve()
+    from . import sharing
     cache = {}
 
     async def lookup(key):
         if key not in cache:
             from .db import offload
-            row = await offload(db.one, "SELECT id, name, filename, workflow, kind, settings, context, project_id, user_id "
-                                        "FROM generations WHERE id = ? AND user_id = ?", (int(key), int(user_id)))
+            row = await offload(sharing.module_item, db, int(user_id), int(key))
             if not row:
-                raise ExportError("Item {} is not in your library.".format(key))
-            path = (folder / row["filename"]).resolve()
-            if not path.is_relative_to(folder) or not path.is_file():
+                raise ExportError("Item {} is not here, or you may only look at it here.".format(key))
+            place = Path(outputs.folder(row["user_id"]) if outputs is not None else folder).resolve()
+            path = (place / row["filename"]).resolve()
+            folder_ok = path.is_relative_to(place)
+            if not folder_ok or not path.is_file():
                 raise ExportError("The file of {} is missing.".format(row["name"]))
             if row["kind"] not in ("video", "audio", "image") or not re.fullmatch(r"\.[A-Za-z0-9]{1,8}", path.suffix):
                 raise ExportError("A file of the film is not a picture, clip or sound.")

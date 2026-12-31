@@ -17,9 +17,9 @@ import re
 import shutil
 import time
 
-from . import kit, media, review
+from . import kit, media, review, sharing
 from .references import safe_name
-from .db import offload
+from .db import as_everyone, offload
 
 BOOK_ASSETS = 40        # saved assets in the agent's book
 BOOK_UPLOADS = 20       # uploads of the project in the book
@@ -174,8 +174,8 @@ def keep_named(db, folder, outputs, user_id, named, project=None):
     if not project:
         return kept
     for entry in named:
-        row = db.one("SELECT id, filename, about FROM generations WHERE id = ? AND user_id = ? AND kind = 'image'", (entry["item"], user_id))
-        source = outputs / row["filename"] if row else None
+        row = sharing.module_item(db, user_id, entry["item"], ("image",), module=project)   # anyone's in the module (31 Dec)
+        source = kit._maker_file(outputs, row, user_id) if row else None
         if not source or not source.is_file():
             continue
         kind = entry["type"]
@@ -232,6 +232,8 @@ def _asset_entry(row):
 def _item_entry(row, in_cast):
     entry = {"item": row["id"], "name": row["name"], "type": "made in this project", "kind": row["kind"],
              "shows": row["about"] or "", "_file": ("item", row["filename"]), "_table": "generations"}
+    if row.get("user_id"):   # whose folder its file is in: anyone of the module may have made it (path_of)
+        entry["_owner"] = row["user_id"]
     made = _prompt(row["settings"])
     if not entry["shows"] and made:
         entry["made_from"] = made[:240]
@@ -258,12 +260,20 @@ def _add_facts(entry, row):
 
 
 def _project_items(db, user_id, project, limit, kinds=("image", "video")):
-    """The project's newest pictures and clips. A long run's working files (its slices, trims, references) are left
-    out: there are hundreds of them, and the run's own state names them."""
-    where, params = ("project_id = ?", (user_id, project)) if project else ("project_id IS NULL", (user_id,))
+    """The project's newest pictures and clips, whoever made them (31 Dec, the user's rule: inside a module nothing is
+    personal; the caller is in the module). Outside a project, the user's own. A long run's working files (its slices,
+    trims, references) are left out: there are hundreds of them, and the run's own state names them."""
     marks = ", ".join("?" for _ in kinds)
-    return db.all("SELECT id, name, kind, filename, about, settings, workflow, created, review, rating, facts FROM generations WHERE user_id = ? AND "
-                  + where + " AND run = '' AND kind IN (" + marks + ") ORDER BY created DESC LIMIT ?", (*params, *kinds, limit))
+    columns = "SELECT id, user_id, name, kind, filename, about, settings, workflow, created, review, rating, facts FROM generations WHERE "
+    if project:
+        from . import sharing
+        if sharing.role_in(db, user_id, project)[0] is None:
+            return []
+        with as_everyone():
+            return db.all(columns + "project_id = ? AND run = '' AND kind IN (" + marks + ") ORDER BY created DESC LIMIT ?",
+                          (project, *kinds, limit))
+    return db.all(columns + "user_id = ? AND project_id IS NULL AND run = '' AND kind IN (" + marks + ") ORDER BY created DESC LIMIT ?",
+                  (user_id, *kinds, limit))
 
 
 def _uploads(db, user_id, project, limit):
@@ -292,7 +302,8 @@ def book(db, user_id, project, pinned=None):
         entry = _item_entry(row, set())
         if number >= BOOK_FULL_ITEMS:
             entry = {"item": entry["item"], "name": entry["name"], "kind": entry["kind"], "brief": True,
-                     "shows": entry["shows"][:90], "_file": entry["_file"], "_table": entry["_table"]}
+                     "shows": entry["shows"][:90], "_file": entry["_file"], "_table": entry["_table"],
+                     **({"_owner": entry["_owner"]} if entry.get("_owner") else {})}
         entries.append(entry)
     return entries
 
@@ -373,6 +384,12 @@ async def analyse(state, user_id, entry, model=None):
     return found
 
 
+def _keep_about(db, table, shows, key, owner):
+    """A description kept on its row: of anyone's item in the module, under its maker (the caller may read it)."""
+    with as_everyone():
+        db.run("UPDATE {} SET about = ? WHERE id = ? AND user_id = ?".format(table), (shows, key, owner))
+
+
 async def describe_missing(state, user_id, entries, limit=DESCRIBE_AT_ONCE, seconds=DESCRIBE_SECONDS, model=None):
     """Have the agent's model look at the pictures and videos of the book that have no description yet, up to
     `limit` of them, the ones given in full first, and keep what it writes. The entries are updated in place. A model
@@ -400,7 +417,7 @@ async def describe_missing(state, user_id, entries, limit=DESCRIBE_AT_ONCE, seco
             return False
         entry["shows"] = shows if not entry.get("brief") else shows[:90]
         entry.pop("made_from", None)
-        await state.db.arun("UPDATE {} SET about = ? WHERE id = ? AND user_id = ?".format(entry["_table"]), (shows, key[1], user_id))
+        await offload(_keep_about, state.db, entry["_table"], shows, key[1], entry.get("_owner") or user_id)
         return True
 
     tasks = [asyncio.ensure_future(one(entry)) for entry in waiting]

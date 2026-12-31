@@ -29,6 +29,19 @@ MOTION_WORKFLOW = credits.MOTION   # what a rendered motion graphic is filed and
 FILM_WAIT = 900          # seconds the agent waits for one film operation (a long film joined, a retime) before giving up
 
 
+async def _item(state, user, item_id, kind):
+    """An item of this kind the user may use: theirs, or any of its module's when their project role lets them make
+    things (31 Dec, the user's rule: inside a module nothing is personal; sharing.module_item)."""
+    if isinstance(item_id, str) and item_id.isdigit():
+        item_id = int(item_id)
+    return await offload(sharing.module_item, state.db, user["id"], item_id, (kind,))
+
+
+def _file(state, row):
+    """An item's file, in its maker's folder."""
+    return sharing.item_file(state.outputs, row)
+
+
 async def _kept(state, user, row, project_id=None, place=True):
     """A row of the user's, unless it was made in an organization's project they are no longer let into (there the
     project role decides, sharing.item_role), or (`place`) it would be carried out of its organization into
@@ -50,11 +63,10 @@ async def export_timeline(body: dict, request: Request, user: dict = Depends(cur
     project_id = await offload(_workspace()._project_id, request, user, body.get("project_id")) or None
     parts = []
     for clip in clips:
-        row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'",
-                                                           (clip.get("id"), user["id"])), project_id)
+        row = await _kept(state, user, await _item(state, user, clip.get("id"), "video"), project_id)
         if row is None:
             raise HTTPException(404, "A clip on the timeline is no longer in your library.")
-        if not (await offload(state.outputs.folder, user["id"]) / row["filename"]).is_file():
+        if not _file(state, row).is_file():
             raise HTTPException(404, "The file of {} is missing from storage.".format(row["name"]))
         try:
             parts.append({"id": row["id"], "start": float(clip.get("start") or 0), "end": float(clip.get("end") or 0)})
@@ -83,8 +95,8 @@ async def assemble(body: dict, request: Request, user: dict = Depends(current_us
     parts, missing = [], []
     for n, clip in enumerate(clips):
         clip = clip if isinstance(clip, dict) else {}
-        row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'", (clip.get("id"), user["id"])), project_id)
-        if row is None or not (folder / row["filename"]).is_file():
+        row = await _kept(state, user, await _item(state, user, clip.get("id"), "video"), project_id)
+        if row is None or not _file(state, row).is_file():
             missing.append(str(clip.get("name") or "Clip {}".format(n + 1)))   # every clip looked at: all are named
             continue
         try:
@@ -96,9 +108,8 @@ async def assemble(body: dict, request: Request, user: dict = Depends(current_us
     end_video = None
     if body.get("end_video") is not None:
         given = body["end_video"]
-        row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'",
-                                                           (given if isinstance(given, int) and not isinstance(given, bool) else -1, user["id"])), project_id)
-        if row is None or not (folder / row["filename"]).is_file():
+        row = await _kept(state, user, await _item(state, user, given if isinstance(given, int) and not isinstance(given, bool) else -1, "video"), project_id)
+        if row is None or not _file(state, row).is_file():
             missing.append(str(body.get("end_name") or "The ending"))
         else:
             row_settings = row["settings"] if isinstance(row["settings"], dict) else json.loads(row["settings"] or "{}")
@@ -109,8 +120,8 @@ async def assemble(body: dict, request: Request, user: dict = Depends(current_us
         raise HTTPException(404, cut_not_ready(missing))
     music = None
     if body.get("music"):
-        row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'audio'", (body["music"], user["id"])), project_id)
-        if row is None or not (folder / row["filename"]).is_file():
+        row = await _kept(state, user, await _item(state, user, body["music"], "audio"), project_id)
+        if row is None or not _file(state, row).is_file():
             raise HTTPException(404, "The music of the cut is no longer in your library.")
         music = row["id"]
 
@@ -142,7 +153,7 @@ async def add_sound(body: dict, request: Request, user: dict = Depends(current_u
     state = request.app.state
     rows = {}
     for key, kind, what in (("video", "video", "a video"), ("audio", "audio", "a sound")):
-        rows[key] = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = ?", (body.get(key), user["id"], kind)),
+        rows[key] = await _kept(state, user, await _item(state, user, body.get(key), kind),
                                 place=False)   # where it is filed is known below: its organization is asked there
         if rows[key] is None:
             raise HTTPException(400, "Choose {} from your library.".format(what))
@@ -153,9 +164,7 @@ async def add_sound(body: dict, request: Request, user: dict = Depends(current_u
     for key in ("video", "audio"):
         if not await offload(sharing.source_fits, state.db, user["id"], rows[key], project_id):
             raise HTTPException(400, "Choose {} from this project's organization.".format("a video" if key == "video" else "a sound"))
-    folder = await offload(state.outputs.folder, user["id"])
-    if not (folder / rows["video"]["filename"]).is_file() or \
-            not (folder / rows["audio"]["filename"]).is_file():
+    if not _file(state, rows["video"]).is_file() or not _file(state, rows["audio"]).is_file():
         raise HTTPException(404, "A file is missing from storage.")
     replace = body.get("replace") is True
     placed = {}   # the shots it belongs to and its board, for the canvas (placement.py)
@@ -226,11 +235,11 @@ async def _motion_seconds(state, user, body):
     values = motion.clean(template, body.get("values") if isinstance(body.get("values"), dict) else {})
     if template["needs"] != "video":
         return float(values.get("seconds", 5)), MOTION_WORKFLOW
-    row = await _kept(state, user, await state.db.aone("SELECT * FROM generations WHERE id = ? AND user_id = ? AND kind = 'video'", (body.get("source"), user["id"])),
+    row = await _kept(state, user, await _item(state, user, body.get("source"), "video"),
                       place=False)
     if row is None:
         raise HTTPException(400, "Select a video on the canvas first: {} is laid over a video.".format(template["title"].lower()))
-    source = await offload(state.outputs.folder, user["id"]) / row["filename"]
+    source = _file(state, row)
     if not source.is_file():
         raise HTTPException(404, "The file of {} is missing from storage.".format(row["name"]))
     return (await media.probe(source))["seconds"], credits.OVERLAY
@@ -273,8 +282,7 @@ async def motion_render(body: dict, request: Request, user: dict = Depends(curre
     else:                  # one of the templates, on its own or over a video
         template = next(t for t in motion.templates() if t["id"] == body.get("template"))
         values = motion.clean(template, body.get("values") if isinstance(body.get("values"), dict) else {})
-        row = await _kept(state, user, await state.db.aone("SELECT id, name, project_id, user_id FROM generations WHERE id = ? AND user_id = ? "
-                                                           "AND kind = 'video'", (body.get("source"), user["id"])), project_id) if template["needs"] == "video" else None
+        row = await _kept(state, user, await _item(state, user, body.get("source"), "video"), project_id) if template["needs"] == "video" else None
         name = (values.get("title") or template["title"])[:80]
         settings = {"workflow_title": "Motion graphics · " + template["title"], "template": template["id"], "values": values,
                     "prompt": " · ".join(str(values[key]) for key in ("title", "subtitle") if values.get(key)),
@@ -385,11 +393,10 @@ async def _named_videos(state, user, project, step):
 async def _ending_video(state, user, project, item):
     """Task 59: the finished video (library id `item`) an assemble step ends on, of this project (or, out of any
     project, the user's own): {"id", "name", "route"} (agent.ending_route), or None when it is not there. The user's own
-    only, as /edit/assemble takes them: a teammate's video would pass here and be refused once the shots are paid for.
+    only before 31 Dec; now any of the module's a teammate made too, as /edit/assemble takes them (sharing.module_item).
     (_named_videos still takes a shared project's members' takes, as it did before Task 59.)"""
     if project:
-        row = await state.db.aone("SELECT id, user_id, name, filename, workflow, settings FROM generations WHERE kind = 'video' "
-                                  "AND project_id = ? AND user_id = ? AND id = ?", (project, user["id"], item))
+        row = await offload(sharing.module_item, state.db, user["id"], item, ("video",), project)
     else:
         row = await state.db.aone("SELECT id, user_id, name, filename, workflow, settings FROM generations WHERE kind = 'video' "
                                   "AND user_id = ? AND project_id IS NULL AND id = ?", (user["id"], item))

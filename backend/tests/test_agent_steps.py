@@ -502,7 +502,7 @@ def secret_turn(client, monkeypatch):
 
     async def ask(system, message, workflow_ids, history=(), model=None):
         tracker, tools = captured[-1]
-        steps.note(tracker, "switch", claude_takeover.line({"label": SECRETS["email"]}, "limit", {"label": "Team key"}),
+        steps.note(tracker, "switch", claude_takeover.out_words({"label": SECRETS["email"]}, "limit", None),
                    safe=steps.SWITCHED, kind="account")
         await tools["web_fetch"]({"text": "https://example.com/fox"})
         return await gate_ask(system, message, workflow_ids, history, model)
@@ -796,7 +796,7 @@ def test_a_users_own_failed_turn_says_the_studios_words_and_keeps_no_raw_error(c
     assert row(client)["error"] == turns.STOPPED_WORDS and "boom" not in json.dumps(client.get("/api/agent/turns/" + TURN).json())
 
 
-def test_after_a_takeover_the_next_account_is_told_only_finished_work(client, monkeypatch):
+def test_overload_retry_includes_only_finished_work(client, monkeypatch):
     from test_takeover import out, plan as takeover_plan, studio
     studio(client)
     stuck = []
@@ -818,7 +818,7 @@ def test_after_a_takeover_the_next_account_is_told_only_finished_work(client, mo
             await tools["page_read"]({"path": "@hyperframes/nope.md"})          # failed
             stuck.append(asyncio.ensure_future(tools["page_build"]({"path": "demo", "text": "One scene."})))   # running
             await asyncio.sleep(0.05)
-            out("limit", called=["find_assets", "page_read", "page_build"])
+            out("overloaded", called=["find_assets", "page_read", "page_build"])
         for task in stuck:
             task.cancel()
         return {"thought": "", "reply": "Done.", "steps": [], "tokens": {"prompt": 10, "answer": 5},

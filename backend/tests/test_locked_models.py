@@ -141,12 +141,16 @@ def test_the_card_menu_never_prices_a_locked_model(client, studio):
 
 # ---------------------------------------------------------------- the agent
 
-def test_the_agent_gets_no_locked_model_and_never_hears_of_one_unless_named(client, studio, monkeypatch):
+def test_the_agent_gets_no_locked_model_and_sees_it_only_marked_locked(client, studio, monkeypatch):
     ref, film = studio
     choose(client, ref, "comfyui")
     seen, _ = agent_turn(client, monkeypatch, {"instruction": "Make a video of a red kite", "project_id": film})
     assert not set(seen["ids"]) & {PAID_VIDEO, PAID_IMAGE} and COMFY_VIDEO in seen["ids"]
-    assert "Seedance" not in seen["message"] and "never bring one up yourself" in seen["message"]
+    assert "never bring one up yourself" in seen["message"]
+    # 31 Dec: the models list shows it, marked, with the rule never to use it even when asked
+    said = [x for x in seen["message"].splitlines() if "Seedance" in x]
+    assert said and all("LOCKED: " in x for x in said)
+    assert "A model marked LOCKED may not be used in this project" in seen["message"]
 
 
 def test_the_agent_asked_for_a_locked_model_by_name_says_why_and_offers_a_comfyui_one(client, studio, monkeypatch):

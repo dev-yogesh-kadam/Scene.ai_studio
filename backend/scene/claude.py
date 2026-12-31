@@ -87,7 +87,7 @@ API_KEY, LOCAL_SIGNIN = "api_key", "this_pc"   # the connections (claude_connect
 CONNECTION = {"mode": LOCAL_SIGNIN, "api_key": ""}
 # Variables that would make Claude Code use an API key or token instead of its sign-in: never given to it on this PC's
 # sign-in, so the subscription is what is used, and never a key that happens to be in the studio's environment.
-KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES")
 # Where Claude Code keeps its sign-in and sessions. Set by LocalProgram from the account alone, never from a call's env:
 # a subscription's own folder; for an account whose folder is "" (the first account, and every API key), Claude Code's
 # own, as the studio was started (its CLAUDE_CONFIG_DIR, else ~/.claude): the folder the first account had all along.
@@ -119,7 +119,7 @@ PAYER_CHECK = None
 NOT_INSTALLED = ("Claude Code is not installed on this PC: install it (claude.ai/code), so `claude` is on PATH or in "
                  "~/.local/bin.")
 NO_API_KEY = "Paste an Anthropic API key, or pick Claude on this PC, in Servers & APIs → Providers."
-SIGNED_OUT_HERE = "Signed out. Press Sign in on Claude on this PC, in Servers & APIs → Providers."
+SIGNED_OUT_HERE = "Signed out. Open APIs & servers → Claude & ChatGPT and sign in to Studio Claude."
 
 
 def connection_account():
@@ -127,7 +127,7 @@ def connection_account():
     if CONNECTION.get("mode") == API_KEY:
         return {"id": 0, "kind": KEY, "label": "API key", "api_key": CONNECTION.get("api_key") or "", "config_dir": "",
                 "limit": None, "owner_id": None, "refused": ""}
-    return {"id": 0, "kind": SUBSCRIPTION, "label": "Claude on this PC", "api_key": "", "config_dir": "", "limit": None,
+    return {"id": 0, "kind": SUBSCRIPTION, "label": "Studio Claude", "api_key": "", "config_dir": CONNECTION.get("config_dir", ""), "limit": None,
             "owner_id": None, "refused": ""}
 
 

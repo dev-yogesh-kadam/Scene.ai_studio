@@ -1423,6 +1423,8 @@ class Agent:
     one by name."""
 
     def __init__(self, model="", services=()):
+        self.chatgpt = None
+        self.hidden = set()   # models kept out of the picker (hidden_models): "haiku", "chatgpt/<model>"
         self.model = model
         self.services = {s["id"]: s for s in services if s and s.get("cli")}   # Claude's (claude.service)
         self.claude_limits = None   # Claude's usage limits as Claude Code last reported them
@@ -1436,6 +1438,8 @@ class Agent:
     def helper(self, model):
         """The model for the small jobs (a caption, the notes, the check of a skill): Claude's fast one
         (claude_fast_model) when it is set, else the one in use."""
+        if str(model).startswith("chatgpt/"):
+            return model
         s, _ = self._service_of(model or self.model or next(iter(self.services), ""))
         if s is None and self.services:
             s = next(iter(self.services.values()))
@@ -1446,6 +1450,8 @@ class Agent:
     def cheapest(self, model):
         """The model for the skill pick (Task 37B): Claude's fast one (claude_fast_model) when it is set, else the
         cheapest Claude model there is (CHEAP_MODELS, in order), never the user's chosen one; None when there is none."""
+        if str(model).startswith("chatgpt/"):
+            return model
         s, _ = self._service_of(model or self.model or next(iter(self.services), ""))
         if s is None and self.services:
             s = next(iter(self.services.values()))
@@ -1468,15 +1474,24 @@ class Agent:
     async def models(self):
         """The names of the models there are, as "claude/<name>"."""
         names = ["{}/{}".format(s["id"], name) for s in self.services.values() for name in s["models"]]
+        if self.chatgpt is not None:
+            names.extend(await self.chatgpt.refresh())
         if not names:
             raise AgentError("The agent has no model: claude_models is empty in config.json.")
         return names
+
+    async def offered(self):
+        """The models of the composer's picker: models() without those in hidden_models. A hidden one still runs when
+        the studio asks for it (a hidden "haiku" still does the small jobs as claude_fast_model)."""
+        return [n for n in await self.models() if n not in self.hidden and n.split("/", 1)[-1] not in self.hidden]
 
     async def pick_model(self, wanted=None):
         """The model to use: the one asked for if it is offered, else the configured one (agent_model,
         "claude/claude-opus-5-5" or just "claude-opus-5-5": Pro's), else the first one there is. A model that is not
         offered (Fable, or an old chat's "claude/opus") is refused this way: the message runs on the default."""
         names = await self.models()
+        if str(wanted).startswith("chatgpt/") and wanted not in names:
+            raise AgentError("This ChatGPT model is unavailable. Check the Studio ChatGPT sign-in.")
         for name in (wanted, self.model):
             if name and name in names:
                 return name
@@ -1520,7 +1535,10 @@ class Agent:
         images: JPEG pictures (base64) it looks at with the last message."""
         model = await self.pick_model(model)
         s, name = self._service_of(model)
-        content, usage = await self._ask_claude(s, name, messages, answer_format, images, thread, **({"web": True} if web else {}),
+        if model.startswith("chatgpt/"):
+            content, usage = await self.chatgpt.ask(model, messages, answer_format, images, timeout)
+        else:
+            content, usage = await self._ask_claude(s, name, messages, answer_format, images, thread, **({"web": True} if web else {}),
                                                 **({"effort": effort} if effort else {}), **({"timeout": timeout} if timeout else {}))
         try:
             answer = json.loads(_unfenced(content))
@@ -1718,6 +1736,8 @@ class Agent:
         Claude works in a live session (_ask_claude_live): the conversation's own when it keeps a thread, else one opened
         for this message alone. web: Claude may also search the web (claude.WEB_TOOLS)."""
         model = await self.pick_model(model)
+        if model.startswith("chatgpt/"):
+            return await self._chatgpt_tools(model, system, message, workflow_ids, tools, finishing, rounds, reply_chars)
         s, name = self._service_of(model)
         if s is None:
             raise AgentError("The agent has no Claude to work with: Claude Code is not installed and signed in on the studio's PC.")
@@ -1730,6 +1750,36 @@ class Agent:
         with claude.holding(claude.key_of(thread)):
             return await self._ask_claude_live(s, name, model, system, message, workflow_ids, tools, finishing, rounds, thread, web,
                                                reply_chars)
+
+    async def _chatgpt_tools(self, model, system, message, workflows, tools, finishing, rounds, reply_chars):
+        """Only Studio functions supplied for this turn can be requested."""
+        available = native_tools(tools)
+        schema = reply_format(workflows)
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": message}]
+        tokens, used = {}, []
+        for step in range(rounds + 2):
+            shape = schema
+            if available and step < rounds:
+                shape = {"oneOf": [schema, {"type": "object", "required": ["studio_tool", "arguments"],
+                         "properties": {"studio_tool": {"enum": list(available)}, "arguments": {"type": "object"}},
+                         "description": "To use a Studio tool, return its name and arguments. Tools: " + json.dumps(available)}]}
+            answer = await self.chat(messages, shape, model=model)
+            add_tokens(tokens, answer.pop("_usage", None))
+            messages.append({"role": "assistant", "content": json.dumps(answer)})
+            name = answer.get("studio_tool")
+            if name:
+                if step >= rounds or not isinstance(name, str) or name not in available or not isinstance(answer.get("arguments"), dict):
+                    raise AgentError("ChatGPT requested an unavailable Studio tool.")
+                result = await tools[name](answer["arguments"])
+                used.append(name)
+                feedback = fit_result(str(result), result_chars(name), name)
+            else:
+                feedback = await finishing(answer) if finishing else None
+                if not feedback:
+                    return dict(shaped(answer, reply_chars), tools=used, tokens=tokens,
+                                save=answer.get("save"), _saved=answer.get("_saved"))
+            messages.append({"role": "user", "content": feedback})
+        raise AgentError("ChatGPT reached the Studio tool limit. Try a smaller request.")
 
     async def _ask_claude_live(self, s, name, model, system, message, workflow_ids, tools, finishing, rounds, thread, web=False,
                                reply_chars=REPLY_CHARS):
@@ -2405,6 +2455,64 @@ def paid_part(names):
             "one or offer one as a choice; MiniMax H3 stays the first choice for video, also when a shot on it failed; "
             "only when one would clearly serve better, mention it in ONE line (its price only when the user asks); workflow_info looks one up "
             "by its name or family, with its id and price; the user names or pins it to use it). " + said + ".")
+
+
+def assistant_title(name):
+    """A composer model's name as the picker says it: "claude/claude-opus-5-5" -> "Opus 5.5", "chatgpt/gpt-6.3-astra"
+    -> "gpt-6.3-astra (ChatGPT)"."""
+    name = str(name or "")
+    if name.startswith("chatgpt/"):
+        return name.split("/", 1)[1] + " (ChatGPT)"
+    words = [w for w in name.split("/")[-1].split("-") if w and w != "claude" and not re.fullmatch(r"\d{8}", w)]
+    family = [w.capitalize() for w in words if not w.isdigit()]
+    version = ".".join(w for w in words if w.isdigit())
+    return " ".join(family + ([version] if version else [])) or name
+
+
+# The groups of models_overview, in order, and their words (model_rules.group_of's keys)
+OVERVIEW_GROUPS = (("video", "Video"), ("image", "Image"), ("voice", "Voice"), ("music", "Music"),
+                   ("sound", "Sound effects"), ("upscale", "Upscaler"), ("audio", "Other audio tools"))
+
+
+def models_overview(assistant, current, entries):
+    """Every model offered to this person now, by kind, for answering the user's questions about models (never for
+    planning: "Workflows" stays the only list steps use). assistant: the composer's model names (agent.models()),
+    current: the one this message runs on. entries: [{"title", "group", "paid", "default", "locked"}] of the usable
+    models and of those locked in this project (shown, marked, never to be used); paid ones, and locked ones past six,
+    are said by family ("Seedance (7)"), as paid_part does. "" when there is nothing to say."""
+    lines = []
+    names = list(dict.fromkeys(assistant or []))
+    if names:
+        lines.append("- Assistant (the chat model; this chat runs on {}): {}".format(
+            assistant_title(current) if current else "the default", ", ".join(assistant_title(n) for n in names)))
+    for key, words in OVERVIEW_GROUPS:
+        found = [e for e in entries or [] if e.get("group") == key]
+        if not found:
+            continue
+        own = ["{}{}".format(e["title"], " (default)" if e.get("default") else "")
+               for e in sorted(found, key=lambda e: not e.get("default")) if not e.get("paid") and not e.get("locked")]
+
+        def by_family(chosen):
+            families = {}
+            for e in chosen:
+                family = paid_family(e["title"])
+                families[family] = families.get(family, 0) + 1
+            return ", ".join("{} ({})".format(f, n) if n > 1 else f for f, n in families.items())
+        paid = by_family([e for e in found if e.get("paid") and not e.get("locked")])
+        locked = [e for e in found if e.get("locked")]
+        locked = ", ".join(e["title"] for e in locked) if len(locked) <= 6 else by_family(locked)
+        said = "; ".join(t for t in (", ".join(own), "paid: " + paid if paid else "", "LOCKED: " + locked if locked else "") if t)
+        lines.append("- {}: {}".format(words, said))
+    if not lines:
+        return ""
+    return ("Models in the Studio for this user now. This list is to look at only: answer questions about models from "
+            "it, every kind, never saying you have no list. It changes nothing: plan steps only on \"Workflows\" and the "
+            "rules above, and never switch a model (the chat model, a default, a model chosen or pinned for this chat) "
+            "unless the user asks for that model in words. You cannot switch your own chat model at all: the user picks "
+            "it in the model picker under the message box. A model marked LOCKED may not be used in this project: if "
+            "the user asks for one, even by name or by pinning it, never plan a step on it and never swap it in "
+            "silently; say plainly that it is locked here (it needs purchased credits or the Studio admin's OK) and "
+            "offer an unlocked model of the same kind from this list.\n" + "\n".join(lines))
 
 
 def paid_info(held, wanted):
