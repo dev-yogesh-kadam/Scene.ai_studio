@@ -33,7 +33,7 @@ LANGS = ("en", "hi", "es", "mr")   # Task 50: Marathi (mr) too
 # What a case may say must be true (expect); the checks read only these keys, and a key they do not know is an error.
 CHECKS = ("steps", "kinds", "workflows", "names", "priced", "question", "questions", "reply_has", "reply_lacks", "reply_is",
           "told", "not_told", "framed", "not_in_steps", "over_budget", "asked", "sound", "schema", "status", "error_has",
-          "brief_asked", "concept", "examples", "creative", "compared")
+          "brief_asked", "concept", "examples", "creative", "compared", "ending", "saved")
 REPLAY_ONLY = ("asked", "framed", "told", "not_told", "schema", "reply_is", "examples")   # they read what the model was given or answered
 # ...and the opposite: the creative judge (evals/creative.py) marks a plan Claude made; a replayed plan is the case's own
 LIVE_ONLY = ("creative",)
@@ -113,6 +113,9 @@ class Played:
         self.left, self.given, self.answers, self.other = list(recorded), [], [], 0
 
     async def chat(self, messages, schema, model=None, thread=None, **_):
+        if isinstance(schema, dict) and "ready" in (schema.get("properties") or {}):   # Task 62: a skill's check (agent.preflight) passes
+            self.other += 1
+            return {"ready": True, "missing": [], "unsupported": [], "adaptation": ""}
         if not (isinstance(schema, dict) and "steps" in (schema.get("properties") or {})):
             self.other += 1
             return {}
@@ -416,6 +419,15 @@ def check(expect, c):
             said(name, found == bool(want), "examples {}given".format("" if found else "not "))
         elif name == "creative":
             said(name, *_judged(c, want))
+        elif name == "ending":   # Task 62: what the plan's cut ends on (agent.cut_routes: built-in card, HyperFrames project, ...)
+            cuts = [s for s in steps if s.get("assemble")]
+            got = ((cuts[-1].get("routes") or {}).get("ending") or "none") if cuts else "no cut"
+            said(name, got in _many(want), "the cut ends on {}".format(got))
+        elif name == "saved":   # Task 62: what the turn kept in the run state or the module's memory, by path
+            from scene import core
+            memory = core.Core(c["client"].app.state.db, c["user"]["id"], c["case"]["ask"].get("run") or "", c["project"])
+            missing = [p for p in _many(want) if memory.read(p).get("missing")]
+            said(name, not missing, "nothing kept at {}".format(missing))
     return out
 
 

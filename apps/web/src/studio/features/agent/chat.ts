@@ -58,6 +58,8 @@ export type Box = {
   snapshot: () => unknown;
   restore: (saved: unknown) => void;
   focus: () => void;
+  attach?: (item: { id: number; name: string; kind: string }) => void; // Task 52A: Change and Fix this
+  setText?: (text: string) => void;
 };
 
 export class AgentChat {

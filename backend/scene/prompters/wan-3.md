@@ -37,6 +37,8 @@ Rules:
 - Modes: frames (a first and last frame, nothing else beside them: describe motion and camera only), reference
   (pictures and sounds carry identity: the default), edit and extend (the source clip in the Reference video slot,
   @Video1; extend says the direction in [Core Task]: "Continue @Video1 forward after its last frame").
+- In Studio today (OpenRouter) Wan 3 takes words and a first and last frame only: no Reference video slot, so no edit,
+  no extend and no @Video1. Use the modes below only where workflow_info shows the slot.
 - A reference video is 15 s at most in all; a clip to continue keeps its last 15 s, and source plus new is 30 s at
   most. Sound is never wired without a picture or a source clip.
 - Sound is a setting (Sound: on) whenever there is dialogue, sound or a wired sound.

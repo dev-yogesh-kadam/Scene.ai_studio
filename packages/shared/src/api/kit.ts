@@ -25,7 +25,21 @@ export type CastEntry = {
   version?: number;
   source_version?: number; // a copy: the asset's version it has
   newer?: NewerVersion; // a copy whose asset has a newer version it was not offered yet ("Update")
+  used?: { used: number; old: number }; // Task 52B: results made with it you may open; with an earlier picture of it
 };
+
+/** Task 52B: one result made with an entry (GET /api/kit/{id}/used). */
+export type UsedShot = {
+  id: number;
+  name: string;
+  kind: string;
+  project_id: number;
+  created: number;
+  old: boolean; // made with an earlier picture, known from what its job kept
+  before: boolean; // made before the picture last changed (an older result, by date)
+  credits?: number | null; // made again (prices=1)
+};
+export type UsedIn = { used: number; old: number; left: boolean; shots: UsedShot[]; may_leave?: boolean };
 
 /** A newer version of the project asset a module's entry is a copy of (GET /api/kit, Task 30 Release B). */
 export type NewerVersion = {
@@ -61,6 +75,16 @@ export function castEntries(project: number) {
 
 export function changeEntry(id: number, json: Partial<CastEntry> & Record<string, unknown>) {
   return api<CastEntry>('/api/kit/' + id, { method: 'PUT', json });
+}
+
+/** Task 52B: the results made with an entry, its looks and its copies; prices: each old one priced as made again. */
+export function entryUsed(id: number, prices = false) {
+  return api<UsedIn>(`/api/kit/${id}/used${prices ? '?prices=1' : ''}`);
+}
+
+/** Task 52B: "Leave them": the results made with the earlier picture are not offered again for this picture. */
+export function leaveUsed(id: number) {
+  return api<{ ok: true }>(`/api/kit/${id}/used/leave`, { method: 'POST' });
 }
 
 export function removeEntry(id: number) {

@@ -17,12 +17,16 @@ from .. import payer as payer_lock
 from .. import batch as batches, brand as brands, film_templates, layers, org_skills, project_assets, retouch
 from .. import aftercare, agent, camera, canvas_marks, claude, claude_accounts, claude_takeover, content_check, conversations, core, craft_library, credits, edits, guardrails, internals, kit, library, media, memory, motion, orgs, phonetic, preferences, presets, recall, review, \
     pages, runs, placement, sessions, sharing, sight, skills, sound, traces, turns, user_skills, web
+from .. import brief, making   # Task 51: the project's brief and the module's own; Draft, Standard or Final
 from .. import shot_check   # Task 50: the review of a shot, against what it was made with
+from .. import change   # Task 52A: change one thing on a finished shot
 from .. import board_versions   # Task 40B: earlier versions of a canvas
 from .. import skill_stats   # Task 37E: which skill each turn used, for the console
 from .. import model_cards   # Task 39: the question cards offer only the models usable here
 from .. import rules_on_demand   # Task 39C: rules that come with the work
 from .. import turn_targets   # Task 58B: soft targets for each kind of turn
+from .. import motion_spec   # Task 60: the motion plan, and a render compared with it
+from .. import motion_check, motion_gate   # Task 62: checks by code on every motion render, and the hand-over gate
 from .. import steps as agent_steps   # the module: `steps` is a plan's steps in this file
 from .. import units as credit_units   # Task 8: credits as people (and the model) read them
 from ..db import as_everyone, offload
@@ -39,6 +43,8 @@ from .film_ops import (  # noqa: F401 (the names are workspace's too: plans.py a
 from .deps import COOKIE, allowed as within_limit, costly, current_user, limited, project_ref, refuse_over, user_for_token
 from .studio import fit_resolution, price, unreachable
 from . import step_card
+from .plan_steps import (  # noqa: F401 (Task 51: moved from here unchanged; the names are workspace's too: tests use them here)
+    _orientation, _place, _plan_step, _referenced, _resolution_of, _shown_step, _start_items, planned_fields)
 
 LOOK_PICTURES = {"grade": 1, "hide": 3}   # the film ops whose pictures come back with their result (shown_looks)
 
@@ -781,7 +787,7 @@ async def _retake_refused(state, item):
     return await offload(model_rules.problem_for_project, state.db, item.get("project_id"), wf["id"], wf)
 
 
-async def _retake(state, user, item, verdict, previous):
+async def _retake(state, user, item, verdict, previous, history=None):
     """The job settings of a retake of a failed item: the same workflow and settings with the fixed prompt and a new
     seed, priced. None when the item was not made by a workflow with a prompt, or the review gave no new prompt."""
     fix = verdict.get("fix") or {}
@@ -811,7 +817,7 @@ async def _retake(state, user, item, verdict, previous):
     if fix.get("start_from_previous") and previous and first_frame:
         start = {"id": previous["id"], "name": previous["name"], "slot": first_frame}   # the browser fills the slot on Approve
     try:
-        quote = await price(state, wf, settings, user["id"])
+        quote = await price(state, wf, settings, user["id"], history)   # history: read once by a caller pricing many
     except (workflows.WorkflowError, HTTPException, ValueError, KeyError):
         return None
     return {"settings": settings, "credits": quote["credits"], "time": quote["text"], "prompt": fix["prompt"],
@@ -989,6 +995,18 @@ async def agent_reroll(body: dict, request: Request, user: dict = Depends(curren
     return {"retake": retake}
 
 
+async def _retake_credits(state, user, item, history=None):
+    """Task 52A: the credits of making a result again with its own prompt (way 5 of change.py), or None."""
+    try:
+        schema = workflows.describe(await state.catalog.load(item["workflow"]))
+    except (workflows.WorkflowError, HTTPException):
+        return None
+    roles = {c["role"]: c for c in schema["controls"] if c["role"]}
+    prompt = (json.loads(item["settings"] or "{}").get("values") or {}).get((roles.get("prompt") or {}).get("id"))
+    made = await _retake(state, user, item, {"fix": {"prompt": str(prompt)}}, None, history) if prompt else None
+    return made["credits"] if made else None
+
+
 def _model_note(state, org, every_workflow, usable_ids, refused_here, locked_ids=(), named_locked=(), owner=False):
     """What the agent is told of the organization's model choice (Task 31), "" where it uses both: which kinds it may
     use, what to say for another model, and the kinds it has none of.
@@ -1006,12 +1024,14 @@ def _model_note(state, org, every_workflow, usable_ids, refused_here, locked_ids
     groups_on = {group(w) for w in every_workflow if w["id"] in usable_ids}
     groups_all = {group(w) for w in every_workflow if w["id"] in usable_ids or w["id"] in refused_here}
     groups_locked = {group(w) for w in every_workflow if w["id"] in locked_ids}
+    # On ComfyUI models only (the user's rule, 31 Dec) another model is only said to be unusable: nothing is offered instead
+    suggest = "" if org["model_source"] == "comfyui" else " and suggest one of the same kind from \"Workflows\""
     lines = ["Models in this project: its organization, {}, may use {} (the Studio admin's choice). \"Workflows\" lists "
-             "only those. If the user asks for another model, say in plain words: \"{}\" and suggest one of the same kind "
-             "from \"Workflows\"; never plan a step on another model.".format(
-                 org["name"], model_rules.WORDS[org["model_source"]].lower(), model_rules.not_here(org["name"]))]
+             "only those. If the user asks for another model, say in plain words: \"{}\"{}; never plan a step on another "
+             "model.".format(org["name"], model_rules.WORDS[org["model_source"]].lower(), model_rules.not_here(org["name"]), suggest)]
     if locked_ids:
-        lines.append("Paid models need purchased credits here: never bring one up yourself.")
+        lines.append("Paid models need purchased credits here: never bring one up yourself. The rule on paid models does "
+                     "not apply here: when no model in \"Workflows\" fits, say that no usable model fits.")
     for g in sorted(groups_all - groups_on):
         words = model_rules.GROUP_WORDS.get(g, g)
         if g in groups_locked:
@@ -1022,6 +1042,10 @@ def _model_note(state, org, every_workflow, usable_ids, refused_here, locked_ids
     for wid in named_locked:
         w = next((x for x in every_workflow if x["id"] == wid), None)
         if w is None:
+            continue
+        if org["model_source"] == "comfyui":   # the user's rule (31 Dec): only that it can't be used, no list, no offer
+            lines.append("The user named {}: it can't be used in this organization. Say so in plain words; offer no other "
+                         "model in its place and never plan a step on it.".format(w["title"]))
             continue
         instead = next((x for x in every_workflow if x["id"] in usable_ids and group(x) == group(w)), None)
         offer = ("then offer {} (a ComfyUI model that makes the same kind of thing) instead".format(instead["title"]) if instead
@@ -1573,7 +1597,7 @@ async def _planned(request, user, body, instruction, project, payer):
     # came with, still has them, whether or not the model saved them itself. The files of this message come first, so
     # the @1, @2 the user wrote are theirs; the earlier ones follow, in the order they were attached.
     run_id = body.get("run") if isinstance(body.get("run"), str) and runs.RUN.match(body["run"]) else ""
-    if run_id.startswith("ep-") and run_id[3:].isdigit():
+    if run_id[:3] in ("ep-", "pb-") and run_id[3:].isdigit():   # a module's memory, a project's brief (brief.py)
         raise HTTPException(400, "Module memory cannot be used as a conversation ID.")
     tagged = len(chosen)   # the files the message's own @1, @2 … stand for
     if run_id and await offload(runs.kept_skill, state.db, user["id"], run_id, project):
@@ -1806,7 +1830,7 @@ async def _planned(request, user, body, instruction, project, payer):
         # Klein" never keeps the paid FLUX Video's prompter)
         [w["id"] + " " + w["title"] for w in every_workflow if w["id"] in usable_ids and w.get("kind") == "video"])         if locked_here else set()
     if locked_here:   # Task 39: nor do the skills' tables (a model -> its prompter): the rows of locked models are left out
-        locked_titles = [w["title"] for w in every_workflow if w["id"] in locked_here and w["id"] not in named_locked]
+        locked_titles = [w["title"] for w in every_workflow if w["id"] in locked_here]   # named or not (the user's rule, 31 Dec)
         usable_titles = [w["title"] for w in every_workflow if w["id"] in usable_ids]
         lookup.hide_locked(locked_titles, usable_titles, locked_crafts)
         picked[:] = skills.without_locked(picked, locked_titles, usable_titles, locked_crafts)
@@ -1816,7 +1840,11 @@ async def _planned(request, user, body, instruction, project, payer):
     named_here = instruction.lower()
     held_paid = []   # the paid models offered to this person but not named or pinned: their names, for the agent
     # The models named in the conversation, the longest name only ("Veo 3.1 Fast" never unlocks Veo 3.1 as well)
-    paid_named = agent.named_models(said, [{"id": w["id"], "title": w["title"]} for w in every_workflow])
+    # Task 51 review: only the user's own words (this message and their earlier ones) and pins open a paid model; a
+    # model the agent named in a reply or its notes ("only Kling 4.0 can, 120 credits") never does
+    user_said = " ".join([instruction] + [str(t.get("instruction") or "") for t in (body.get("history") or [])
+                                          if isinstance(t, dict)]).lower()
+    paid_named = agent.named_models(user_said, [{"id": w["id"], "title": w["title"]} for w in every_workflow])
     for listed in every_workflow:
         if listed.get("error") or listed["id"] not in usable_ids:
             continue
@@ -1851,6 +1879,8 @@ async def _planned(request, user, body, instruction, project, payer):
     for listed in every_workflow:
         locked = listed["id"] in locked_here or listed["id"] in refused_here   # shown, marked, never used
         if listed["id"] not in usable_ids and not locked:
+            continue
+        if locked and model_choice == "comfyui":   # the user's rule (31 Dec): on ComfyUI only the agent never sees them
             continue
         wf = overview_providers.get(listed["id"]) if overview_providers is not None else None
         overview.append({"title": listed["title"], "group": model_rules.group_of(wf, listed["id"]),
@@ -2304,9 +2334,9 @@ async def _planned(request, user, body, instruction, project, payer):
         if not_saved:
             back.append("Not saved from your answer's \"save\": {}. Save it again, or with state_write.".format("; ".join(not_saved)))
             turn_stats["sent_back"].append("save failed")
-        if "model card" not in hinted:   # a card that offers a model not usable here, or asks the model in a skill's run
+        if "model card" not in hinted:   # a card that offers a model not usable here, or asks the model (never asked: Task 51B)
             said_back = model_cards.send_back(answer, card_models, usable_ids, offers,
-                                              model_cards.in_skill_run(picked, run, long_skill), body.get("direction") or "", chat_pins)
+                                              True, body.get("direction") or "", chat_pins)
             if said_back:
                 hinted.add("model card")
                 turn_stats["sent_back"].append("model card")
@@ -2330,12 +2360,12 @@ async def _planned(request, user, body, instruction, project, payer):
                 "; ".join("“{}”: {}".format(name, reason) for name, reason in left)))
             turn_stats["sent_back"].append("steps that cannot run")
         # Task 59: in an Ad film or Reel run, a cut that ends (or opens) on the built-in card goes back once a turn, unless
-        # the user asked for a plain card (now or earlier, or said yes when asked) or the brief says Draft
+        # the user asked for a plain card (now or earlier, or said yes when asked) or the brief says Draft (Task 60: the level Draft, making.choice)
         designed = next((s["id"] for s in picked if s["id"] in agent.ENDING_SKILLS), None)
         said_before = body.get("history") if isinstance(body.get("history"), list) else []
         if designed and "plain card" not in hinted and agent.built_in_card(answer.get("steps")) \
                 and not agent.plain_card_asked(instruction, said_before) \
-                and not any([agent.is_draft(await state_value(path)) for path in ("/brief", "/ad/brief", "/reel/brief")]):
+                and make_now != "draft" and not any([agent.is_draft(await state_value(path)) for path in ("/brief", "/ad/brief", "/reel/brief")]):
             hinted.add("plain card")
             turn_stats["sent_back"].append("plain card")
             noted("retry", "The cut ended on the plain built-in card, so the model was asked to design the ending or ask the user",
@@ -2596,6 +2626,7 @@ async def _planned(request, user, body, instruction, project, payer):
                 await mark_run("concept_first")
                 noted("retry", "The shot plan came before the concept, so the model was asked to write /concept first", agent_steps.Quiet("Writing the concept first"))
                 return no(agent.CONCEPT_FIRST.format(path=plan_path))
+        there = None
         if not path.endswith("/*") and shared.keeps_state:   # Task 58A: the value already there is not written again
             try:
                 there = await offload(shared.read, path)
@@ -2612,13 +2643,15 @@ async def _planned(request, user, body, instruction, project, payer):
                 written = await offload(shared.write_many, path[:-2], value_of(call), "agent")
                 noted_ok("book", "Wrote {} leaves under {}".format(written["written"], written["path"]))
                 return "Written: {} leaves under {}".format(written["written"], written["path"])
-            written = await offload(shared.write, path, value_of(call), "agent")
+            # Task 60: a /motion/spec piece gets its level where open, and its result says what that level means
+            value, level_line = motion_spec.on_write(path, value_of(call), make_now, (there or {}).get("value"))
+            written = await offload(shared.write, path, value, "agent")
         except (runs.RunError, ValueError) as error:
             return no("Not written: {}".format(error))
         noted_ok("book", "Wrote {} of the {}".format(written["path"], written.get("scope") or "run"))
         if plan_path and long_skill and not await run_marked("shot_plan"):
             await mark_run("shot_plan", "/" + plan_path.split("/")[1])   # its folder: the whole plan is reviewed
-        return "Written: {}".format(written["path"])
+        return "Written: {}".format(written["path"]) + (" " + level_line if level_line else "")
 
     async def craft_search(call):
         query = " ".join(str(call.get("query") or "").split())
@@ -3234,12 +3267,184 @@ async def _planned(request, user, body, instruction, project, payer):
 
     async def render_html(call):
         """A page or a motion project drawn by HyperFrames: the film tool's html op. What it made comes back with its
-        pictures (shown_render), so the agent judges the render with its own eyes without being asked to look."""
+        pictures (shown_render), so the agent judges the render with its own eyes without being asked to look.
+        Task 62: its piece of /motion/spec gates a video render (motion_gate.before_video), the render is checked by
+        code (motion_check: its "checks") and those notes come back with it (motion_checked)."""
+        found = await motion_piece(call)
+        settings = {k: call[k] for k in RENDER_FIELDS if call.get(k) not in (None, "")}
+        if found:
+            name, piece, level = found
+            if not call.get("frames"):
+                turn = await user_turn()
+                refusal = await motion_marked(name, lambda kept: motion_gate.before_video(kept, level, turn, bool(call.get("project"))))
+                if refusal:
+                    noted_ok("skip", "Did not render the video yet: {}".format(refusal.split(":", 1)[0]))
+                    return no(refusal, "limit")
+            fade_in, fade_out = motion_check.fades(piece)
+            length = motion_spec.number(piece.get("seconds")) or 0
+            settings["motion_check"] = {"moments": motion_check.moments(piece.get("moments"), length) if piece.get("moments") or length else [],
+                                        "fade_in": fade_in, "fade_out": fade_out}
+            kept = await motion_marked(name, lambda kept: (kept, kept))
+            settings["motion_check"]["limit"] = max(10.0, motion_gate.time_left(kept))
         made = []
-        done = await film_done("html", {k: call[k] for k in RENDER_FIELDS if call.get(k) not in (None, "")}, made)
-        return await shown_render(made, done, str(call.get("project") or "")) if made else done
+        last_source.pop("text", None)
+        done = await film_done("html", settings, made)
+        shown = await shown_render(made, done, str(call.get("project") or "")) if made else done
+        shown = await spec_compared(call, made, shown)
+        return await motion_checked(call, made, shown, found, await render_seconds(made))
 
-    async def motion_opinion(film, sheets):
+    async def render_seconds(made):
+        """Task 62: how long a render's job ran (started to finished), not its wait in the queue."""
+        if not made:
+            return 0.0
+        row = await state.db.aone("SELECT j.started, j.finished FROM jobs j JOIN generations g ON g.job_id = j.id WHERE g.id = ?",
+                                  (made[0]["id"],))
+        if not row or not row.get("started") or not row.get("finished"):
+            return 0.0
+        return max(0.0, float(row["finished"]) - float(row["started"]))
+
+    async def user_turn():
+        """Task 62: the stamp of the last message the user sent: an automatic continue (body "auto") keeps the one before,
+        so a piece stopped in it is not let through as if the user had answered."""
+        if not body.get("auto"):
+            with contextlib.suppress(runs.RunError):
+                await offload(runs.mark, state.db, user["id"], run, project, USER_TURN, turn_began)
+            return turn_began
+        try:
+            said = await offload(runs.marked, state.db, user["id"], run, project, USER_TURN)
+        except runs.RunError:
+            said = None
+        return said if isinstance(said, (int, float)) and not isinstance(said, bool) else turn_began
+
+    async def motion_piece(call):
+        """Task 62: (name, piece, level) of the piece of /motion/spec a render builds (motion_spec.piece_for), or None
+        (no tab run, no spec, or no piece of it)."""
+        if not shared.keeps_state or not run:
+            return None
+        try:
+            spec = motion_spec.pieces(await offload(shared.read, motion_spec.PATH, 0, motion_spec.LEAVES))
+            name = pages.split(call["project"])[0] if call.get("project") else ""
+        except (runs.RunError, pages.PageError):
+            return None
+        if not spec:
+            return None
+        key, piece = motion_spec.piece_for(spec, name, "HyperFrames project" if name else "html page")
+        if piece is None:
+            return None
+        said_now = make_now if make_now != making.choice(brief_fields, "") else None   # the message's own word wins
+        return key, piece, motion_spec.level_of(said_now or piece.get("level"), make_now)
+
+    async def motion_marked(name, change):
+        """Task 62: change(kept) -> (answer, kept) on a piece's marks (motion_spec.TOLD), kept again. Returns the answer."""
+        try:
+            told = await offload(runs.marked, state.db, user["id"], run, project, motion_spec.TOLD)
+        except runs.RunError:
+            told = {}
+        told = dict(told) if isinstance(told, dict) else {}
+        answer, kept = change(told.get(name) if isinstance(told.get(name), dict) else {})
+        told[name] = kept
+        with contextlib.suppress(runs.RunError):
+            await offload(runs.mark, state.db, user["id"], run, project, motion_spec.TOLD, told)
+        return answer
+
+    async def motion_checked(call, made, shown, found, seconds):
+        """Task 62: the notes of the checks by code (motion_check) after the render's result, P0 "must fix" first; for a
+        piece's video, its P0 faults (with the spec's words and frame) kept for the hand-over gate, and the hand-over
+        line when its fixes are used up. A stills render of a piece is counted (its stills come back to be looked at)."""
+        video = next((r for r in made if r["kind"] == "video"), None)
+        first = video or next((r for r in made if r["kind"] == "image"), None)
+        context = json.loads(first.get("context") or "{}") if first else {}
+        checks = context.get("checks") if isinstance(context.get("checks"), dict) else None
+        if checks is None and not found:
+            return shown
+        faults = [f for f in (checks or {}).get("faults") or [] if isinstance(f, dict)]
+        spec_lines = []
+        if found and video is not None and not call.get("frames") and last_source.get("text") is not None:   # words, frame: P0
+            spec_lines = motion_spec.differences(found[1], {"seconds": context.get("duration"), "width": context.get("width"),
+                                                            "height": context.get("height"), "text": last_source["text"]})
+        faults = faults + [f for f in motion_gate.spec_faults(spec_lines) if f["p"] == 0]
+        notes = [motion_gate.block(faults, (checks or {}).get("skipped") or "")] if checks is not None or spec_lines else []
+        if found and found[2] == "final" and checks is not None and checks.get("skipped"):
+            notes.append("At Final the code checks could not run in full ({}): look at the stills of the spec's moments "
+                         "yourself (render_html \"frames\") before you show it.".format(checks["skipped"]))
+        if found and first is not None:
+            name, piece, level = found
+            if video is not None and not call.get("frames"):
+                turn = await user_turn()
+                notes.append(await motion_marked(name, lambda kept: motion_gate.after_video(kept, video["id"], faults, seconds, level, turn)))
+            elif call.get("frames"):   # stills that show the spec's moments count as looked at
+                length = motion_spec.number(piece.get("seconds")) or 0
+                wanted = motion_check.moments(piece.get("moments"), length) if piece.get("moments") or length else []
+                frames = [float(t) for t in call["frames"] if isinstance(t, (int, float)) and not isinstance(t, bool)]                     if isinstance(call["frames"], list) else []
+                left = [m for m in wanted if not any(abs(f - m) <= 0.05 for f in frames)]
+                if left:
+                    notes.append("These stills miss the spec's moments {}: render those before the video.".format(
+                        ", ".join("{:g} s".format(m) for m in left)))
+                else:
+                    await motion_marked(name, lambda kept: ("", dict(kept, stills=int(kept.get("stills") or 0) + 1)))
+        if any(f.get("p") == 0 for f in faults):
+            noted_ok("check", "Checked the render by code: {} to fix".format(sum(1 for f in faults if f.get("p") == 0)))
+        note = "\n".join(filter(None, notes))
+        if not note:
+            return shown
+        if isinstance(shown, sight.Seen):
+            return sight.Seen(str(shown) + "\n" + note, shown.pictures)
+        return shown + "\n" + note if isinstance(shown, str) else shown
+
+    last_source = {}   # Task 62: the source of the last page compared (spec_compared), for motion_checked
+    USER_TURN = "motion_user_turn"   # runs.mark: the stamp of the last message the user sent (not an automatic continue)
+
+    async def spec_compared(call, made, shown):
+        """Task 60: a video render of a page or a project compared with its piece of /motion/spec (motion_spec.report):
+        each difference told once, one line each, after the render's own result. Stills are not compared."""
+        video = next((r for r in made if r["kind"] == "video"), None)
+        if video is None or call.get("frames") or not shared.keeps_state or not run:   # told once: a tab's run keeps it
+            return shown
+        try:
+            spec = motion_spec.pieces(await offload(shared.read, motion_spec.PATH, 0, motion_spec.LEAVES))
+        except runs.RunError:
+            return shown
+        if not spec:
+            return shown
+        try:
+            name = pages.split(call["project"])[0] if call.get("project") else ""
+        except pages.PageError:
+            return shown
+        if name:   # its page files, capped (motion_spec.FILE_BYTES each, TOTAL_BYTES in all)
+            try:
+                source = await offload(motion_spec.project_text, pages_here() / name)
+            except OSError:
+                return shown
+        else:
+            try:   # as the render had it ($state: references read)
+                source = str((await offload(shared.resolve_all, {"html": call.get("html") or ""}))["html"] or "")
+            except runs.RunError:
+                return shown
+        last_source["text"] = source   # Task 62: the spec's words and frame count in the piece's must-fix faults
+        context = json.loads(video["context"] or "{}")
+        render = {"seconds": context.get("duration"), "width": context.get("width"), "height": context.get("height"),
+                  "route": "HyperFrames project" if name else "html page", "text": source}
+        try:
+            told = await offload(runs.marked, state.db, user["id"], run, project, motion_spec.TOLD)
+        except runs.RunError:
+            told = {}
+        said_now = make_now if make_now != making.choice(brief_fields, "") else None   # the message's own word wins
+        text = str(shown)
+        room = min(motion_spec.NOTE_CHARS, max(400, agent.TOOL_RESULT - len(text) - 1))
+        note, told = motion_spec.report(spec, name, render, told, make_now, said_now, frame=agent.external, room=room)
+        with contextlib.suppress(runs.RunError):   # what was told, and the piece's renders (its fix rounds)
+            await offload(runs.mark, state.db, user["id"], run, project, motion_spec.TOLD, told)
+        if not note:
+            return shown
+        listed = [line for line in note.splitlines() if line.startswith("- ") and not line.startswith(("- and ", "- (more"))]
+        if listed:
+            noted_ok("check", "Compared the render with its motion plan: {} to fix".format(len(listed)))
+        text = agent.fit_result(text, agent.TOOL_RESULT - len(note) - 1) + "\n" + note   # the whole result in its budget
+        if isinstance(shown, sight.Seen):
+            return sight.Seen(text, shown.pictures)
+        return text if isinstance(shown, str) else shown
+
+    async def motion_opinion(film, sheets, checked=None):
         """A second pair of eyes on a motion film, once a film, after its first whole render: its review sheets and its
         spec.md to a motion director (agent.MOTION_REVIEW with HyperFrames' review.md), who gives only P0 and P1 faults,
         each with its time and the exact change. The studio's own review: it follows the automatic review switch
@@ -3250,10 +3455,17 @@ async def _planned(request, user, body, instruction, project, payer):
         except pages.PageError:
             return ""
         base = pages_here()
-        if (base / name / OPINION_FILE).is_file():
+        if (base / name / OPINION_FILE).is_file() and make_now != "final":   # Task 60: at Final, one a render
             return ""
-        if await offload(guardrails.choice, state.db, "creative_auto_review") == "off":
-            noted("skip", "The automatic review is switched off (Guardrails)", agent_steps.Quiet("Skipped the automatic review"))
+        switch = await offload(guardrails.choice, state.db, "creative_auto_review")
+        if not motion_spec.review_on(make_now, switch):   # Task 60: never at Draft, always at Final, else the switch
+            noted("skip", "No automatic review at Draft" if make_now == "draft" else "The automatic review is switched off (Guardrails)",
+                  agent_steps.Quiet("Skipped the automatic review"))
+            return ""
+        marks = (await run_marked(motion_spec.REVIEWS) if run else reviews_here.get("marks")) or {}
+        film_marks = await offload(motion_spec.film_reviews, base / name)   # the hard cap, whatever the run id
+        if not motion_spec.review_allowed(marks, name) or not motion_spec.review_allowed(film_marks, name):   # Task 60: 3 a run, and a film whose review failed twice gets no more
+            noted("skip", "No more automatic reviews of this film in this conversation", agent_steps.Quiet("Skipped the automatic review"))
             return ""
         try:
             spec = (await offload(pages.read, base, "{}/spec.md".format(name)))[1]
@@ -3269,18 +3481,32 @@ async def _planned(request, user, body, instruction, project, payer):
         if not pictures:
             return ""
         about = "The film: {}\n\nIts spec.md:\n{}".format(name, str(spec)[:BUILD_BRIEF_CHARS])
+        if isinstance(checked, dict):   # Task 62: the strip comes with the checks by code
+            about += "\n\n" + motion_gate.block([f for f in checked.get("faults") or [] if isinstance(f, dict)], checked.get("skipped") or "")
         reviewing = begin("review", "bulb", "A motion director is reviewing the film's first render", agent_steps.SAFE)
-        try:
-            found = await state.agent.second_opinion(about, [p["data"] for p in pictures], [p["note"] for p in pictures],
-                                                     purpose=agent.AUTO_OPINION, metadata={"charged": False, "run": run or ""},
-                                                     system=await offload(_motion_review), most=agent.MOTION_REVIEW_CHARS,
-                                                     **_model(body))
-        except agent.AgentError as error:
-            reviewing.finish("failed", why="other", text="No second opinion on the film this time: {}".format(str(error)[:120]))
-            return ""
-        except BaseException:
-            reviewing.finish("stopped")
-            raise
+        found = None
+        for attempt in (1, 2):   # Task 60: one retry after a failure, each counted in the run's REVIEWS_MOST
+            try:
+                found = await state.agent.second_opinion(about, [p["data"] for p in pictures], [p["note"] for p in pictures],
+                                                         purpose=agent.AUTO_OPINION, metadata={"charged": False, "run": run or ""},
+                                                         system=await offload(_motion_review), most=agent.MOTION_REVIEW_CHARS,
+                                                         **_model(body))
+            except agent.AgentError as error:
+                marks = motion_spec.review_counted(marks, name, failed=attempt == 2)   # two tries, then that film is done
+                film_marks = motion_spec.review_counted(film_marks, name, failed=attempt == 2)
+                await keep_reviews(marks, base / name, film_marks)
+                if attempt == 2 or not motion_spec.review_allowed(marks, name) or not motion_spec.review_allowed(film_marks, name):
+                    reviewing.finish("failed", why="other", text="No second opinion on the film this time: {}".format(str(error)[:120]))
+                    return ""
+                continue
+            except BaseException:
+                reviewing.finish("stopped")
+                raise
+            marks = motion_spec.review_counted(marks, name)
+            film_marks = motion_spec.review_counted(film_marks, name)
+            await keep_reviews(marks, base / name, film_marks)
+            break
+        cost = _usd(state, found["model"], found["tokens"], account)   # Task 60: what the studio paid, kept with the note
         await offload(pages.write, base, "{}/{}".format(name, OPINION_FILE),
                       "# Second opinion (a motion director, {}), after the first whole render\n\n{}\n".format(
                           str(found["model"] or "").split("/")[-1], found["critique"]))
@@ -3288,8 +3514,17 @@ async def _planned(request, user, body, instruction, project, payer):
             str(found["model"] or "a stronger model").split("/")[-1]), safe=agent_steps.SAFE)
         if threaded and threaded[0].get("record"):
             await offload(threaded[0]["record"], "note", "Second opinion on the film (auto): " + found["critique"],
-                          {"model": found["model"], "auto": True, "run": run or None})
+                          {"model": found["model"], "auto": True, "run": run or None, "tokens": found["tokens"], "cost_usd": cost})
         return found["critique"]
+
+    reviews_here = {}   # Task 60: the motion reviews of this message, when the conversation keeps no run
+
+    async def keep_reviews(marks, folder, film_marks):
+        reviews_here["marks"] = marks
+        with contextlib.suppress(OSError):
+            await offload(motion_spec.keep_film_reviews, folder, film_marks)
+        if run:
+            await mark_run(motion_spec.REVIEWS, marks)
 
     async def shown_render(made, done, film=""):
         """A render's result with its pictures: a project's stills; else its review sheets (a project's video); else a
@@ -3298,21 +3533,24 @@ async def _planned(request, user, body, instruction, project, payer):
         is_ = lambda row, word: row["kind"] == "image" and str(row["name"]).startswith(word)
         stills = [r for r in made if is_(r, "Style frame")]
         sheets = [r for r in made if is_(r, "Review sheet")]
+        strips = [r for r in made if is_(r, "Review strip")]   # Task 62: 6 frames at the spec's moments, not the video
         videos = [r for r in made if r["kind"] == "video"]
-        chosen = stills or sheets or videos or [r for r in made if r["kind"] == "image"]
+        chosen = stills or strips or sheets or videos or [r for r in made if r["kind"] == "image"]
         entries = []
         for row in chosen:
             entry, _ = await entry_found({"item": row["id"]})
             if entry is not None:
                 entries.append(entry)
         pictures, said = await pictures_of(entries) if entries else ([], "")
-        what = "stills" if stills else "review sheets" if sheets else "frames" if videos else "picture"
+        what = "stills" if stills else "review strip" if strips else "review sheets" if sheets else "frames" if videos else "picture"
         head = "Made: {}.".format("; ".join("item {} ({}, “{}”)".format(r["id"], r["kind"], r["name"]) for r in made))
-        opinion = await motion_opinion(film, entries) if film and sheets and videos else ""
+        checked = json.loads(videos[0].get("context") or "{}").get("checks") if videos else None
+        opinion = await motion_opinion(film, entries, checked) if film and sheets and videos else ""
         tail = " ".join(filter(None, [
-            "Its {} come with this result: look at them, and fix what is wrong before you show it.".format(what) if pictures else "",
-            ("A motion director looked at these sheets and the spec (once a film; the studio pays). Fix these with your "
-             "own findings in your one fix pass:\n" + opinion[:agent.MOTION_REVIEW_CHARS] + "\n") if opinion else "",
+            "Its {} come{} with this result: look at {}, and fix what is wrong before you show it.".format(
+                what, "s" if what == "review strip" else "", "it" if what == "review strip" else "them") if pictures else "",
+            ("A motion director looked at these frames and the spec (the studio pays). Fix these with your "
+             "own findings in {}:\n".format("your two fix passes at most" if make_now == "final" else "your one fix pass") + opinion[:agent.MOTION_REVIEW_CHARS] + "\n") if opinion else "",
             said, sight.framed_notes(pictures, agent.external) if pictures else ""]))
         room = max(400, agent.TOOL_RESULT - len(head) - len(tail) - 4)
         noted_ok("look", "Saw {} {} of the render".format(len(pictures), what if len(pictures) != 1 else what.rstrip("s")))
@@ -3832,6 +4070,11 @@ async def _planned(request, user, body, instruction, project, payer):
 
     threaded = []   # the thread of the conversation with Claude, when it keeps one (_thread)
 
+    changing = {}   # Task 52A: the shots this turn changes, by item (change.tool), for their cards (change.finish)
+
+    async def change_shot(call):
+        return await change.tool(state, user, project, call, changing, lambda row: _retake_credits(state, user, row))
+
     tools = {"find_assets": find_assets, "look": look, "check_shots": check_shots, "review": review_it, "save_note": save_note,
              "book_save": book_save, "book_import": book_import, "page_build": page_build, "page_write": page_write, "page_read": page_read,
              "motion_find": motion_find, "motion_use": motion_use,
@@ -3840,7 +4083,7 @@ async def _planned(request, user, body, instruction, project, payer):
              "transcript": read_transcript, "timing": timing, "read_text": read_text, "read_skill": read_skill, "memory": memory_tool,
              "preset_search": preset_search, "craft_search": craft_search, "web_fetch": web_fetch, "skill_draft": skill_draft, "second_opinion": second_opinion,
              "workflow_info": workflow_info, "voices": voices_tool, "brand": brand_tool, "motion_template": motion_template,
-             "motion_batch": motion_batch, "site_capture": site_capture, "page_change": page_change}
+             "motion_batch": motion_batch, "site_capture": site_capture, "page_change": page_change, "change_shot": change_shot}
     # Task 37B: nothing the agent writes (run state, NeuralCore, notes, memory, pages, drafts, templates, batches) may
     # hold a Studio skill's text, however reshaped (skills.studio_overlap): such a write is refused, for everyone.
     for name in COPY_CHECKED_TOOLS:
@@ -3918,6 +4161,14 @@ async def _planned(request, user, body, instruction, project, payer):
         motion_project=bool(project) and bool(await offload(pages.projects, pages_here())), book=book,
         direction=body.get("direction") or "") if with_tools else []
 
+    # Task 51: the brief (the project's, with this module's own over it) as data in the message, never the system prompt
+    brief_fields, brief_own = await offload(brief.read_here, shared)
+    brief_part = brief.part(brief_fields, brief_own, agent.external)
+    # Task 51B: Draft, Standard or Final: the message's words win for this message, then the brief's "make"
+    make_now = making.choice(brief_fields, instruction)
+    turn_began = time.time()   # Task 62: a piece whose fixes ran out in this turn is not rendered again before the user answers
+    making_part = making.part(make_now, make_now != making.choice(brief_fields, ""))
+
     async def plan(message):
         """One answer of the model, timed, and the steps of it that can run. Returns (answer, steps, dropped, seconds)."""
         asked = time.monotonic()
@@ -3956,6 +4207,9 @@ async def _planned(request, user, body, instruction, project, payer):
                                      _added_part(added, replaced, stopped, added_agreed),
                                      paid="\n\n".join(t for t in (agent.paid_part(held_paid), model_note, agent.models_overview(assistant_models, chosen_model, overview)) if t), place=assets_said, project_assets=asset_names,
                                      rules=[rules_on_demand.part(r) for r in rules_now] if with_tools else ())
+        for extra in (brief_part, making_part):   # beside the conversation's notes; sent again only when changed (agent.follow_up)
+            if extra:
+                parts.insert(next((i for i, (name, _) in enumerate(parts) if name == "direction"), len(parts) - 1), extra)
         parts = agent.with_credits_note(parts, body.get("old_credits"))   # a conversation from before Task 8
         full = "\n\n".join(text for _, text in parts)
         # A conversation with Claude goes on in one session (a thread): a later message sends only what is new.
@@ -4182,6 +4436,19 @@ async def _planned(request, user, body, instruction, project, payer):
         await answer_saves(answer)   # (written once: finishing wrote it when it ran on this answer)
         return answer, steps, dropped, seconds
 
+    async def ending_held(item):
+        """Task 62: why a cut may not end on `item` yet (motion_gate.at_cut), told once, or None."""
+        try:
+            told = await offload(runs.marked, state.db, user["id"], run, project, motion_spec.TOLD)
+        except runs.RunError:
+            return None
+        said_now = make_now if make_now != making.choice(brief_fields, "") else None
+        held, marks = motion_gate.at_cut(told, item, said_now or make_now, await user_turn())
+        if held:
+            with contextlib.suppress(runs.RunError):
+                await offload(runs.mark, state.db, user["id"], run, project, motion_spec.TOLD, marks)
+        return held or None
+
     async def build(raw):
         """The steps of an answer that can be carried out, priced, and the ones left out with the reason. Nothing is queued."""
         steps, dropped = [], []
@@ -4209,6 +4476,9 @@ async def _planned(request, user, body, instruction, project, payer):
                 # the shots in order; of a shot made in several variations, the first stands in the cut. Task 59: a shot the
                 # page step this cut ends on plays (the ending's plate) is the ending's, not a shot of the cut
                 ending, reason = await _cut_ending(state, user, project, proposed, steps, made_by)
+                if ending and isinstance(ending.get("id"), int) and not reason and run:   # Task 62: held once on a must-fix
+                    reason = await ending_held(ending["id"])
+                    ending = None if reason else ending
                 ends_on = steps[ending["step"]] if ending and isinstance(ending.get("step"), int) else {}
                 plates = {m["step"] for m in (ends_on.get("page") or {}).get("media") or [] if isinstance(m.get("step"), int)}
                 planned = [n for n, s in enumerate(steps) if s["kind"] == "video" and s.get("settings") and (s.get("variation") or {}).get("n", 1) == 1
@@ -4239,9 +4509,9 @@ async def _planned(request, user, body, instruction, project, payer):
                 if isinstance(proposed, dict) and proposed.get("tool") in agent.EDIT_TOOLS + agent.MOTION_TOOLS:
                     cut_from = await _named_videos(state, user, project, proposed) or videos   # the videos it names, else the selected
                 reason = await _plan_step(state, proposed, instruction, steps, made_by, schemas, names, kinds, cut_from, pinned, project, shapes, book_assets,
-                                          menu, shared)
+                                          menu, shared, making=make_now)
                 if len(steps) > before and steps[-1].get("settings"):
-                    vary(steps, proposed)
+                    vary(steps, dict(proposed, variations=1) if make_now == "draft" else proposed)   # Task 51B: a draft makes one
             if len(steps) == before:
                 del made_by[number]
                 if reason:
@@ -4321,7 +4591,7 @@ async def _planned(request, user, body, instruction, project, payer):
     # skill's run: the server puts it right itself (the usable ones, or the one model it takes, said in one line). When
     # that card was all the turn had, the model is asked once more to go on with the model taken: no turn is spent
     # only on the model.
-    skill_run = model_cards.in_skill_run(picked, run, long_skill)
+    skill_run = True   # Task 51B: no card asks which model, in a Studio skill's run or outside one (model_cards)
     fixed = model_cards.fix_cards(answer, card_models, usable_ids, offers, skill_run, body.get("direction") or "", chat_pins,
                                   named_locked)
     if fixed:
@@ -4438,6 +4708,9 @@ async def _planned(request, user, body, instruction, project, payer):
            "thought": agent.no_costs(str(answer.get("thought") or ""), instruction), "activity": log,
            "seconds": round(time.monotonic() - started, 1),
            "chips": chips, "memory_used": remembered, "direction": answer.get("direction") or "", "steps": steps, "total": sum(s["credits"] for s in steps), "llm": charged,
+           "brief_budget": brief.budget_of(brief_fields),   # Task 51: the card says so above Approve when the plan passes it
+           "making": make_now,   # Task 51B: Draft, Standard or Final, shown on the plan card beside its total
+           "changes": await change.finish(state, user, project, changing, steps),   # Task 52A: Stays, Changes, How
            "balance": await offload(state.credits.balance_of, payer.org_id), "payer": payer.org_name,
            "question": dict(batch_card) if batch_card else None if asked_all else agent.no_costs_question(agent.clean_question(answer.get("question")), instruction),
            "questions": asked_all, "run": run,
@@ -4484,54 +4757,6 @@ async def _grade(state, instruction, picked, reply, steps, question, model):
         state.traces.langfuse.score(run, "creative-" + mark.replace("_", "-"), value)
 
 
-def _referenced(proposed, shared):
-    """(the step with its state references put in, where its result is kept or None), or (None, the reason it can't run).
-    "$state:/path" may stand in a prompt (the words kept there), in start_from, source and audio (a library id), in a
-    reference's item or asset, and in the words of a motion scene; "save_to" names the state path its result goes to."""
-    text = json.dumps(proposed, ensure_ascii=False)
-    if "$state:" not in text and not proposed.get("save_to"):
-        return proposed, None
-    if shared is None or not shared.keeps_state:
-        return None, "it names the state, and this conversation keeps none"
-
-    def library_id(value):
-        found = shared.resolve(value)
-        if isinstance(found, bool) or not isinstance(found, (int, dict)) or (isinstance(found, dict) and not found.get("asset")):
-            raise runs.RunError("{} does not hold a library item".format(value))
-        return found
-
-    out = dict(proposed)
-    try:
-        for key in ("prompt", "name", "end_state"):
-            if isinstance(out.get(key), str) and "$state:" in out[key]:
-                out[key] = shared.fill_text(out[key])
-        for key in ("start_from", "source", "audio"):
-            if isinstance(out.get(key), str) and out[key].startswith("$state:"):
-                found = library_id(out[key])
-                if isinstance(found, dict):
-                    raise runs.RunError("{} must be a library item, not a NeuralCore entry".format(key))
-                out[key] = found
-        if isinstance(out.get("uses"), list):
-            uses = []
-            for use in out["uses"]:
-                if isinstance(use, dict):
-                    use = dict(use)
-                    for key in ("item", "asset"):
-                        if isinstance(use.get(key), str) and use[key].startswith("$state:"):
-                            found = library_id(use[key])
-                            use["item"], use["asset"] = (0, found["asset"]) if isinstance(found, dict) else (found, 0)
-                uses.append(use)
-            out["uses"] = uses
-        if isinstance(out.get("scenes"), list):
-            out["scenes"] = [dict(s, **{k: shared.fill_text(s[k]) for k in ("heading", "text") if isinstance(s.get(k), str) and "$state:" in s[k]})
-                             if isinstance(s, dict) else s for s in out["scenes"]]
-        slot = core.slot_of(shared, out["save_to"]) if isinstance(out.get("save_to"), str) and out["save_to"].strip() else None
-    except runs.RunError as error:
-        return None, "{}".format(error)
-    return out, slot
-
-
-# A tool's refusal of a library file: not here (another module or project), only to look at, gone (31 Dec loop guard)
 REFUSED_FILE = re.compile(r"is not here|not in your library|in another module|could not be looked at|no longer in the "
                           r"(?:library|module)|may only look at it|is unavailable", re.I)
 ITEM_KEYS = {"item", "items", "audio", "video", "image", "source", "music", "transcript", "words_from", "clips", "lut",
@@ -4588,26 +4813,6 @@ def _run_items(db, user_id, project, run):
                           (project, run, RUN_ITEMS))
     return db.all("SELECT id, name, kind FROM generations WHERE user_id = ? AND project_id IS NULL ORDER BY run = ? DESC, id DESC LIMIT ?",
                   (user_id, run, RUN_ITEMS))
-
-
-def _start_items(db, shared, project, schema, proposed, kinds):
-    """The picture or video a step names to start on (its start_from, or a library item in its first-frame slot) that
-    the step can't see yet, looked up among this module's items: {id: {"name", "kind"}}. Never another module's."""
-    first = (schema.get("slots") or {}).get("first_frame")
-    if not first or shared is None:
-        return {}
-    wanted = [proposed.get("start_from")] + [u.get("item") for u in proposed.get("uses") or [] if isinstance(u, dict)
-                                              and str(u.get("slot") or "").split(":")[0] == first.split(":")[0]]
-    found = {}
-    for iid in wanted:
-        if isinstance(iid, bool) or not isinstance(iid, int) or iid <= 0 or iid in kinds or iid in found:
-            continue
-        row = kit.item_in_module(db, shared.user_id, project or None, iid, ("image", "video"))
-        if row:
-            made = json.loads(row["context"] or "{}") if isinstance(row["context"], str) else (row["context"] or {})
-            found[iid] = {"name": row["name"], "kind": row["kind"],
-                          "shape": [made["width"], made["height"]] if made.get("width") and made.get("height") else None}
-    return found
 
 
 async def _cut_ending(state, user, project, proposed, steps, made_by):
@@ -4669,173 +4874,7 @@ async def _page_step(state, user, project, proposed, steps, made_by):
     return None
 
 
-async def _plan_step(state, proposed, instruction, steps, made_by, schemas, names, kinds, videos, pinned, project, shapes, assets=None, menu=None,
-                     shared=None):
-    """Check one step the model proposed and add what can be carried out to `steps`. A step that can't run adds nothing,
-    and the reason is returned (None when the step was added, or when leaving it out is not worth saying).
-    shared: the conversation's core.Core, for the state references in the step and its save_to."""
-    if not isinstance(proposed, dict):
-        return "it could not be read"
-    if project and await offload(project_assets.is_assets, state.db, project):   # Assets makes assets only (server-side)
-        refused = project_assets.tool_problem(proposed)
-        if refused:
-            return refused
-    proposed, slot = await offload(_referenced, proposed, shared)
-    if proposed is None:
-        return slot
-    said_as = []
-    if proposed.get("tool", "generate") == "generate" and str(proposed.get("workflow") or "").startswith("video/") and proposed.get("prompt"):
-        # Hindi or Hinglish words a video model says wrong are respelled in the spoken lines before the prompt goes
-        respelled, said_as = phonetic.respell(proposed["prompt"], proposed.get("phonetic") or [])
-        proposed = dict(proposed, prompt=respelled)
-    if proposed.get("tool") in agent.MOTION_TOOLS:
-        # Words and shapes drawn by HyperFrames: queued on Approve through the motion endpoint, which charges by the length.
-        made = agent.motion_for(proposed, videos)
-        if made:
-            scenes = made["motion"].get("scenes")
-            seconds = sum(s["seconds"] for s in scenes) if scenes else next(v["seconds"] for v in videos if v["id"] == made["motion"]["source"])
-            steps.append({"name": made["name"], "workflow_title": "Motion graphics", "kind": "video", "prompt": made["words"],
-                          "facts": made["facts"], "time": "under a minute", "why": agent.why(proposed),
-                          "credits": await offload(state.credits.cost, MOTION_WORKFLOW if scenes else credits.OVERLAY, seconds),
-                          "settings": None, "start": None, "motion": made["motion"]})
-            return None
-        return "it had no words to show, or no selected video to put them on"
-    pieces = agent.parts_asked(instruction, proposed) if proposed.get("tool") == "trim" else 0
-    if pieces:
-        if any("edit" in step for step in steps):
-            return   # the split is already planned; a second trim of the same video adds nothing
-        proposed = dict(proposed, tool="split", parts=pieces)   # the user asked for pieces, not for one cut
-    if proposed.get("tool") in agent.EDIT_TOOLS:
-        # An edit of videos the user has: the browser runs it through the timeline export, which costs nothing.
-        cuts = agent.edits_for(proposed, videos)
-        for edit in cuts:
-            steps.append({"name": edit["name"], "workflow_title": "Edit", "kind": "video", "prompt": "", "facts": edit["facts"],
-                          "time": "a few seconds", "credits": 0, "settings": None, "start": None, "edit": {"clips": edit["clips"]}})
-        return None if cuts else "select the video to cut on the canvas first"
-    schema = schemas.get(proposed.get("workflow"))
-    original = proposed   # kept on the step, so the shot can be made again as a still and then as a clip
-    if schema and proposed.get("tool", "generate") == "generate":   # the camera the agent chose is said in the prompt
-        proposed = dict(proposed, prompt=camera.apply(proposed.get("prompt"), camera.clean(proposed), schema["id"].split("/", 1)[0]))
-    if not schema:
-        return "there is no workflow “{}” it can use".format(proposed.get("workflow") or "")
-    if not agent.offer(schema):
-        return "{} needs reference files, and none were attached".format(schema["title"])
-    # The picture a shot starts on may be any picture or video of this module, not only one attached to this message:
-    # it was attached earlier in the chat, or made by an earlier turn ("Walk and talk" named item 983, attached two
-    # messages before, and its start was dropped, its first-frame mode put back to reference mode).
-    asked_start = agent.asks_to_start_on_picture(schema, proposed)
-    found = await offload(_start_items, state.db, shared, project, schema, proposed, kinds)
-    if found:
-        kinds = {**kinds, **found}
-        names = {**names, **{iid: item["name"] for iid, item in found.items()}}
-    uses = agent.uses_for(schema, proposed, kinds, assets)
-    left_out = [i for i in proposed.get("leave_out") or [] if isinstance(i, int)] if isinstance(proposed.get("leave_out"), list) else []
-    # A model that takes no reference pictures keeps the always-on people and places the same from words: what they show.
-    special = set((schema.get("slots") or {}).values())
-    if pinned and proposed.get("prompt") and schema["id"].split("/", 1)[0] in ("image", "video") \
-            and not any(r["kind"] in ("image", "video") for r in schema["refs"] if r["id"] not in special):
-        words = kit.in_words(pinned, left_out)
-        if words:
-            proposed = dict(proposed, prompt=proposed["prompt"].rstrip() + "\n" + words)
-    # A prompt longer than its model reads well, or than a job takes, goes back to the model to be shortened: never cut unseen.
-    too_long = agent.too_long(schema, original.get("prompt"), proposed.get("prompt")) if proposed.get("tool", "generate") == "generate" else None
-    if too_long:
-        return too_long
-    # A step can start on what an earlier step of this plan makes, if that is a picture or a video
-    # and this workflow has a first frame to put it in.
-    first_frame = (schema.get("slots") or {}).get("first_frame")
-    place = _place(proposed)
-    last = len(steps) - 1
-    while last > 0 and (steps[last].get("variation") or {}).get("n", 1) > 1:
-        last -= 1
-    before = steps[last] if steps else None
-    follows = last if place and before and before.get("settings") and before["kind"] == "video" and before.get("place") == place else None
-    # The shot just before was in the same place: this one goes on from its last frame, unless it is told what to start on.
-    if follows is not None and schema["id"].startswith("video/") and first_frame and not proposed.get("after") \
-            and not proposed.get("start_from") and not any(use["slot"] == first_frame for use in uses):
-        proposed = dict(proposed, after=next((n for n, at in made_by.items() if at == follows), 0))
-    earlier = made_by.get(proposed.get("after"))
-    chained = earlier is not None and earlier < len(steps) and bool(first_frame) and steps[earlier]["kind"] != "audio"
-    # A song's length is not left to the model, which likes to ask for the longest one (and it is paid by the second):
-    # the length the user named, or else the video shots planned before it, rounded up to a length the workflow offers.
-    if (agent.length_control(schema) and not any(c["role"] == "duration" for c in schema["controls"])) \
-            or schema.get("capability") == "music":
-        wanted = agent.seconds_asked(instruction) or sum(
-            (s["settings"] or {}).get("values", {}).get(next((c["id"] for c in schemas[s["settings"]["workflow"]]["controls"] if c["role"] == "duration"), ""), 0)
-            * (s["settings"] or {}).get("clips", 1) for s in steps if s.get("settings") and s["kind"] == "video")
-        proposed = dict(proposed, duration=math.ceil(wanted)) if wanted else proposed
-    # A resolution asked for that an admin switched off is not offered: the step is made at the next one, and says so.
-    asked_at, stepped_from = proposed.get("resolution"), ""
-    if isinstance(asked_at, int) and not isinstance(asked_at, bool) and schema["resolutions"] and asked_at not in schema["resolutions"]:
-        try:
-            used_at, stepped_from = await offload(state.credits.fit_resolution, schema["id"], asked_at, sorted(set(schema["resolutions"]) | {asked_at}))
-        except ValueError:
-            used_at = None
-        if stepped_from and used_at in schema["resolutions"]:
-            proposed = dict(proposed, resolution=used_at)
-    startable = set(names) | {iid for iid, item in kinds.items() if item.get("kind") in ("image", "video")}
-    built = agent.settings_for(schema, proposed, startable, project or None,
-                               {use["slot"] for use in uses}, {use["id"] for use in uses if use["id"]}, chained)
-    if not built:
-        return "it had no prompt, or {} needs files it was not given".format(schema["title"])
-    settings, start = built
-    mode_asked = any(isinstance(c, dict) and c.get("value") == "first_frame" for c in proposed.get("choices") or [])
-    given_a_purpose = proposed.get("start_from") in {use["id"] for use in uses if use["id"]}   # a reference instead (settings_for)
-    if asked_start and not (start or chained) and (mode_asked or not given_a_purpose):
-        # Never made in another mode than the one planned: a first-frame shot without its picture is not a shot of it.
-        wanted = proposed.get("start_from") or next((u.get("item") for u in proposed.get("uses") or [] if isinstance(u, dict)
-                                                     and u.get("item")), None)
-        return ("it was planned to start on a picture (first-frame mode), but {}: attach the picture it starts on and ask "
-                "again".format("item {} is not a picture of this module it can use".format(wanted) if wanted
-                               else "no picture was given"))
-    keep = memory.clean_keep(proposed.get("keep"), schema["id"].split("/", 1)[0])
-    if keep:   # kept in shared memory once it is made
-        settings["keep"] = keep
-    if slot:   # its result is kept at this path of the state once it is made (core.keep_take)
-        settings["save_to_state"] = slot
-    if isinstance(proposed.get("check"), str) and proposed["check"].strip():   # what its review checks closely
-        settings["check"] = " ".join(proposed["check"].split())[:400]
-    voice = (schema.get("slots") or {}).get("voice_track")
-    if proposed.get("clean_voice") is True and voice and any(use["slot"] == voice for use in uses):
-        settings["clean_voice"] = True   # its voice track has music or noise under it: the voice is taken out first (jobs.py)
-    planned_fields(settings, proposed, uses)
-    # A shot takes the shape of the picture it starts on: a portrait picture in a landscape video comes out squashed.
-    agent.shape_like(schema, settings, steps[earlier].get("shape") if chained
-                     else shapes.get(start) or (found.get(start) or {}).get("shape"))
-    try:
-        stepped = await offload(fit_resolution, state, schema, settings) or stepped_from   # a resolution switched off: the next one allowed
-    except HTTPException as error:
-        return str(error.detail)
-    # The project's always-on entries go into every slot meant for them that the step left empty, but those it leaves out.
-    uses = uses + [dict(fill, cast=True) for fill in kit.fills(
-        schema, pinned, {use["slot"] for use in uses}, {use["asset"] for use in uses if use.get("asset")}, left_out,
-        {use["id"] for use in uses if use["id"]} | ({start} if start else set()))]
-    steps.append(await _shown_step(state, schema, settings, menu or [], uses,
-                                   {"id": start, "name": names.get(start) or kinds[start]["name"], "slot": first_frame} if start else None,
-                                   {"step": earlier, "slot": first_frame} if chained else None, agent.why(proposed),
-                                   getattr(shared, "user_id", None)))
-    steps[-1]["camera"] = camera.clean(proposed)
-    steps[-1]["proposal"] = original
-    steps[-1]["place"] = place
-    if said_as:   # shown on the card: the words the video model is given to say, respelled
-        steps[-1]["phonetic"] = said_as
-    if stepped:
-        steps[-1]["resolution_note"] = stepped
-        steps[-1]["why"] = " ".join(filter(None, [steps[-1].get("why"), stepped]))
-    for key in ("shot_number", "board"):
-        if key in settings:
-            steps[-1][key] = settings[key]
-    if follows is not None and not chained:   # not started on it, but still checked against it
-        steps[-1]["follows"] = follows
-    # the card's model menu, those that can't make this step greyed with why (priced when opened): a help, never a reason to drop it
-    try:
-        await step_card.greyed_menu(state, project, pinned, steps[-1])
-    except Exception as error:
-        print("The models of a step's menu could not be priced: {}".format(error))
-    return None
-
-
-PLANNED_KEYS = ("shot_number", "shot_numbers", "board", "placement_group", "review_refs", "variation", "clean_voice")   # settings a card keeps when changed
+PLANNED_KEYS = ("shot_number", "shot_numbers", "board", "placement_group", "review_refs", "variation", "clean_voice", "making")   # settings a card keeps when changed
 PINNABLE = ("video", "image", "audio", "upscaler")   # the kinds of workflow a chat can be pinned to (body "workflows")
 
 
@@ -4900,25 +4939,6 @@ def boards_text(state, user_id, project):
 SECOND_OPINION_FRAMES = 6   # frames of a result shown to the second opinion
 
 
-def planned_fields(settings, proposed, uses):
-    """The fields of a planned step that go with its job: its shot number in the story and the canvas board its result
-    goes on (for the canvas: settings "shot_number", an int, and "board", a string), and the references its review
-    compares it with ("review_refs", for the check made once it is done, aftercare.py)."""
-    numbers = [n for n in (placement.clean_shot_number(v) for v in proposed.get("shot_numbers") or []) if n] \
-        if isinstance(proposed.get("shot_numbers"), list) else []
-    number = placement.clean_shot_number(proposed.get("shot_number")) or (numbers[0] if len(set(numbers)) == 1 else None)
-    if number:
-        settings["shot_number"] = number
-    if numbers:   # a sound or music that belongs to these shots (8.2)
-        settings["shot_numbers"] = sorted(set(numbers))[:50]
-    board = placement.clean_board(proposed.get("board"))
-    if board:
-        settings["board"] = board
-    refs = [{"asset": u["asset"]} if u.get("asset") else {"id": u["id"]} for u in uses if (u.get("asset") or u.get("id")) and u["kind"] in ("image", "video")]
-    if refs:
-        settings["review_refs"] = refs[:review.MAX_REFERENCES * 2]
-
-
 def vary(steps, proposed):
     """A step asked for in several variations ("variations" 2 to agent.MAX_VARIATIONS): the step just added is made that
     many times, each a step of its own with a new seed (seed_mode random), the same shot number and board, each priced.
@@ -4963,65 +4983,6 @@ def _linked(state, chips):
         for row_id, public in core.public_ids(state.db, table, ids).items():
             if public:
                 chips["{}:{}".format(key, row_id)]["link"] = "/api/m/" + public
-
-
-def _place(step):
-    """Where a shot happens, as compared between shots: its "place" in lower case, spaces made single."""
-    return " ".join(str(step.get("place") or "").lower().split())[:80]
-
-
-def _orientation(schema, settings, ctx):
-    """landscape, portrait or square: what a job's shape is called on its approval card, or None when it has none."""
-    if schema.get("size"):
-        return ctx["orientation"]
-    shape = agent.shape_of(schema, settings, ctx)
-    if not shape:
-        return None
-    ratio = shape[0] / shape[1]
-    return "landscape" if ratio > 1.15 else "portrait" if ratio < 0.87 else "square"
-
-
-async def _shown_step(state, schema, settings, menu, uses, start, after, why="", user_id=None):
-    """One planned generation as the browser shows it: checked and priced, with what its approval card can change
-    (step_card.py): the other models of its kind, its model's ratios, sound, resolutions (those an admin left on) and
-    lengths, and the value of each now."""
-    wf = await state.catalog.load(schema["id"])
-    workflows.pin_options(schema, settings, fresh=True)   # a step proposed now: today's defaults, written in (Task 9)
-    quote = await step_card.card_price(state, wf, schema, settings, start, after, uses, user_id)   # as approval charges it
-    ctx = workflows.context(schema, settings)
-    roles = {c["role"]: c for c in schema["controls"] if c["role"]}
-    kind = schema["id"].split("/", 1)[0]
-    aspect = any(c["input"] == "aspect_ratio" and c.get("choices") for c in schema["controls"])         or any(o["id"] == "aspect_ratio" for o in schema["options"])   # a provider's model: its Shape option
-    resolutions = await step_card.resolutions(state, schema)         if schema.get("size") or "resolution" in roles or schema.get("resolution_option") else []
-    mode, option = step_card.sound_mode(wf, schema)
-    sound = step_card.sound_now(mode, option, settings)
-    prompt = settings["values"][roles["prompt"]["id"]] if "prompt" in roles else ""
-    current = {"orientation": _orientation(schema, settings, ctx), "resolution": _resolution_of(ctx.get("resolution")) or None,
-               "duration": int(ctx["duration"]) if ctx.get("duration") else None,
-               "ratio": step_card.ratio_now(schema, settings, ctx), "sound": sound}
-    fixed = (((wf.get("profile") or {}).get("provider") or {}).get("limits") or {}).get("resolutions")
-    if not resolutions and isinstance(fixed, list) and len(fixed) == 1:   # one size only (MiniMax H3 2K): said, not offered
-        current["resolution_text"] = str(fixed[0])
-    return {"name": settings["name"], "workflow_title": schema["title"], "model_name": workflows.schema_model_name(schema, ctx),
-            "kind": kind,
-            "prompt": prompt, "facts": workflows.summary(schema, ctx), "time": quote["text"],
-            "credits": quote["credits"], "settings": settings, "start": start, "uses": uses, "after": after,
-            "shape": agent.shape_of(schema, settings, ctx), "why": why, "keep": settings.get("keep"),
-            # What the card offers: the other workflows of the same kind, and this one's shapes, sizes and lengths.
-            "menu": {"workflows": [w for w in menu if w["kind"] == kind],
-                     "shapes": bool(schema.get("size") or aspect or agent.orientation_option(schema)),
-                     "ratios": step_card.ratios(schema), "resolutions": resolutions,
-                     "durations": step_card.lengths(schema) if "duration" in roles else [],
-                     "sound": step_card.sound_menu(mode, option, schema, uses)},
-            "current": current,
-            # words to be spoken in a shot that makes no sound: still in the prompt, never heard (said on the card)
-            "silent_words": sound in ("off", "never") and agent.spoken_seconds(prompt) > 0}
-
-
-def _resolution_of(value):
-    """A resolution as a number (720), from 720, "720" or a provider's "720p"; 0 when it says none."""
-    found = re.match(r"^\s*(\d{3,4})", str(value or ""))
-    return int(found.group(1)) if found else 0
 
 
 SAMPLE_WAIT = guardrails.TOOL_SECONDS_DEFAULT - 60   # seconds the samples are waited for, within motion_batch's own limit

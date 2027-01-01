@@ -40,9 +40,7 @@
             --act-ground: #16130f; --act-ink: #f6f0e6; --act-accent: #e3a64f; --act-label-ink: #16130f;
             --act-r: 7cqmin; --act-len: 9; background: var(--act-ground); }
           #root *, #root *::before, #root *::after { box-sizing: border-box; }
-          .act-fonts-1 { font-family: "Inter", sans-serif; } .act-fonts-2 { font-family: "Montserrat", sans-serif; }
-          .act-fonts-3 { font-family: "Space Grotesk", sans-serif; } .act-fonts-4 { font-family: "Archivo Black", sans-serif; }
-          .act-fonts-5 { font-family: "Syne", sans-serif; } .act-fonts-6 { font-family: "Fraunces", serif; }
+          .act-fonts-1 { font-family: "Inter", sans-serif; }
           .act-box, .act-plate, .act-slot, .act-scrim { position: absolute; inset: 0; }
           .act-box { overflow: hidden; }
           .act-slot > img, .act-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -72,6 +70,15 @@
             font-size: min(6cqmin, calc(62cqw / (var(--act-len) * 0.6))); }
           .act-detail { font-size: 4cqmin; line-height: 1.3; font-weight: 500; }
           .act-detail-mask { margin-top: 3.6cqmin; }
+        </style>
+        <!-- the other font choices: the render stages one only when the mount's values pick it (fonts.stage), so
+             every choice's faces aren't all put in the page (F4b, as ad-mark-draw; Inter, the default, is also the script's fallback) -->
+        <style data-font-options>
+          .act-fonts-2 { font-family: "Montserrat", sans-serif; }
+          .act-fonts-3 { font-family: "Space Grotesk", sans-serif; }
+          .act-fonts-4 { font-family: "Archivo Black", sans-serif; }
+          .act-fonts-5 { font-family: "Syne", sans-serif; }
+          .act-fonts-6 { font-family: "Fraunces", serif; }
         </style>
         <div class="act-box">
           <div class="act-plate">

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../common/api';
 import { ask } from '../../../common/components/Dialog';
@@ -12,6 +12,9 @@ import { claudeLabel, offeredModel } from '../../features/agent/claudeModels';
 import { ChatMenu, PRO, presetChoice, type ChatModels } from '../../features/agent/Pickers';
 import { shownCredits } from '../../../common/format';
 import s from './Director.module.css';
+
+// Task 53: what needs attention, fetched with the panel (never on the studio's first load)
+const Attention = lazy(() => import('./Attention'));
 
 // Scene Director is the project's master agent. You talk to it; what it decides is done at once: it creates modules
 // and sends instructions to their agents. Only a module agent's priced plan waits for your approval (on its card).
@@ -312,7 +315,7 @@ export function DirectorPanel({
   onHanded,
 }: {
   d: Control;
-  onOpen: (id: number) => void;
+  onOpen: (id: number, query?: string) => void;
   brief?: string;
   onHanded?: () => void;
 }) {
@@ -353,6 +356,13 @@ export function DirectorPanel({
     if (!busy && value) void send(value);
   };
   const working = run?.modules.filter((m) => m.status !== 'idle') || [];
+  const modulesBox = useRef<HTMLDetailsElement>(null);
+  const toCard = () => {
+    // a plan waiting for Approve in the Director's production: its card, under "Modules at work"
+    if (!modulesBox.current) return;
+    modulesBox.current.open = true;
+    modulesBox.current.scrollIntoView({ block: 'nearest' });
+  };
   return (
     <aside hidden={!d.open} className={s.panel} style={{ width }} aria-label="Scene Director">
       <div
@@ -379,6 +389,17 @@ export function DirectorPanel({
             {d.query.error.message}
           </p>
         ) : null}
+        {/* only while the panel shows: a closed panel is still mounted (hidden), and asks nothing */}
+        {d.open && (
+          <Suspense fallback={null}>
+            <Attention
+              project={d.project}
+              version={working.map((m) => m.module + ':' + m.status).join(',')}
+              onOpen={(id, query) => onOpen(id, query)}
+              onDirector={toCard}
+            />
+          </Suspense>
+        )}
         {!chat.length && (
           <div className={s.intro}>
             <h3>Direct your modules</h3>
@@ -400,7 +421,7 @@ export function DirectorPanel({
           </div>
         ))}
         {working.length > 0 && (
-          <details open={working.some((m) => !['done', 'stopped'].includes(m.status))}>
+          <details ref={modulesBox} open={working.some((m) => !['done', 'stopped'].includes(m.status))}>
             <summary>Modules at work · {working.length}</summary>
             {working.map((m) => (
               <div key={m.module} className={s.box}>

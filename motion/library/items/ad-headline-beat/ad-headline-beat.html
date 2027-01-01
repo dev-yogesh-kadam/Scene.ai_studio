@@ -39,9 +39,7 @@
           #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
             --ahb-ground: #161411; --ahb-ink: #f4efe6; --ahb-accent: #e8a857; --ahb-size: 14cqmin; background: var(--ahb-ground); }
           #root *, #root *::before, #root *::after { box-sizing: border-box; }
-          .ahb-fonts-1 { font-family: "Archivo Black", sans-serif; } .ahb-fonts-2 { font-family: "Bebas Neue", sans-serif; }
-          .ahb-fonts-3 { font-family: "Montserrat", sans-serif; } .ahb-fonts-4 { font-family: "Inter", sans-serif; }
-          .ahb-fonts-5 { font-family: "Syne", sans-serif; } .ahb-fonts-6 { font-family: "Playfair Display", serif; }
+          .ahb-fonts-1 { font-family: "Archivo Black", sans-serif; }
           .ahb-box, .ahb-plate, .ahb-slot, .ahb-scrim { position: absolute; inset: 0; }
           .ahb-box { overflow: hidden; }
           .ahb-slot > img, .ahb-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -62,6 +60,15 @@
           .ahb-w { display: inline-block; margin: 0 0.12em; }
           .ahb-wi { display: inline-block; transform-origin: 50% 70%; overflow-wrap: anywhere; }
           .ahb-w.ahb-last { color: var(--ahb-accent); }
+        </style>
+        <!-- the other font choices: the render stages one only when the mount's values pick it (fonts.stage), so
+             every choice's faces aren't all put in the page (F4b, as ad-mark-draw) -->
+        <style data-font-options>
+          .ahb-fonts-2 { font-family: "Bebas Neue", sans-serif; }
+          .ahb-fonts-3 { font-family: "Montserrat", sans-serif; }
+          .ahb-fonts-4 { font-family: "Inter", sans-serif; }
+          .ahb-fonts-5 { font-family: "Syne", sans-serif; }
+          .ahb-fonts-6 { font-family: "Playfair Display", serif; }
         </style>
         <div class="ahb-box">
           <div class="ahb-plate">

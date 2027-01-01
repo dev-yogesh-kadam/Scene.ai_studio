@@ -176,5 +176,5 @@ def test_the_new_film_ops_are_checked_before_anything_is_queued(client):
     refused({"op": "gif", "video": clip, "save_to": "/x", "run": "r1"}, "save_to keeps")
     refused({"op": "slice", "audio": clip, "f_in": 0, "f_out": 24, "pad": 99}, "pad")
     refused({"op": "subtitles", "video": clip, "lines": [{"start": 0, "end": 1, "text": "Hi"}], "style": {"font": "Nope Sans"}}, "not on this machine")
-    refused({"op": "composite", "video": clip, "overlay": 999999}, "not in your library", status=404)
+    refused({"op": "composite", "video": clip, "overlay": 999999}, "is not here: it is in another module or project", status=404)   # live e81e2d3's words (module files shared by role)
     assert len(client.app.state.db.all("SELECT id FROM jobs")) == jobs_before   # nothing was queued

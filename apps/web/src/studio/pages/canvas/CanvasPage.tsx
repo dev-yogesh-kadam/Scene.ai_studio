@@ -559,6 +559,21 @@ export default function CanvasPage() {
     },
     [camera, client, navigate, project, say],
   );
+  // Task 53: a line on Scene Director's "What needs attention" opens here: ?panel= shows a tab of the panel, ?open= a
+  // result (its check note), ?entry= a NeuralCore entry's shots made with its old picture. They leave the address at once.
+  const [usedOf] = useState(() => Number(new URLSearchParams(location.search).get('entry')) || 0);
+  useEffect(() => {
+    const query = new URLSearchParams(location.search);
+    const tab = query.get('panel');
+    const item = Number(query.get('open')) || 0;
+    const entry = Number(query.get('entry')) || 0;
+    if (!tab && !item && !entry) return;
+    ['panel', 'open', 'entry'].forEach((key) => query.delete(key));
+    history.replaceState(history.state, '', location.pathname + (query.size ? '?' + query : ''));
+    if (tab === 'agent' || tab === 'kit') panel.show(true, tab);
+    if (item) void focusItem(item, { orOpen: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the page opens
+  }, []);
   const locate = useCallback(
     (id: number) => {
       const rows = arranged?.layout.rows ?? [];
@@ -1057,6 +1072,14 @@ export default function CanvasPage() {
                 selected={one}
                 active={panel.open && panel.tab === 'kit'}
                 focus={panel.tab === 'kit' ? panel.focus : 0}
+                openUsed={usedOf}
+                onAsk={(text, shots) => {
+                  // Task 52B: the line and the shots wait in the agent's box; nothing is sent by itself
+                  panel.show(true, 'agent');
+                  if (agent.current) agent.current.setText(text);
+                  else waitingText.current = text;
+                  addToChat(shots as Item[]);
+                }}
               />
             ),
           }}

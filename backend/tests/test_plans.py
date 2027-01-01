@@ -414,3 +414,25 @@ def test_a_steps_price_counts_every_slot_it_fills():
             "start": {"id": 9, "slot": "3:image"}, "after": None}
     assert filled_slots(shot) == {"ref_1", "ref_2", "3:image"}
     assert filled_slots({"after": {"step": 0, "slot": "3:image"}}) == {"3:image"}
+
+
+def test_a_step_past_the_ninth_take_is_left_out_said_and_the_plan_goes_on(studio, monkeypatch):
+    """Task 52A: a take past the ninth of one shot is refused when it is queued (jobs._number_take): that step is left
+    out with the line, its price goes back, and the rest of the plan is made."""
+    from scene import jobs as jobs_module
+    manager = studio.app.state.jobs
+    real = manager._number_take
+
+    def number(project_id, settings):
+        if settings.get("name") == "two":
+            raise jobs_module.TakesFull(409, jobs_module.TAKES_FULL)
+        return real(project_id, settings)
+    monkeypatch.setattr(manager, "_number_take", number)
+    plan = studio.post("/api/agent/plans", json={"steps": [step("one"), step("two"), step("three")]}).json()
+    before = balance(studio)
+    studio.post("/api/agent/plans/{}/approve".format(plan["id"]))
+    done = wait_for(studio, plan["id"])
+    assert done["state"] == "done", done
+    assert done["steps"][1]["skipped"] and done["steps"][1]["error"] == jobs_module.TAKES_FULL
+    assert done["steps"][0].get("made") and done["steps"][2].get("made")
+    assert balance(studio) == before - 2 * (plan["total"] // 3)   # the left-out step's share came back

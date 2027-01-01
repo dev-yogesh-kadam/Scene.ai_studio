@@ -111,6 +111,8 @@ def comparable(state, user_id, module, item):
         return False
     if isinstance(settings.get("continues"), int) and previous(state, user_id, module, item) is not None:
         return True
+    if isinstance(settings.get("change_of"), int) and kit.item_in_module(state.db, user_id, module, settings["change_of"]):
+        return True   # Task 52A: a change's take is compared with the take it changes (its first reference)
     return any(f["type"] in COMPARED for f in references(state, user_id, module, item))
 
 

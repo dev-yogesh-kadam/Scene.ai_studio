@@ -13,6 +13,7 @@ import s2 from './Kit2.module.css';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared3.module.css';
 import { Icon } from '../../../common/components/Icon/Icon';
+import { UsedLine, type Ask } from './UsedIn';
 
 const s = mergeModules(s1, s2);
 const css = classesOf(css0);
@@ -48,6 +49,8 @@ type Props = {
   onMove: (entry: CastEntry, before: CastEntry | null) => void;
   /** A copy of a project asset with a newer version there: Update (take) or Keep this one. */
   onNewer?: (entry: CastEntry, take: boolean) => Promise<unknown> | void;
+  onAsk?: Ask; // Task 52B: the shots made with an old picture, ticked, go to the agent
+  onLeft?: () => void;
 };
 
 /** "Newer version in project assets": what the module has and what the project has, Update and Keep this one. Nothing
@@ -105,7 +108,7 @@ const slide = (row: HTMLElement) => (y: number) => {
   row.style.translate = y ? `0 ${y}px` : '';
 };
 
-export function CastRows({ entries, shown, onChange, onRemove, onCard, onMove, onNewer }: Props) {
+export function CastRows({ entries, shown, onChange, onRemove, onCard, onMove, onNewer, onAsk, onLeft }: Props) {
   const rows = useRef(new Map<number, HTMLDivElement>());
   const was = useRef<{ tops: Map<number, number>; moved: number } | null>(null);
   const [lifted, setLifted] = useState<number | null>(null);
@@ -274,6 +277,7 @@ export function CastRows({ entries, shown, onChange, onRemove, onCard, onMove, o
           </button>
         </div>
         <NewerNotice entry={entry} onNewer={onNewer} />
+        <UsedLine entry={entry} onAsk={onAsk} onLeft={() => onLeft?.()} />
       </div>
     );
   };

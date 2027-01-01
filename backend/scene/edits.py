@@ -493,14 +493,19 @@ async def _html(settings, item, target, node_path, tmp_dir):
             return made
         made = await motion.render_project(settings["project_dir"], target, settings["fps"], settings["format"], files,
                                            settings.get("frames"), settings.get("review", True), node_path, tmp_dir,
-                                           brand=brand, prepare=prepare)
+                                           brand=brand, prepare=prepare,
+                                           checks=None if prepare else settings.get("motion_check") or {})   # Task 62 (not a batch row)
         if not settings.get("frames"):   # what else made it: an update compares it (retouch.update)
             made["library_stamp"] = retouch.library_stamp()
         return made
     made = await motion.render_page(settings["html"], settings["width"], settings["height"], settings["duration"], target,
-                                    settings["fps"], settings["format"], files, node_path, tmp_dir, brand=brand)
+                                    settings["fps"], settings["format"], files, node_path, tmp_dir, brand=brand,
+                                    checks=settings.get("motion_check") or {})   # Task 62
     file = made.pop("file", None) or target
-    return dict(made, files=[file], each=[{"_kind": "image" if settings["format"] in ("gif", "png") else "video"}])
+    strip = made.pop("strip", None)
+    return dict(made, files=[file] + ([strip] if strip else []),
+                each=[{"_kind": "image" if settings["format"] in ("gif", "png") else "video"}] +
+                     ([{"_kind": "image", "_name": "Review strip · {:g} s".format(made["seconds"])}] if strip else []))
 
 
 async def _capture(settings, target, node_path, tmp_dir):

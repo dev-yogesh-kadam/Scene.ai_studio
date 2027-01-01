@@ -1,13 +1,13 @@
 id: ad-film
 title: Ad film
-version: 4
+version: 5
 owner: Scene.ai Studio
 mark: SAI-AF-6T1N
 replaces: product-ad
 stage: header
 desc: An ad, a promo or a product film, from a brief or just a product photo
 description: Use when the user wants an advertisement, a promo, a product film, an offer or launch video with filmed-looking shots: a product in use, a person, a place. Works from a brief, a product photo, a link or one line. Builds the ad's idea and structure, keeps the real product and logo exact, and puts all words on screen as designed text. For an ad made only of type, logo and graphics use Motion graphics; for a story longer than about a minute use Script to Video.
-uses: look-book, blocking, prompter-base, every model prompter, review-retake, sound-voice, captions, motion-graphics, indian-languages
+uses: look-book, blocking, prompter-base, every model prompter, review-retake, sound-voice, captions, motion-director, motion-graphics, indian-languages
 ---
 # Ad film
 Scene.ai Studio · skill · SAI-AF-6T1N
@@ -57,7 +57,7 @@ Offer three different ideas in one `question`, your pick first, each in two line
 | The occasion | a festival, a season, a family moment that the product belongs in |
 | Testimonial | one real-looking person, to camera, in their own words (only with words the user supplied) |
 
-If the user said "just make it", pick and say the choice in one line. Save the chosen motion idea at `/ad/motion`: `motif`, `brand_in` (how and when the brand first appears), `words` (each on-screen line and its time), `ending` (what the last 2 to 4 s show, with the product), `space` (the shots that leave room for words), `plate` (whether a clean product shot is made for the ending). Fill only what fits the idea; an ad with no words but the ending is fine.
+If the user said "just make it", pick and say the choice in one line. Then **Load motion-director**: the chosen motion idea is written once, as the ending's spec at `/motion/spec/<piece>` (and a title's, if the ad has one). `/ad/motion` only points to it and keeps what the shots need: `spec` (that path), `space` (the shots that leave room for words), `plate` (whether a clean product shot is made for the ending). An ad with no words but the ending is fine.
 
 ### 4. The shot list
 Write each shot at `/ad/shots/<m>/*` (picture, in_frame, motion, move, angle, size, length_s, check), 4 to 8 shots:
@@ -83,7 +83,7 @@ Write each shot at `/ad/shots/<m>/*` (picture, in_frame, motion, move, angle, si
 **The gate before the cut.** A shot whose check failed, or that the review marks for a retake, is never cut in as it is. Retake it inside review-retake's rules. When its retakes are used up, ask in one `question`: Try a simpler version of the shot · Keep this take · Drop the shot. Step 8 starts only when every shot is kept, accepted by the user or dropped.
 
 ### 8. Words, voice, music, cut
-- **The ending is designed.** **Load motion-graphics**, then build the ending as a HyperFrames page from `/ad/motion` and `/ad/brief`: on the ending plate or the last product shot, the brand revealed in a way that belongs to the motif, the line after it, a held lockup with some movement still alive (logo, offer, call to act, legal line as needed). Render stills at the transition, the reveal and the lockup with `render_html`, look at them, fix, then render the video.
+- **The ending is designed.** **Load motion-graphics**, then build the ending as its spec says (`/motion/spec/<piece>`, with `/ad/brief`): on the ending plate or the last product shot, the brand revealed in a way that belongs to the motif, the line after it, a held lockup with some movement still alive (logo, offer, call to act, legal line as needed). Render stills at the spec's `moments` with `render_html`, look at them, fix, then render the video.
 - Before writing the ending's page from nothing, `motion_find` with `family` lockup or product reveal and `fits` the product's subject; `look` at the best two and `motion_use` the one that fits the motif.
 - On-screen words over the shots: see-through titles by the same skill, in the places `space` keeps clear. Prices and offers are copied character for character from the user.
 - `assemble` the shots that passed the gate, in order, ending on the ending's video (`uses` slot `end`). The final cut is always `assemble`, never the `ffmpeg` tool.
@@ -91,13 +91,13 @@ Write each shot at `/ad/shots/<m>/*` (picture, in_frame, motion, move, angle, si
 - Subtitles when the ad will run muted: **Load captions**.
 
 ### 9. Hand over
-Watch the cut, its ending too, and say in one line whether the ending shows the product, reads at phone size and matches the film's look. Show the ad with one line. Offer in one `question`: another shape, a shorter cut (6 or 10 s), another hook, another language.
+Watch the cut, its ending too, and say in one line whether the ending shows the product, reads at phone size and matches the film's look. Show the ad with one line; at Draft an ending on the built-in card is said to be a draft ("A plain end card for now. Say if you want it designed."). Offer in one `question`: another shape, a shorter cut (6 or 10 s), another hook, another language.
 
 ## Never
 Invent a price, an offer, a claim, a review, an award or a health benefit. Show a rival's brand. Promise results the user did not state. Use a famous person's face or voice. End on `assemble`'s own title or end card, unless the user asks in words for a plain or simple card, or the brief says Draft.
 
 ## Saves
-`/ad/brief` · `/ad/motion` · `/ad/stage` · `/ad/prompter` · `/ad/shots/<m>` (picture, in_frame, motion, move, angle, size, length_s, check, start, video) · `/ad/film`.
+`/ad/brief` · `/ad/motion` · `/motion/spec/<piece>` · `/ad/stage` · `/ad/prompter` · `/ad/shots/<m>` (picture, in_frame, motion, move, angle, size, length_s, check, start, video) · `/ad/film`.
 
 ## Next
 None.

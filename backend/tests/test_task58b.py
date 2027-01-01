@@ -14,7 +14,7 @@ pytestmark = pytest.mark.usefixtures("in_quick")
 
 def test_ad_film_gives_a_free_hand_in_one_version_with_task_59s_ending():
     found = skills.find("ad-film")
-    assert str(found["version"]) == "4"
+    assert str(found["version"]) == "5"   # Task 60 made it v5 (motion-director), the free hand kept
     text = found["text"]
     assert 'is never invented unless the user leaves the product to you (see "A free hand")' in text
     assert "**A free hand.** When the user leaves the product to you" in text and '"surprise me"' in text

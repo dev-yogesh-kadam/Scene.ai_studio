@@ -140,11 +140,11 @@ def test_the_skill_run_is_a_studio_header_skills_run_only():
 
 
 def test_the_rules_say_no_model_question_in_a_run_and_both_models_on_one_card():
+    # Task 51B: no model question in a run or outside one (the user approved it on 29 December)
     rules = agent.system()
-    assert "Inside a run of a Studio skill (Script to Video, Ad film, Reel, Image set, Motion" in rules
-    assert "never spend a question on the model" in rules and "approval card's model menu" in rules
-    assert "ask both on one\ncard (\"questions\"), never one after the other" in rules
-    assert "Never offer a model \"Workflows\" does not list." in rules
+    assert "Never ask which model" in rules and "in a Studio skill's run or outside one" in rules
+    assert "approval card's model menu" in rules and "Never a paid model on your own" in rules
+    assert "What resolution?" not in rules
 
 
 # ---------------------------------------------------------------- fix 2: no locked name in what the model reads
@@ -216,7 +216,8 @@ def test_a_locked_model_on_the_card_goes_back_once_then_the_server_takes_the_usa
     plan, _, seen = turn(client, monkeypatch, "make a picture of a red car", main=[wrong, wrong], project_id=film)
     assert len(seen) == 3                    # sent back once, never twice; then on with the model taken, not a lost turn
     told = seen[1][-1]["content"]
-    assert "“Nano Banana Pro”" in told and "Only Flux test can make pictures here" in told
+    # Task 51B: outside a skill's run too, a model question goes back with the model to use
+    assert "“Nano Banana Pro”" in told and "do not spend a question on which picture model to use: use Flux test" in told
     assert "Go on with the work now" in seen[2][-1]["content"]
     assert plan["question"] is None and not plan["questions"]               # one usable picture model: no card
     assert plan["reply"].endswith("I'll use Flux test for the pictures.")

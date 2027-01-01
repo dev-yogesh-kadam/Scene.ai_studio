@@ -2,7 +2,7 @@
 // questions of the newest turn, or the steps not made), and the box. Esc stops a reply or turns
 // down the plan that waits.
 
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef } from 'react';
 import { cx } from '../../../common/cx';
 import type { Item } from '../../../common/media/item';
 import { Composer, type ComposerHandle } from './Composer';
@@ -14,6 +14,9 @@ import { AskCard } from './Review';
 import type { ConversationProps } from './useConversation';
 import { useConversation } from './useConversation';
 import s from './Conversation.module.css';
+
+// Task 51: the brief card loads after the panel, never in the studio's first load
+const BriefCard = lazy(() => import('./BriefCard').then((found) => ({ default: found.BriefCard })));
 
 export type PanelHandle = {
   attach: (item: Item) => void;
@@ -70,6 +73,9 @@ export const AgentPanel = forwardRef<PanelHandle, Props>(function AgentPanel(
         }
       }}
     >
+      <Suspense fallback={null}>
+        <BriefCard key={props.project} project={props.project} />
+      </Suspense>
       <Conversation chat={chat} onStarter={(text) => composer.current?.setText(text)} />
       <div ref={dock} className={cx(s['agent-dock'], !key && 'hidden', key && s.asking)} data-dock>
         {run ? (

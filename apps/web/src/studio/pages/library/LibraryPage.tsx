@@ -142,12 +142,27 @@ export default function LibraryPage() {
   );
   useEffect(save, [save]);
   const saveSoon = useRef(0);
-  useEffect(() => () => clearTimeout(saveSoon.current), []);
+  const saveNow = useRef(save);
+  useEffect(() => {
+    saveNow.current = save;
+  }, [save]);
+  // leaving the page before the place moved to was written: it is written now (Back comes back to it)
+  useEffect(
+    () => () => {
+      if (!saveSoon.current) return;
+      clearTimeout(saveSoon.current);
+      saveNow.current();
+    },
+    [],
+  );
   const onSpot = useCallback(
     (spot: Spot | null) => {
       spots.current = { ...spots.current, [listKey]: spot };
       clearTimeout(saveSoon.current);
-      saveSoon.current = window.setTimeout(save, 150);
+      saveSoon.current = window.setTimeout(() => {
+        saveSoon.current = 0;
+        save();
+      }, 150);
     },
     [listKey, save],
   );

@@ -679,7 +679,8 @@ def test_the_agent_uses_the_claude_model_the_user_picked(client, monkeypatch):
     assert found == {"online": True, "model": "claude/haiku", "models": ["claude/sonnet", "claude/haiku"],
                      "hosted": [{"id": "claude", "name": "Claude"}], "prices": {}, "by_tokens": ["claude/sonnet", "claude/haiku"],
                      "efforts": {"claude/sonnet": {"levels": ["low", "medium", "high", "xhigh", "max"], "default": "high"},
-                                 "claude/haiku": {"levels": ["low", "medium", "high", "xhigh", "max"], "default": "medium"}}}
+                                 "claude/haiku": {"levels": ["low", "medium", "high", "xhigh", "max"], "default": "medium"}},
+                     "details": {}}   # live e81e2d3: a ChatGPT model's card ("about", "context"); none without ChatGPT
     for picked in ("claude/sonnet", "gemini/flash", "", None):
         client.post("/api/agent/plan", json={"instruction": "hi", "model": picked})
     assert used == ["claude/sonnet", "claude/haiku", "claude/haiku", "claude/haiku"]

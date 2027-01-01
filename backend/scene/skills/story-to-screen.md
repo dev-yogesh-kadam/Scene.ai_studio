@@ -1,12 +1,12 @@
 id: story-to-screen
 title: Script to Video
-version: 7
+version: 8
 owner: Scene.ai Studio
 mark: SAI-SV-2R9J
 stage: header
 desc: Script, idea, brief or audio → a film, a set of images or a detailed script
 description: Use when the user wants a script, an idea, a brief or a voice recording turned into a film of several shots, a set of story images or a detailed script. Runs the craft skills one stage at a time (Script Writer, Copyright Guard, Asset Designer, Director, Anchor, continuity, the model's Prompter, Review, Sound) and owns every question to the user, every model choice and what each craft skill is given. Not for one single clip or picture, an edit of an existing video, or motion graphics.
-uses: narrative, copyright-guard, look-book, shot-planner, blocking, clip-relay, still-grid, callback-frames, prompter-base, every model prompter, review-retake, sound-voice, captions, indian-languages, motion-graphics
+uses: narrative, copyright-guard, look-book, shot-planner, blocking, clip-relay, still-grid, callback-frames, prompter-base, every model prompter, review-retake, sound-voice, captions, indian-languages, motion-director, motion-graphics
 ---
 # Script to Video
 Scene.ai Studio · skill · SAI-SV-2R9J
@@ -139,7 +139,7 @@ Load **review-retake** when the first clip comes back, and follow it for every c
 Video only, when every clip has passed the gate of stage 9.
 - One `assemble` step with the kept clips in order. With an audio input: `film` op `film` with the clips and `/s2v/input/audio`, so the recording plays under the pictures.
 - Load **sound-voice** before any `sound` step, for what `/s2v/setup/sound` asks: the narrator's voice over the cut, music under it, level and mix. Music and voice are made by its rules, never straight from the setup. A story with narration is voiced unless the user said no.
-- Subtitles when asked: **captions**. Title card, lower thirds or end card when asked: **motion-graphics** (film titles).
+- Subtitles when asked: **captions**. Title card, lower thirds or end card when asked: **motion-director** first (its spec, from the film's own look and shots), then **motion-graphics** (film titles).
 - Show the film with one line on what it is, and offer the changes most worth making in one `question`.
 
 ## Saves

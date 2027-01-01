@@ -286,13 +286,13 @@ async def _make_poster(video, target):
     raise MediaError("That video can't be read.")
 
 
-async def frame_at(video, seconds, target, width=POSTER_WIDTH):
+async def frame_at(video, seconds, target, width=POSTER_WIDTH, limit=FFMPEG_LIMIT):
     """Save the frame of a video at `seconds` as a JPEG no wider than `width`. Returns the target, or None when the
     video has no frame there. Written beside it and put in place whole, so a page never reads half of one."""
     partial = _partial(target)
     partial.unlink(missing_ok=True)
     await _ffmpeg("-loglevel", "error", "-ss", "{:.3f}".format(max(0.0, seconds)), "-i", video, "-frames:v", "1",
-                  "-vf", "scale='min({},iw)':-2".format(width), "-q:v", "3", "-update", "1", partial, check=False)
+                  "-vf", "scale='min({},iw)':-2".format(width), "-q:v", "3", "-update", "1", partial, check=False, limit=limit)
     if not (partial.is_file() and partial.stat().st_size):
         partial.unlink(missing_ok=True)
         return None

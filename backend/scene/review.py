@@ -202,7 +202,8 @@ async def review_item(state, user_id, item, prompt, references=(), previous=None
         prompt = str(made_with.get("prompt") or "")
     focus = " ".join(str(made_with.get("check") or "").split())[:400] if isinstance(made_with, dict) else ""
     if focus:   # what the plan asked to check closely in this shot, besides the usual checks
-        prompt = "{}\n\nCheck closely, besides the usual checks: {}".format(prompt, focus)
+        from . import agent   # Task 52A: words a person or the plan wrote, framed as data (a change's "what must stay")
+        prompt = "{}\n\nCheck closely, besides the usual checks:\n{}".format(prompt, agent.external(focus, "the plan's check"))
     kept = (made_with.get("keep") or {}).get("tag") if isinstance(made_with, dict) and isinstance(made_with.get("keep"), dict) else None
     if kept in SHEET_CHECKS:   # a reference kept for reuse: every later shot that uses it inherits its flaws
         prompt = "{}\n\n{}".format(prompt, SHEET_CHECKS[kept])

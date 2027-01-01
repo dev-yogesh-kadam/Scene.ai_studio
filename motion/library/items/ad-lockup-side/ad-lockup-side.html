@@ -37,9 +37,7 @@
           #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
             --ads-ground: #16130f; --ads-ink: #f6f0e6; --ads-accent: #a3542b; background: var(--ads-ground); }
           #root *, #root *::before, #root *::after { box-sizing: border-box; }
-          .ads-fonts-1 { font-family: "Playfair Display", serif; } .ads-fonts-2 { font-family: "Fraunces", serif; }
-          .ads-fonts-3 { font-family: "DM Serif Display", serif; } .ads-fonts-4 { font-family: "Inter", sans-serif; }
-          .ads-fonts-5 { font-family: "Montserrat", sans-serif; } .ads-fonts-6 { font-family: "Space Grotesk", sans-serif; }
+          .ads-fonts-1 { font-family: "Playfair Display", serif; }
           .ads-box, .ads-plate, .ads-slot, .ads-scrim { position: absolute; inset: 0; }
           .ads-box { overflow: hidden; }
           .ads-slot > img, .ads-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -80,6 +78,15 @@
             .ads-box .ads-scrim, .ads-box[data-side="right"] .ads-scrim { background: linear-gradient(0deg,
               color-mix(in srgb, var(--ads-ground) 78%, transparent) 0%, color-mix(in srgb, var(--ads-ground) 82%, transparent) 30%, transparent 50%); }
           }
+        </style>
+        <!-- the other font choices: the render stages one only when the mount's values pick it (fonts.stage), so
+             every choice's faces aren't all put in the page (F4b, as ad-mark-draw) -->
+        <style data-font-options>
+          .ads-fonts-2 { font-family: "Fraunces", serif; }
+          .ads-fonts-3 { font-family: "DM Serif Display", serif; }
+          .ads-fonts-4 { font-family: "Inter", sans-serif; }
+          .ads-fonts-5 { font-family: "Montserrat", sans-serif; }
+          .ads-fonts-6 { font-family: "Space Grotesk", sans-serif; }
         </style>
         <div class="ads-box" data-side="left">
           <div class="ads-plate">

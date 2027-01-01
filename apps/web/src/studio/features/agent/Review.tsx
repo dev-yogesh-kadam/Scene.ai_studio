@@ -13,6 +13,7 @@ import { cx } from '../../../common/cx';
 import { answer, skipQuestions } from './actions';
 import type { AgentChat } from './chat';
 import { retake } from './checks';
+import { startChange } from './ChangeCard';
 import { NOTE_KINDS, OTHER, noteShown, questionsOf, referenceOf, takesOf } from './shots';
 import type { Retake, Review, Run, Step, Take } from './types';
 import s from './Ask.module.css';
@@ -136,6 +137,17 @@ function CheckNote({ chat, run, step, take, n }: { chat: AgentChat; run: Run; st
               {`${plan.ask ? 'Yes, make again' : 'Make again'} · ${shownCredits(plan.credits)} cr`}
             </button>
           )}
+          {/* Task 52A: the change starts with the fault filled in, the result attached */}
+          <button
+            type="button"
+            className="btn small quiet"
+            disabled={busy || chat.working}
+            onClick={() =>
+              startChange(chat, { id: item, name: step.name, kind: step.kind || 'image' }, review.problem || '')
+            }
+          >
+            Fix this
+          </button>
           {step.kind === 'image' && reference?.asset && (
             <button type="button" className="btn small quiet" disabled={busy} onClick={() => void asReference()}>
               Use as new reference

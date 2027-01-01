@@ -165,7 +165,7 @@ def test_an_ffmpeg_op_files_each_output_as_what_it_is(client):
 
     jobs_before = len(client.app.state.db.all("SELECT id FROM jobs"))
     for body, words in ((dict(argv=["-i", "C:/Windows/win.ini", "o.mp4"], inputs=[], outputs=OUT), "outside the folder"),
-                        (dict(argv=["-i", "a.mp4", "o.mp4"], inputs=[{"name": "a.mp4", "item": 999999}], outputs=OUT), "not in your library")):
+                        (dict(argv=["-i", "a.mp4", "o.mp4"], inputs=[{"name": "a.mp4", "item": 999999}], outputs=OUT), "is not here: it is in another module or project")):   # live e81e2d3's words
         response = post(op="ffmpeg", **body)
         assert response.status_code in (400, 404) and words in response.json()["detail"], response.text
     assert len(client.app.state.db.all("SELECT id FROM jobs")) == jobs_before   # nothing was queued

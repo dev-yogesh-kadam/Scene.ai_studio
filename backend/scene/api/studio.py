@@ -682,7 +682,8 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     refs = {}
     # Nothing is stored before the job is checked and priced (Task 41: a price higher than shown, or any refusal, leaves
     # nothing behind): the files are read and named now, kept just before the job is added.
-    to_keep, dropped = [], []
+    to_keep, dropped, used = [], [], []
+    settings.pop("asset_versions", None)   # Task 52B: written here only, never taken from the caller
     for slot, ref in (settings.get("refs") or {}).items():
         if slot not in slots or not isinstance(ref, dict):
             continue
@@ -697,6 +698,8 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
             await measure(slot, data, asset["filename"])
             to_keep.append((asset["filename"], data))   # kept once the job is checked and priced (Task 41)
             refs[slot] = {"comfy_name": reference_name(asset["filename"], data), "name": asset["name"]}
+            used.append({"asset": asset["id"], "version": asset.get("version") or 1, "file": asset["filename"],
+                         "at": round(time.time(), 1)})   # Task 52B: the entry's picture it is made with (made_with.py)
         elif ref.get("comfy_name"):
             # Only a file this user added: another user's file name must not be usable.
             if not await offload(owns_upload, state.db, user["id"], ref["comfy_name"]):
@@ -732,6 +735,8 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
         # name: once the job is made.
         dropped.append((upload.filename, data, given or wanted or "image", labels.get(key[4:], "")))
     settings["refs"] = refs
+    if used:
+        settings["asset_versions"] = used
 
     limits = (wf["profile"].get("provider") or {}).get("limits") or {}
     if limits.get("paid") and by_source(wf):

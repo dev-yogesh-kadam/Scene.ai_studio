@@ -105,6 +105,12 @@
   line-height: 16px;
   color: var(--agent);
 }
+/* Task 51B: the why under a closed step, one line */
+.step-why-closed {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .approval-row {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr);
@@ -429,4 +435,13 @@ it lets go. Things that can be dragged lift while they are held; the springs tha
   width: 14px;
   height: 14px;
   margin-left: auto;
+}
+/* Task 51B: Draft, Standard or Final, beside the card's title (its total is on Generate) */
+.approval-making {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
 }

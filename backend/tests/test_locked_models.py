@@ -147,20 +147,24 @@ def test_the_agent_gets_no_locked_model_and_sees_it_only_marked_locked(client, s
     seen, _ = agent_turn(client, monkeypatch, {"instruction": "Make a video of a red kite", "project_id": film})
     assert not set(seen["ids"]) & {PAID_VIDEO, PAID_IMAGE} and COMFY_VIDEO in seen["ids"]
     assert "never bring one up yourself" in seen["message"]
-    # 31 Dec: the models list shows it, marked, with the rule never to use it even when asked
-    said = [x for x in seen["message"].splitlines() if "Seedance" in x]
-    assert said and all("LOCKED: " in x for x in said)
-    assert "A model marked LOCKED may not be used in this project" in seen["message"]
+    # the user's rule (31 Dec, Task 51): on ComfyUI models only the agent never sees a locked or paid model, unasked
+    assert "Seedance" not in seen["message"] and "LOCKED" not in seen["message"]
+    assert "no usable model fits" in seen["message"]   # the paid-model rule does not apply here
 
 
-def test_the_agent_asked_for_a_locked_model_by_name_says_why_and_offers_a_comfyui_one(client, studio, monkeypatch):
+def test_the_agent_asked_for_a_locked_model_by_name_is_told_only_that_it_cant_be_used_here(client, studio, monkeypatch):
     ref, film = studio
     choose(client, ref, "comfyui")
     seen, _ = agent_turn(client, monkeypatch, {"instruction": "Make a video of a red kite with Seedance 2.5",
                                                "project_id": film})
     assert PAID_VIDEO not in seen["ids"]
     line = next(x for x in seen["message"].splitlines() if x.startswith("The user named Seedance 2.5"))
-    assert PURCHASE_TEXT in line and "Pick a plan and contact the Scene.ai team" in line and "offer H3 test" in line
+    assert "can't be used in this organization" in line and "offer no other model" in line
+    assert "H3 test" not in line and PURCHASE_TEXT not in line
+    assert "LOCKED" not in seen["message"]   # still no list of the locked models
+    others = [x for x in seen["message"].splitlines() if "Seedance" in x and not x.startswith("The user named")]
+    assert all("Seedance 2.5" in x and "Seedance 2.6" not in x for x in others)   # only the model the user named
+    assert "suggest one of the same kind" not in seen["message"]   # nothing offered in its place on ComfyUI only
 
 
 # ---------------------------------------------------------------- a plan that opens the paid models

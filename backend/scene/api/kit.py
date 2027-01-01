@@ -20,7 +20,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from .. import kit, memory, sharing
+from .. import kit, made_with, memory, sharing
 from ..db import as_everyone, offload
 from ..references import media_kind, read_text_upload, read_upload, text_kind
 from .deps import current_user, json_object, limited, project_ref, uploading
@@ -91,7 +91,10 @@ async def get_kit(request: Request, project: int = 0, user: dict = Depends(curre
         rows = await offload(kit.entries, state.db, keeper["id"], project)
     # a module's copy of a project asset that has a newer version there: "Newer version in project assets" (Update)
     newer = await offload(project_assets.newer_for, state.db, user["id"], project, rows)
+    # Task 52B: how many results this person may open were made with each entry, and with an earlier picture of it
+    used = await offload(made_with.summary, state.db, user["id"], project, [e["id"] for e in rows]) if project else {}
     entries = [dict(memory.kit_row(e), **({"newer": newer[e["id"]]} if e["id"] in newer else {}),
+                    **({"used": used[e["id"]]} if e["id"] in used else {}),
                     **({"source_version": e.get("source_version") or 1} if e.get("source_asset_id") else {})) for e in rows]
     return {"entries": entries, "project": bool(project),
             "types": [{"id": tag, "label": said} for tag, said in kit.TYPES.items()]}
@@ -245,6 +248,43 @@ async def change_entry(asset_id: int, body: dict, request: Request, user: dict =
     if found is None:
         raise HTTPException(404, "No such NeuralCore entry.")
     return memory.kit_row(found)
+
+
+@router.get("/{asset_id}/used")
+async def entry_used(asset_id: int, request: Request, prices: int = 0, user: dict = Depends(current_user)):
+    """Task 52B: the results made with this entry (its looks and its copies in the project's other modules too) that
+    this person may open: {"used", "old", "left", "shots": [{"id", "name", "kind", "project_id", "created", "old",
+    "before", "credits"?}]}. prices=1: each result made with an earlier picture priced as made again (way 5), for a
+    person who may make things; nothing is queued."""
+    state = request.app.state
+    keeper, reading = await offload(_keeper_of_entry, request, user, asset_id, "viewer")
+    with reading():
+        if await offload(kit.entry, state.db, keeper["id"], asset_id) is None:
+            raise HTTPException(404, "No such NeuralCore entry.")
+    found = await offload(made_with.made_with, state.db, user["id"], asset_id)
+    with as_everyone():
+        place = await offload(state.db.one, "SELECT project_id FROM assets WHERE id = ?", (asset_id,))
+    role = (await offload(sharing.role_in, state.db, user["id"], place["project_id"]))[0] if place and place["project_id"] else None
+    found["may_leave"] = bool(role and sharing.RANK[role] >= sharing.RANK["creator"])   # Leave them: not for a Viewer
+    if prices and found["may_leave"]:
+        from .studio import _history
+        from .workspace import _retake_credits
+        history = await offload(_history, state)   # read once for every price below
+        for shot in [s for s in found["shots"] if s["old"] or s["before"]][:made_with.PRICED]:
+            item = await offload(sharing.module_item, state.db, user["id"], shot["id"], ("image", "video"))
+            shot["credits"] = await _retake_credits(state, user, item, history) if item else None
+    return found
+
+
+@router.post("/{asset_id}/used/leave")
+async def entry_used_leave(asset_id: int, request: Request, user: dict = Depends(current_user)):
+    """Task 52B: "Leave them": the results made with the earlier picture are not offered again for this picture."""
+    keeper, reading = await offload(_keeper_of_entry, request, user, asset_id)
+    with reading():
+        if await offload(kit.entry, request.app.state.db, keeper["id"], asset_id) is None:
+            raise HTTPException(404, "No such NeuralCore entry.")
+    await offload(made_with.leave, request.app.state.db, asset_id)
+    return {"ok": True}
 
 
 @router.post("/order")

@@ -12,7 +12,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from .. import captions, core, credits as credits_module, detect, edits, exports, ffjob, film, kit, library, looks, matte, montage, motion, pages, placement, reframe, runs, sharing, sound
+from .. import captions, core, credits as credits_module, detect, edits, exports, ffjob, film, kit, library, looks, matte, montage, motion, motion_check, pages, placement, reframe, runs, sharing, sound
 from ..media import FPS, MediaError
 from .deps import costly, current_user
 from .workspace import _project_id
@@ -251,6 +251,8 @@ def queue(request, user, body, module=None):
         facts = settings["host"]
     elif op in ("html", "ffmpeg"):
         facts = _project(request, user, body, settings, own) if op == "html" and body.get("project") else _written(op, body, settings, own)
+        if op == "html" and motion_check.clean(body.get("motion_check")):   # Task 62: the moments and fades its checks read
+            settings["motion_check"] = motion_check.clean(body["motion_check"])
         if op == "ffmpeg" and placement.clean_board(body.get("board")):   # a finished cut, a deliverable: on the canvas
             settings["board"] = placement.clean_board(body["board"])
         if op == "ffmpeg" and settings.get("board") == placement.FINAL_VIDEO:
@@ -270,6 +272,8 @@ def queue(request, user, body, module=None):
     if run and not RUN.match(run):
         raise HTTPException(400, "A run is named with lower-case letters, digits and dashes.")
     settings["run"] = run
+    if body.get("change_of") is not None:   # Task 52A: an edit made as a change of a shot is a take of it (jobs._number_take)
+        settings["change_of"] = own(body.get("change_of"), ("video", "image"), "the shot it changes")
     project_id = target
     name = _text(body.get("name"), 80) or title
     cost, payer, seconds = 0, None, None

@@ -1,13 +1,13 @@
 id: reel
 title: Reel and social video
-version: 4
+version: 5
 owner: Scene.ai Studio
 mark: SAI-RL-4D8Y
 replaces: social-video
 stage: header
 desc: A Reel, a Short or a creator-style video with a strong first second
 description: Use when the user wants a Reel, a Short, a Status video or any quick social or creator-style video: a person talking to camera, a tip, a recipe, a trend, a behind-the-scenes, a before and after, a small story under a minute. Vertical unless told otherwise, hook first, readable with the sound off. For a brand's ad use Ad film; for type and graphics only use Motion graphics.
-uses: look-book, prompter-base, every model prompter, review-retake, sound-voice, captions, motion-graphics, indian-languages
+uses: look-book, prompter-base, every model prompter, review-retake, sound-voice, captions, motion-director, motion-graphics, indian-languages
 ---
 # Reel and social video
 Scene.ai Studio · skill · SAI-RL-4D8Y
@@ -54,7 +54,7 @@ Write three hooks and show them in one `question`, your pick first (straight thr
 Then the outline, each shot at `/reel/shots/<m>/*` (picture, in_frame, motion, size, angle, length_s, words, check):
 - 3 to 7 shots of 2 to 6 s; the first is 2 to 4 s. Change size or angle at every cut (close, medium, wide).
 - One point per shot. The payoff, or the reason to wait, is placed in the last third.
-- The end: one clear ask (follow, save, share, visit) or a loop back to the first picture. A reel with a brand also saves `/reel/motion` as Ad film saves `/ad/motion` (motif, brand_in, words, ending, space, plate).
+- The end: one clear ask (follow, save, share, visit) or a loop back to the first picture. A reel with a brand: **Load motion-director** for its ending; `/reel/motion` points to the spec as Ad film's `/ad/motion` does (spec, space, plate).
 - The on-screen line for each shot, 2 to 6 words, placed in the middle band, clear of the apps' buttons.
 
 ### 3. People
@@ -73,16 +73,16 @@ Show the outline with its price (`check_shots`) and wait for the yes, unless tol
 ### 6. Cut, words, sound
 - `assemble` the shots that passed the gate, ending on the designed ending's video (`uses` slot `end`) when there is one; the final cut is always `assemble`, never the `ffmpeg` tool. Cut on movement; with music, `film` op `beats` and `beat_cut` so cuts fall on beats.
 - Voice and music as answered: **Load sound-voice** before any `sound` step.
-- On-screen lines and burned-in subtitles: **Load captions**. Titles, stickers-style text or an ending with a brand: **Load motion-graphics**, and build the ending as a HyperFrames page from `/reel/motion` (the product, the brand revealed by the motif, a held lockup still moving); render stills of it with `render_html`, look, fix, then the video.
+- On-screen lines and burned-in subtitles: **Load captions**. Titles, stickers-style text or an ending with a brand: **Load motion-graphics**, and build the ending as its spec says (`/motion/spec/<piece>`: the product, the brand revealed by the motif, a held lockup still moving); render stills at the spec's `moments` with `render_html`, look, fix, then the video.
 
 ### 7. Hand over
-Watch the cut, its ending too; with a brand, say in one line whether the ending shows the product, reads at phone size and matches the look. Show the reel with one line. Offer in one `question`: another hook, a shorter cut, another language, a 16:9 or 1:1 copy.
+Watch the cut, its ending too; with a brand, say in one line whether the ending shows the product, reads at phone size and matches the look. Show the reel with one line; at Draft an ending on the built-in card is said to be a draft ("A plain end card for now. Say if you want it designed."). Offer in one `question`: another hook, a shorter cut, another language, a 16:9 or 1:1 copy.
 
 ## Never
 Copy a named creator's face, voice or exact format as if it were them. Put a trending song's name in a music prompt; describe mood, tempo and instruments. Promise views or results. End a brand's reel on `assemble`'s own title or end card, unless the user asks in words for a plain or simple card, or the brief says Draft.
 
 ## Saves
-`/reel/brief` · `/reel/motion` · `/reel/stage` · `/reel/prompter` · `/reel/shots/<m>` (picture, in_frame, motion, size, angle, length_s, words, check, video) · `/reel/film`.
+`/reel/brief` · `/reel/motion` · `/motion/spec/<piece>` · `/reel/stage` · `/reel/prompter` · `/reel/shots/<m>` (picture, in_frame, motion, size, angle, length_s, words, check, video) · `/reel/film`.
 
 ## Next
 None.

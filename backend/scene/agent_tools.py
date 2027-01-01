@@ -362,6 +362,16 @@ TOOLS = {
         {"type": "object", "required": ["text"], "properties": {
             "text": _field(S, "The plan or result described in words, with what you want judged."),
             "item": _field(I, "A picture or clip made, whose frames are shown (0 for none).")}}),
+    "change_shot": (
+        "Call it first when the user asks to change one thing on a finished shot or picture (\"keep her face, change the "
+        "jacket to red\", a Change or Fix this): you get the smallest way that can do it, priced, and how to plan it.",
+        {"type": "object", "required": ["item", "touches", "changes"], "properties": {
+            "item": ITEM,
+            "touches": _field(S, "What the change touches.", enum=["timing", "order", "words", "graphic", "level", "voice",
+                                                                    "music", "look", "motion"]),
+            "changes": _field(S, "The change, a few words (\"jacket to red\")."),
+            "stays": _field({"type": "array", "items": S}, "What must stay, a word or two each (\"face\", \"camera\")."),
+            "keep_motion": _field(B, "The movement must stay as it is.")}}),
     "read_skill": (
         "Gives you a whole skill, in one result. A skill you loaded stays in this conversation: follow that copy and never "
         "load it again (asked again, you are told it is loaded). Only a skill too long to give you whole comes as its "

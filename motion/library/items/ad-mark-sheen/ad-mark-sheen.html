@@ -42,11 +42,6 @@
             background: var(--ams-ground); }
           #root *, #root *::before, #root *::after { box-sizing: border-box; }
           .ams-fonts-1 { font-family: "Cormorant Garamond", serif; }
-          .ams-fonts-2 { font-family: "Playfair Display", serif; }
-          .ams-fonts-3 { font-family: "Fraunces", serif; }
-          .ams-fonts-4 { font-family: "Bebas Neue", sans-serif; }
-          .ams-fonts-5 { font-family: "Montserrat", sans-serif; }
-          .ams-fonts-6 { font-family: "Archivo Black", sans-serif; }
           .ams-frame, .ams-plate, .ams-scrim, .ams-slot { position: absolute; inset: 0; }
           .ams-frame { overflow: hidden; }
           .ams-slot > img, .ams-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -76,6 +71,15 @@
             -webkit-mask-size: 300% 300%; mask-size: 300% 300%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
             -webkit-mask-position: calc((1 - var(--ams-band)) * 100%) calc((1 - var(--ams-band)) * 100%);
             mask-position: calc((1 - var(--ams-band)) * 100%) calc((1 - var(--ams-band)) * 100%); }
+        </style>
+        <!-- the other font choices: the render stages one only when the mount's values pick it (fonts.stage), so
+             every choice's faces aren't all put in the page (F4b, as ad-mark-draw) -->
+        <style data-font-options>
+          .ams-fonts-2 { font-family: "Playfair Display", serif; }
+          .ams-fonts-3 { font-family: "Fraunces", serif; }
+          .ams-fonts-4 { font-family: "Bebas Neue", sans-serif; }
+          .ams-fonts-5 { font-family: "Montserrat", sans-serif; }
+          .ams-fonts-6 { font-family: "Archivo Black", sans-serif; }
         </style>
         <div class="ams-frame">
           <div class="ams-plate">

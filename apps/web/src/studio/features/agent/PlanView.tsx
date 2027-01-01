@@ -7,6 +7,7 @@ import { creditsText, shownCredits } from '../../../common/format';
 import { cx } from '../../../common/cx';
 import { approve, revise, storyboard } from './actions';
 import type { AgentChat } from './chat';
+import { ChangeLines, offerLater } from './ChangeCard';
 import { Fold } from './Fold';
 import { PlanStep } from './PlanStep';
 import { makeAgain, redoOpen, unfinished } from './RedoCard';
@@ -16,10 +17,17 @@ import { Results } from './Takes';
 import { StopSummary } from './StopSummary';
 import type { Run } from './types';
 import s from './Plan.module.css';
+import stepCss from './PlanStep.module.css'; // Task 51B: kept out of Plan.module.css, which the first load has
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
 const css = classesOf(css0, css1);
+
+/** Task 51B: how the plan is made, as the card says it beside its total. */
+export const makingLabel = (making: string) => ({ draft: 'Draft', standard: 'Standard', final: 'Final' })[making] || '';
+
+/** Task 51: the plan costs more than the brief's budget (not a limit: the card only says so, with both numbers). */
+export const overBudget = (run: Run) => !!run.briefBudget && run.total > run.briefBudget;
 
 /** The newest plan that waits for approval: its bar goes in the dock. */
 export const docked = (chat: AgentChat) => [...chat.runs].reverse().find((r) => r.state === 'proposed') || null;
@@ -82,7 +90,7 @@ function ApproveBar({ chat, run }: { chat: AgentChat; run: Run }) {
           disabled={chat.working || short || changing || run.steps.every((x) => x.skipped)}
           aria-busy={changing || undefined}
           title={changing ? 'Working out the new price…' : `The organization has ${creditsText(chat.credits)}`}
-          onClick={() => void approve(chat, run)}
+          onClick={() => void approve(chat, run).then(() => offerLater(chat, run))}
         >
           {several ? 'Generate all' : 'Generate'}
           <span className={s['approval-price']}>
@@ -110,6 +118,7 @@ export function ApprovalCard({ chat, run }: { chat: AgentChat; run: Run }) {
       >
         <Icon name={kind === 'image' ? 'image' : kind === 'sound' ? 'audio' : 'film'} />
         <b>{`Approve ${n} ${what}`}</b>
+        {run.making && <span className={stepCss['approval-making']}>{makingLabel(run.making)}</span>}
         <span className={cx(s['approval-chevron'], folded && s.flip)}>
           <Icon name="down" />
         </span>
@@ -119,6 +128,12 @@ export function ApprovalCard({ chat, run }: { chat: AgentChat; run: Run }) {
           This uses a skill that isn't approved yet.
         </p>
       )}
+      {!folded && overBudget(run) && (
+        <p className="notice small" role="note" data-over-budget="">
+          {`This plan is ${creditsText(run.total)}; the brief's budget is ${creditsText(run.briefBudget || 0)}.`}
+        </p>
+      )}
+      {!folded && <ChangeLines chat={chat} run={run} />}
       {!folded && run.contentNote && (
         <p className="notice small" role="note">
           {run.contentNote}

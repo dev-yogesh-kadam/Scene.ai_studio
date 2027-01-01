@@ -23,6 +23,7 @@ import {
 import { Loading } from '../../../common/components/States';
 import s1 from './Kit.module.css';
 import s2 from './Kit2.module.css';
+import type { Ask } from './UsedIn';
 
 const s = mergeModules(s1, s2);
 
@@ -36,6 +37,8 @@ type CastProps = {
   onCard: (entry: CastEntry) => void;
   onMove: (entry: CastEntry, before: CastEntry | null) => void;
   onNewer?: (entry: CastEntry, take: boolean) => Promise<unknown> | void;
+  onAsk?: Ask; // Task 52B: the shots made with an old picture, ticked, go to the agent
+  onLeft?: () => void;
 };
 
 export function ModuleMemory({
@@ -119,6 +122,8 @@ export function ModuleMemory({
               onCard={cast.onCard}
               onMove={cast.onMove}
               onNewer={cast.onNewer}
+              onAsk={cast.onAsk}
+              onLeft={cast.onLeft}
             />
             {all.length > 0 && !cast.shown.length && <p className="small muted">Nothing matches.</p>}
           </div>

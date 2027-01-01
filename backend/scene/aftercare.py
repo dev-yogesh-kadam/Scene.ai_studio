@@ -110,9 +110,12 @@ async def after(state, job, wait=None):
         module = item["project_id"] or 0
         if await offload(guardrails.choice, state.db, shot_check.SWITCH) == "off":
             return None
-        if item["kind"] not in CHECKED:
-            return None   # a clip: held for Tasks 51/52
-        if not await offload(shot_check.comparable, state, user_id, module, item):
+        # Task 51B: Draft checks nothing, Final every picture and clip, Standard a picture that can be compared
+        made_as = settings.get("making") if isinstance(settings, dict) else None
+        changed = isinstance(settings, dict) and isinstance(settings.get("change_of"), int)   # Task 52A: a change's take, clip too
+        if made_as == "draft" or (item["kind"] not in CHECKED and made_as != "final" and not changed):
+            return None
+        if made_as != "final" and not await offload(shot_check.comparable, state, user_id, module, item):
             return None   # nothing to compare it with: not checked (the user's choice, 29 December)
         verdict = await once(item["id"], _picture(state, user_id, module, item))
         if verdict and not verdict["passed"] and take_of(settings) >= 2:   # a second failure: the agent offers another way

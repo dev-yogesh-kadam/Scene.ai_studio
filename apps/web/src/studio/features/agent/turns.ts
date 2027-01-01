@@ -30,6 +30,9 @@ export type Answer = {
   chips?: Chips;
   memory_used?: string[];
   content_note?: string;
+  brief_budget?: number | null;
+  making?: string;
+  changes?: Run['changes'];
   unapproved_skill?: boolean;
   skills_made?: SkillMade[];
   steps: Step[];
@@ -94,6 +97,9 @@ export function runOf(chat: AgentChat, answer: Answer, pending: Pending): Run {
     chips: answer.chips || {},
     memoryUsed: answer.memory_used || [],
     contentNote: answer.content_note || '',
+    ...(answer.brief_budget ? { briefBudget: answer.brief_budget } : {}),
+    ...(answer.making ? { making: answer.making } : {}),
+    ...(answer.changes?.length ? { changes: answer.changes } : {}),
     unapproved: !!answer.unapproved_skill,
     ...(answer.skills_made?.length ? { skillsMade: answer.skills_made } : {}),
     steps: answer.steps || [],

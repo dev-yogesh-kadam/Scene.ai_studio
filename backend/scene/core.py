@@ -23,7 +23,7 @@ import re
 import secrets
 import time
 
-from . import runs, sharing
+from . import brief, runs, sharing
 from .db import as_everyone
 
 EPISODE = "ep-{}"   # the run name of a module's memory; a tab's run is base36 with no dash, so never this
@@ -59,7 +59,7 @@ class Core:
 
     def __init__(self, db, user_id, run, project=0):
         self.db, self.user_id, self.run, self.project = db, user_id, run or "", int(project or 0)
-        if self.run.startswith("ep-") and self.run[3:].isdigit():
+        if self.run[:3] in ("ep-", "pb-") and self.run[3:].isdigit():   # a module's memory, a project's brief (brief.py)
             raise runs.RunError("Module memory cannot be used as a conversation ID.")
         self.role, self.here, self.top = sharing.role_in(db, user_id, self.project) if self.project else (None, None, None)
         if self.project and self.role is None:
@@ -102,6 +102,8 @@ class Core:
             return self.catalogue_read(path, offset)
         if _under(path, CAST):
             return self.cast_read(path)
+        if self.project and str(path or "").strip().rstrip("/").lower() == brief.PATH:   # Task 51: the project's brief, the module's own over it
+            return self.brief_read()
         place = self.locate(path)
         with place.rows():
             found = runs.read(self.db, place.user_id, place.run, place.path, offset, limit)
@@ -111,6 +113,8 @@ class Core:
         if _under(path, CATALOGUE):
             return self.catalogue_write(path, value)
         place = self._writable(path)
+        if self.project and place.path == brief.PATH:   # Task 51: only what differs from the project's brief is the module's
+            return dict(brief.write_module(self.db, self.top, self.here, value, writer), scope=place.label)
         with place.rows():
             written = runs.write(self.db, place.user_id, place.run, place.path, value, writer)
         return dict(written, scope=place.label)
@@ -144,6 +148,16 @@ class Core:
         missing = [n for n in need if n not in set(have)]
         return {"ok": not missing and bool(need), "missing": missing, "extra": sorted(set(have) - set(need), key=runs._natural),
                 "count": len(need)}
+
+    def brief_read(self):
+        """/brief in a project: the project's brief with the module's own fields over it (brief.py), as one leaf."""
+        project, _ = brief.read_project(self.db, self.top)
+        module, updated = brief.read_module(self.db, self.top, self.here)
+        both = brief.combined(project, module)
+        if not both:
+            return {"path": brief.PATH, "missing": True, "scope": "module"}
+        return {"path": brief.PATH, "value": both, "writer": "", "updated": updated, "scope": "module",
+                "own": sorted(module)}
 
     def _writable(self, path):
         if _under(path, CATALOGUE):

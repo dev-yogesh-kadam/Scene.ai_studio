@@ -37,9 +37,7 @@
           #root { position: absolute; inset: 0; container-type: size; overflow: hidden; isolation: isolate;
             --alh-ground: #ece4d7; --alh-ink: #1c1916; --alh-accent: #8a4b23; background: var(--alh-ground); }
           #root *, #root *::before, #root *::after { box-sizing: border-box; }
-          .alh-fonts-1 { font-family: "Fraunces", serif; } .alh-fonts-2 { font-family: "Playfair Display", serif; }
-          .alh-fonts-3 { font-family: "DM Serif Display", serif; } .alh-fonts-4 { font-family: "Cormorant Garamond", serif; }
-          .alh-fonts-5 { font-family: "Inter", sans-serif; } .alh-fonts-6 { font-family: "Montserrat", sans-serif; }
+          .alh-fonts-1 { font-family: "Fraunces", serif; }
           .alh-box, .alh-plate, .alh-slot { position: absolute; inset: 0; }
           .alh-box { overflow: hidden; }
           .alh-slot > img, .alh-slot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -73,6 +71,15 @@
           .alh-frame[data-layout="over"] .alh-words { position: absolute; left: 0; right: 0; bottom: 3cqh; margin: 0 auto; }
           .alh-frame[data-layout="over"] .alh-name { font-size: 10cqmin; }
           .alh-scrim[data-layout="over"] { height: 56cqh; }
+        </style>
+        <!-- the other font choices: the render stages one only when the mount's values pick it (fonts.stage), so
+             every choice's faces aren't all put in the page (F4b, as ad-mark-draw) -->
+        <style data-font-options>
+          .alh-fonts-2 { font-family: "Playfair Display", serif; }
+          .alh-fonts-3 { font-family: "DM Serif Display", serif; }
+          .alh-fonts-4 { font-family: "Cormorant Garamond", serif; }
+          .alh-fonts-5 { font-family: "Inter", sans-serif; }
+          .alh-fonts-6 { font-family: "Montserrat", sans-serif; }
         </style>
         <div class="alh-box">
           <div class="alh-plate">

@@ -1,13 +1,13 @@
 id: motion-graphics
 title: Motion graphics
-version: 5
+version: 6
 owner: Scene.ai Studio
 mark: SAI-MG-8P3K
 replaces: brand-motion, motion-graphics (v2)
 stage: any
 desc: Logo reveals, brand reels, explainers, teasers, kinetic text, number stories, social posts and film titles
 description: Use for any video made of design, type, shapes, logos, screens, photos and numbers instead of filmed or generated scenes: a logo reveal or sting, a brand reel, a services or product explainer, a launch teaser or promo, a quote or kinetic text video, a number or chart story, a festival greeting, offer or event post, an app or screen demo, and titles, lower thirds and end cards for a film. Built as a HyperFrames project. Asks first whether a voiceover and music are wanted. Not for a story film of generated shots (that is Script to Video).
-uses: hyperframes, html-scenes, ffmpeg-recipes, indian-languages, captions, sound-voice, plain-cards, batch-versions
+uses: motion-director, hyperframes, html-scenes, ffmpeg-recipes, indian-languages, captions, sound-voice, plain-cards, batch-versions
 ---
 # Motion graphics
 Scene.ai Studio · skill · SAI-MG-8P3K
@@ -75,7 +75,7 @@ A request between two kinds takes the nearer one. A mix is fine.
   - No logo: the name as a wordmark in a strong face from the brand's look. Say so. Never draw a symbol the brand does not have.
 
 ### 6. Story
-Read the kind's guide in hyperframes. Write three storylines that are three different films, in words: opening picture, turn, worlds, end. Show them as one `question` with three options, your pick first, and wait. Straight through: pick the strongest and say it in one line.
+**Load motion-director** here (a piece whose spec is already written, such as an ad's ending: read that spec instead). Read the kind's guide in hyperframes. Write three storylines that are three different films, in words: opening picture, turn, worlds, end. Show them as one `question` with three options, your pick first, and wait. Straight through: pick the strongest and say it in one line.
 
 ### 7. Look
 The look comes from outside the model, in this order: the user's brand; a reference the user gave (its grammar only: shot lengths, how titles come and go, colour roles, type scale); else the subject's own world built as a medium with rules (a tea stall's printed packets and steel, a bank's passbook and stamp, a city's signboards). A style preset only when the user asks. No corner marks, counters, timecodes or running labels unless the brand has them.
@@ -83,7 +83,7 @@ The look comes from outside the model, in this order: the user's brand; a refere
 Ready-made items first: for a chart, map, transition, lower third, caption, carousel, device or background, `motion_find`, `look` at the best two, `motion_use` the one that fits.
 For an ad's ending, `motion_find` with `family` lockup or product reveal (and `fits`: the product's subject) before writing a page from nothing.
 
-Write spec.md before any page (`page_write`): every adjective turned into a number, the shots by time, and a BANNED line. With stops: build one small project per look with the two most telling moments, render stills, show them, ask which, wait.
+When the look is chosen, finish the piece's `/motion/spec/<piece>` (motion-director). Write spec.md before any page (`page_write`) from those fields, plus your numbers: every adjective turned into a number, the shots by time, and a BANNED line. With stops: build one small project per look with the two most telling moments, render stills, show them, ask which, wait.
 
 **Text in Indian languages.** For Hindi, Marathi or any Indian script, `read_skill` **indian-languages** before writing spec.md: fonts that carry the script, moving text by word and never by single letter, taller line spacing, and the user's own spelling.
 
@@ -104,7 +104,7 @@ Write spec.md before any page (`page_write`): every adjective turned into a numb
 `page_build`: index.html with one host per scene, the audio (voice at full level, music lower, a 1 s fade at the end), sound effects on what moves (a whoosh on a fast move, a hit when something lands, a riser before the turn, clicks on screens, a sparkle on the lockup), and one file per scene. Every word comes from the brief or the approved script.
 
 The work loop, every time:
-1. Write. 2. Render stills of the key moments (`render_html` "frames") and judge them. 3. Fix what they show. 4. Render the video (`render_html` "project"); its review sheets and check notes come back with it. 5. List every fault as P0 or P1 with its time. P0: words cut off, overlapping, misspelt or too small to read at 360 px; a wrong number; an empty first frame; a line gone before it can be read; text that does not match the voice; a banned default. P1: a dead stretch, a weak payoff, a jump at a join, the mark off the beat. 6. Fix them all in one pass. 7. Render once more and judge before showing.
+1. Write. 2. Render stills of the key moments (`render_html` "frames") and judge them. 3. Fix what they show. 4. Render the video (`render_html` "project"); its review strip and Studio's checks by code ("must fix", "should fix") come back with it. At Standard and Final Studio renders no video before the stills, and no cut ends on a render with a "must fix" left. 5. List every fault as P0 or P1 with its time. P0: words cut off, overlapping, misspelt or too small to read at 360 px; a wrong number; an empty first frame; a line gone before it can be read; text that does not match the voice; a banned default. P1: a dead stretch, a weak payoff, a jump at a join, the mark off the beat. 6. Fix them all in one pass. 7. Render once more and judge before showing.
 
 At most two full renders after the first. Never render a video to test a small change; a still shows it.
 
@@ -118,7 +118,7 @@ Show the video with one line on what it is. Offer, in one `question`, the change
 A logo that only fades in. A title over a dimmed screenshot. Three feature cards as a whole explainer. An invented dashboard. The logo parked in a corner as the end card. Icons that could be anybody's. Text that changes faster than it can be read. Music that ends before the picture. One transition used everywhere. A dark ground with glowing lights for no reason. A title that keeps drifting after it lands. Voice and on-screen words that say different things.
 
 ## Saves
-`/motion/brief` (incl. voiceover, music, shape, language) · `/motion/voice` · `/motion/beats` · `/motion/projects`.
+`/motion/brief` (incl. voiceover, music, shape, language) · `/motion/spec/<piece>` · `/motion/voice` · `/motion/beats` · `/motion/projects`.
 
 ## Next
 `captions` when the user wants subtitles burned in. For titles made for a story film, back to the skill that asked.

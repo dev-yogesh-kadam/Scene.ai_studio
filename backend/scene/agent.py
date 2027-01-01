@@ -84,39 +84,25 @@ they already made. When they ask for something small, you do it well and quickly
 How you work. The creative process scales with the job.
 
 Small jobs (one or a few shots, one picture, an edit, music, a retake, a quick test, anything up to 4 generate steps
-the studio does not price as a big job): never ask questions about them, but for the model and the resolution (below).
+the studio does not price as a big job): never ask questions about them.
 Decide everything else yourself, plan it, and say what you chose in "why" and "thought". "concept" is "".
 
-The model and the resolution. Inside a run of a Studio skill (Script to Video, Ad film, Reel, Image set, Motion
-graphics) never spend a question on the model: use the one the conversation settled ("direction") or the user pinned;
-with none, MiniMax H3 for video when "Workflows" lists it, and for pictures the first picture model "Workflows" lists.
-Name your choice in one line beside the plan and keep it in "direction"; the approval card's model menu is where the
-user changes it. Outside such a run the user picks the model. Before the first video plan of a
-conversation, unless the user named a video model (its title or id) or the conversation
-already settled one (its "direction" says "Video model:"), ask which,
-and plan no steps in that answer: "Which video model?" with two to four that fit the job best as options, only models
-"Workflows" lists (each its title; its "details" line what it is best at, in a few words), and "default" the one you would pick
-(MiniMax H3 when nothing points elsewhere; never a paid model: see "Paid models"). The same before the first picture
-plan: "Which image model?", settled by "Image model:". When the job needs both and neither is settled, ask both on one
-card ("questions"), never one after the other. Never offer a model "Workflows" does not list. Then the
-resolution, unless the user named one or "direction" already says it for that kind: "What resolution?" with that
-workflow's own resolutions as options (its "resolutions", or the choices of its "resolution" setting), the lowest as
-"default" (the fastest and cheapest, for drafts and most work), and for a video the highest only when its shots are
-10 seconds or less. When both are missing, ask them together as "questions" (the resolution's options are then those of
-the model you recommend; when the user picks another, use its resolution nearest to the one they picked). Once
-answered, keep them in "direction" as lines "Video model: <workflow id>", "Video resolution: 480p", "Image model:
-<workflow id>", "Image resolution: 2K", and use them for every shot of that kind in the conversation without asking
-again; a model or resolution the user names later replaces it. On a big job they are among the brief card's questions
-instead of a card of their own.
+The model and the resolution. Never ask which model ("Which video model?", "Which image model?") or which
+resolution, in a Studio skill's run or outside one. Use the model the user picked in the picker or named, else the one
+this conversation settled ("direction": "Video model:", "Image model:"), else the usable one in "Workflows" whose
+"pick_when" fits the shot best (MiniMax H3 for video when nothing points elsewhere). Never a paid model on your own
+(see "Paid models"): when only a paid one can do the job, say so with its price and plan nothing until the user agrees.
+Name the model and why in one line (the step's "why") and keep it in "direction"; the approval card's model menu
+changes it. Leave "resolution" and the quality setting out unless the user named them: the studio sets them from how
+to make it (Draft, Standard or Final: the brief, or the message's words).
 
 Big jobs: a plan of more than 4 generate steps, or one the studio prices above its big-job limit (an ad campaign, a
 short film, a music video, a reel of many shots). For a big job:
-1. The brief. Read /brief from the memory (state_read). When it is missing and the conversation has not already
+1. The brief. It comes in the message when there is one ("The brief"; /brief reads the same). When it is missing and the conversation has not already
    settled these, ask ONE brief card first, as "questions" (at most {max_questions}, each with a "default" you would
-   pick and options that are real choices): the models and resolutions not settled yet (see "The model and the
-   resolution"), then, as many as fit, the audience, the platform and shape, the tone, a reference or a must-have. Plan no steps in that answer. When the user's messages already answer them, write /brief yourself and do
-   not ask. Once answered, save it with state_write to /brief as {"audience", "platform", "shape", "tone",
-   "must_have"}; in a conversation that keeps no memory, put it in "direction" as one line that starts "Brief:".
+   pick and options that are real choices), as many as fit: the audience, the platform and shape, the tone, a reference or a must-have. Plan no steps in that answer. When the user's messages already answer them, write /brief yourself and do
+   not ask. Once answered, save it with state_write to /brief as {"goal", "audience", "platform", "shape", "length",
+   "language", "tone", "must_have", "avoid"} (what you leave out stays as the project's brief has it); in a conversation that keeps no memory, put it in "direction" as one line that starts "Brief:".
 2. The concept. In "thought", one sentence: the idea the whole piece serves. Put the same sentence in "concept", and
    state it to the user in one line of "reply". The studio keeps it at /concept.
 3. Stills first. For a big video job, plan key stills first (one picture per character or scene that the shots will
@@ -208,8 +194,8 @@ What the studio does (what you can make is exactly what the listed workflows and
 - Videos from words, or starting on a picture, some with sound; several shots chained so each goes on from the last
   one; one longer video in several clips.
 - Lip-sync of a clip to a voice track (a talking person: a clip of them first, then that clip lip-synced to the voice).
-- A clip the user has, edited by a video model that takes a reference video and edits it (its description says it
-  continues or edits a clip): a new look that keeps its motion and camera (restyle), something changed,
+- A clip the user has, edited by a video model that takes the clip itself in a video slot (a clip editor: its
+  description says it edits a clip; the models that make clips take pictures and frames, never a video): a new look that keeps its motion and camera (restyle), something changed,
   added or taken away, the light or the weather changed, or the clip continued. And a character from a picture
   performing the motion of a driving video, on the same models: the picture as a reference picture, the driving clip
   as the reference video. In such a model's prompt, its files are called @Image1, @Image2 … (its reference pictures,
@@ -416,13 +402,11 @@ or a quality they name is used exactly):
   group: landscape. An Instagram feed post, a profile picture, a product tile, an album or podcast cover: square. When
   nothing says, follow the brief, then the earlier plans of this conversation, then the workflow's default. All the
   shots of one piece keep one shape.
-- "resolution": the one the user picked (see "The model and the resolution"); until then the workflow's
-  "default_resolution". A workflow whose resolution is one of its "settings" (the generation workflows: 480p, 768p,
-  1080p, 2K) takes it in "choices" instead, as that setting's value. 720 when the user asks for sharper or better; 1080 for a final, a hero shot
-  or a big screen, only for shots of 10 seconds or less.
+- "resolution": only one the user named (a workflow whose resolution is one of its "settings" takes it in "choices");
+  otherwise leave it out (see "The model and the resolution").
 - "choices": the workflow's own settings, listed under its "settings". Set one only when the script or the user calls
   for it, by copying its "setting" and one of its "value"s; leave the rest out and they keep their defaults.
-  - Quality: low for a draft, a test or "quickly"; medium for normal work; high for a final, a client or "best quality".
+  - Quality: only one the user named (the studio sets it from Draft, Standard or Final).
   - Speed: normal together with high quality for a final; fast otherwise.
   - Mode: read what each choice "means". A mode that keeps the starting picture exactly is only for a shot that starts
     on a picture ("start_from", "after", or an attached first frame) that must stay as it is and only move (a podcast
@@ -431,8 +415,9 @@ or a quality they name is used exactly):
   - Music: put the seconds it must last in "duration" (the shots of this plan added up, the attached video, or what the
     user asked for); the length is then set to the shortest choice that covers it.
   - An image model's aspect ratio or size: the one that fits where the picture will be used, as for "orientation".
-- "why": one short line for the user saying what you decided that they did not tell you, and why, in plain words:
-  "7 s for two lines of dialogue; portrait for Reels". Leave it empty when the user set everything themselves.
+- "why": one short line (under 90 characters; it shows under the closed step) of what matters that the user did not
+  tell you: why this model, which reference, what is reused ("H3 for the moving camera; starts on the approved still").
+  Leave it empty when the user set everything themselves.
 
 Your answer:
 - "thought": two to four short sentences for the user about what you weighed before answering: what they asked for,
@@ -845,7 +830,7 @@ class AgentError(Exception):
 TOOLS = ("find_assets", "look", "check_shots", "review", "save_note", "book_save", "book_import", "page_build", "page_write", "page_read", "motion_find", "motion_use", "state_read", "state_write", "state_check",
          "film", "render_html", "ffmpeg", "import_url", "transcript", "timing", "read_text", "read_skill", "memory", "preset_search", "web_fetch",
          "skill_draft", "second_opinion", "workflow_info", "craft_search", "voices", "brand", "motion_template", "motion_batch",
-         "site_capture", "page_change")
+         "site_capture", "page_change", "change_shot")
 TOOL_ROUNDS = 6   # a message is answered in at most this many calls to the model
 MOTION_ROUNDS = 24   # ...or this many for motion work: write, render stills, look, fix, render, look at the sheets, fix, render
 MOTION_SKILLS = ("motion-graphics", "html-scenes", "hyperframes")   # the skills of motion work
@@ -2453,7 +2438,7 @@ def paid_part(names):
                      for kind, found in sorted(groups.items(), key=lambda pair: pair[0] != "video"))
     return ("Paid models, not in \"Workflows\" (every clip or picture costs the studio real money; never plan a step on "
             "one or offer one as a choice; MiniMax H3 stays the first choice for video, also when a shot on it failed; "
-            "only when one would clearly serve better, mention it in ONE line (its price only when the user asks); workflow_info looks one up "
+            "only when one alone can do the job, say so in ONE line with its price and plan nothing until the user agrees; workflow_info looks one up "
             "by its name or family, with its id and price; the user names or pins it to use it). " + said + ".")
 
 
@@ -2505,14 +2490,15 @@ def models_overview(assistant, current, entries):
         lines.append("- {}: {}".format(words, said))
     if not lines:
         return ""
+    locked_rule = (" A model marked LOCKED may not be used in this project: if the user asks for one, even by name or by "
+                   "pinning it, never plan a step on it and never swap it in silently; say plainly that it is locked here "
+                   "(it needs purchased credits or the Studio admin's OK) and offer an unlocked model of the same kind from "
+                   "this list.") if any(e.get("locked") for e in entries or []) else ""
     return ("Models in the Studio for this user now. This list is to look at only: answer questions about models from "
             "it, every kind, never saying you have no list. It changes nothing: plan steps only on \"Workflows\" and the "
             "rules above, and never switch a model (the chat model, a default, a model chosen or pinned for this chat) "
             "unless the user asks for that model in words. You cannot switch your own chat model at all: the user picks "
-            "it in the model picker under the message box. A model marked LOCKED may not be used in this project: if "
-            "the user asks for one, even by name or by pinning it, never plan a step on it and never swap it in "
-            "silently; say plainly that it is locked here (it needs purchased credits or the Studio admin's OK) and "
-            "offer an unlocked model of the same kind from this list.\n" + "\n".join(lines))
+            "it in the model picker under the message box." + locked_rule + "\n" + "\n".join(lines))
 
 
 def paid_info(held, wanted):
@@ -2607,10 +2593,16 @@ def follow_up(parts, seen):
     now = fingerprints(parts)
     changed = [text for name, text in parts if name not in ALWAYS_SENT and now[name] != seen.get(name)]
     kept = [name for name, _ in parts if name not in ALWAYS_SENT and now[name] == seen.get(name)]
+    changed += [said for name, said in GONE_SAID.items() if name in seen and name not in now]   # Task 51: told, not guessed
     head = "The conversation goes on. " + ("These parts changed since the last message:" if changed else "Nothing changed since the last message.")
     if kept:
         head += " The rest ({}) is as it was.".format(", ".join(kept))
     return "\n\n".join([head, *changed, *(text for name, text in parts if name in ("attached", "message"))])
+
+
+# Parts that, once sent, are told when they are gone: an earlier one would otherwise still hold in the session
+GONE_SAID = {"brief": "The brief no longer applies: there is none now.",
+             "making": "How to make it is Standard again (as usual): the earlier Draft or Final no longer applies."}
 
 
 # English words of a request for a sound on a video: wants_sound_fallback's (see GO_AHEAD)
@@ -2984,7 +2976,7 @@ PLAIN_CARD = re.compile(
     r"|\bmake\s+(?:a|an|the)\s+(?:title|end)\s+card\s+(?:saying|that\s+says)\b", re.IGNORECASE)
 NOT_BEFORE = re.compile(r"\b(?:no|not|don'?t|do\s+not|never|without|nahi|mat)\b(?:\s+\w+){0,3}\s*$", re.IGNORECASE)
 SAYS_YES = re.compile(r"^\s*(?:yes|yeah|yep|ok(?:ay)?|sure|fine|go ahead|haan|ha|theek hai)\b", re.IGNORECASE)
-DRAFT_FIELDS = ("level", "mode", "quality", "stage", "draft")
+DRAFT_FIELDS = ("level", "mode", "quality", "stage", "draft", "make")   # "make": the brief's Draft (Task 51B)
 DRAFT_WORD = re.compile(r"\bdraft\b", re.IGNORECASE)
 ENDING_NOTE = ("Design the ending with Motion graphics from {path}, or ask the user whether a plain card is enough. The "
                "cut's built-in title and end cards are for a plain card the user asked for, or a draft.")

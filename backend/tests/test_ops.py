@@ -123,7 +123,8 @@ def test_without_a_claude_or_a_key_the_model_says_what_to_do(client):
     register(client)
     health.forget(client.app.state, "model")
     shown = console(client).get("/api/admin/system").json()["model_server"]
-    assert shown["online"] is False and "not installed on this PC" in shown["detail"] and shown["mode"] == "api_key"
+    # live e81e2d3: the studio's own connection is always Claude on this PC (API billing can no longer be switched on)
+    assert shown["online"] is False and "not installed on this PC" in shown["detail"] and shown["mode"] == "this_pc"
 
 
 # ---------------------------------------------------------------- health: models offered

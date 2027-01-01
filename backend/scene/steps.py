@@ -222,6 +222,7 @@ WORDS = {
     "web_fetch": ("search", lambda c: "Reading a page on the web", lambda c: "Read a page on the web"),
     "skill_draft": ("skill", lambda c: "Making your skill", lambda c: "Made your skill"),
     "second_opinion": ("bulb", lambda c: "Asking for a second opinion", lambda c: "Got a second opinion"),
+    "change_shot": ("plan", lambda c: "Finding the smallest way to change it", lambda c: "Found the way to change it"),   # Task 52A
     "workflow_info": ("plan", lambda c: "Reading the workflow {}".format(_field(c, "op", 80)).strip(), lambda c: "Read the workflow {}".format(_field(c, "op", 80)).strip()),
     "voices": ("bulb", lambda c: "Looking up voices", lambda c: "Looked up voices"),
     "brand": ("book", lambda c: "Keeping your brand" if _field(c, "op", 10) == "save" else "Reading your brand's colours, logo and fonts",

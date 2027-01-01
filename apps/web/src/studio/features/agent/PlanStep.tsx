@@ -172,7 +172,9 @@ function ApprovedAsk({ chat, run, step }: { chat: AgentChat; run: Run; step: Ste
   const shot = step.approved_shot as { item: number; ask: string };
   const yes = step.remake_yes === shot.item;
   if (run.state !== 'proposed')
-    return yes ? null : <span className={s['approval-left']}>{shot.ask.replace(' Make another take?', ' Not made again.')}</span>;
+    return yes ? null : (
+      <span className={s['approval-left']}>{shot.ask.replace(' Make another take?', ' Not made again.')}</span>
+    );
   const answer = (value: boolean) => {
     chat.patch(step, { remake_yes: value ? shot.item : undefined });
     recount(run);
@@ -200,6 +202,16 @@ function ApprovedAsk({ chat, run, step }: { chat: AgentChat; run: Run; step: Ste
       </button>
     </div>
   );
+}
+
+/** Task 51B: a step's why as its closed line shows it: at most WHY_CLOSED characters, cut at a word; "" for none. */
+export const WHY_CLOSED = 90;
+export function whyShort(why: string | null | undefined) {
+  const text = (why || '').replace(/\s+/g, ' ').trim();
+  if (text.length <= WHY_CLOSED) return text;
+  const cut = text.slice(0, WHY_CLOSED - 1);
+  const at = cut.lastIndexOf(' ');
+  return (at > WHY_CLOSED / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.·-]+$/, '') + '…';
 }
 
 export function PlanStep({ chat, run, step }: { chat: AgentChat; run: Run; step: Step }) {
@@ -294,6 +306,12 @@ export function PlanStep({ chat, run, step }: { chat: AgentChat; run: Run; step:
             )}
             {/* what the agent decided that the user did not say, and why */}
             {step.why && <div className={s['step-why']}>{step.why}</div>}
+          </div>
+        )}
+        {/* Task 51B: why, one short line under the closed step (the whole line opened, above) */}
+        {!step.open && !step.editing && whyShort(step.why) && (
+          <div className={cx(s['step-why'], s['step-why-closed'])} title={step.why}>
+            {whyShort(step.why)}
           </div>
         )}
         {step.skipped ? <span className={s['approval-left']}>Left out</span> : <Refs step={step} />}

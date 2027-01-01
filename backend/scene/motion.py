@@ -184,7 +184,7 @@ def _filled(project, fill, name, values):
     shutil.copy(FONT, project / "Archivo.woff2")
 
 
-async def _produce(fill, values, target, fps, name, node, work_dir, alpha=False, fmt="mp4", still=None, lint=False):
+async def _produce(fill, values, target, fps, name, node, work_dir, alpha=False, fmt="mp4", still=None, lint=False, checks=None):
     """Build a HyperFrames project in a temporary folder (fill(project) writes its index.html) and render it.
     alpha: rendered see-through, as a WebM (VP9 with alpha: it plays see-through in a browser, and ffmpeg keeps the
     alpha when it decodes it with libvpx, see montage.composite) next to `target`, with the type .webm.
@@ -200,8 +200,8 @@ async def _produce(fill, values, target, fps, name, node, work_dir, alpha=False,
     if work_dir:
         Path(work_dir).mkdir(parents=True, exist_ok=True)
     notes = []
-    async with _one_at_a_time:
-        with tempfile.TemporaryDirectory(dir=work_dir, ignore_cleanup_errors=True) as tmp, _kept_only_if_made([target]):
+    with tempfile.TemporaryDirectory(dir=work_dir, ignore_cleanup_errors=True) as tmp, _kept_only_if_made([target]):
+        async with _one_at_a_time:
             project = Path(tmp) / "motion"
             await asyncio.to_thread(_filled, project, fill, name, values)   # file work (and the brand) off the event loop
             if lint:
@@ -219,10 +219,20 @@ async def _produce(fill, values, target, fps, name, node, work_dir, alpha=False,
                             "--variables-file", str(project / "variables.json"), "--quiet"], project, scratch=tmp)
             if not target.is_file() or not target.stat().st_size:
                 raise MotionError("HyperFrames finished without making a {}.".format("picture" if still is not None else "video"))
+        found = strip = None
+        if checks is not None and still is None and fmt != "gif":   # Task 62: after the lock: the page measured, the frames read
+            try:
+                info = await media.probe(target)
+            except (media.MediaError, OSError):
+                info = None
+            if info:
+                found, strip = await _checked_whole(project, target, info["width"], info["height"], info["seconds"], checks,
+                                                    node, tmp, strip_to=target)
     made = await media.probe(target)
     return {"seconds": 0.0 if still is not None else made["seconds"], "width": made["width"], "height": made["height"],
             **({"file": target} if target != asked else {}), **({"alpha": True} if fmt == "webm" else {}),
-            **({"notes": notes} if notes else {})}
+            **({"notes": notes} if notes else {}), **({"checks": found} if found is not None else {}),
+            **({"strip": strip} if strip else {})}
 
 
 # Findings of HyperFrames' check that say nothing about the picture: ids for its own editor, and the like.
@@ -638,7 +648,8 @@ def page_budget(page, width, height, seconds, fps):
                                                         most / (width * height * fps)))
 
 
-async def render_page(page, width, height, seconds, target, fps=30, fmt="mp4", media_files=None, node="", work_dir=None, brand=None):
+async def render_page(page, width, height, seconds, target, fps=30, fmt="mp4", media_files=None, node="", work_dir=None, brand=None,
+                      checks=None):
     """Render a page the agent wrote whole to `target`: a video (mp4; webm, see-through; gif) or, with fmt "png", one
     picture of its last moment. media_files: {name: path} of the pictures, clips and sounds it plays, copied in beside it
     under those names. The page is checked first (check_page, then HyperFrames' own check).
@@ -666,7 +677,8 @@ async def render_page(page, width, height, seconds, target, fps=30, fmt="mp4", m
             shutil.copy(path, project / name)
 
     still = max(0.0, seconds - 1.0 / fps) if fmt == "png" else None
-    return await _produce(fill, {}, target, fps, "Page", node, work_dir, fmt="mp4" if fmt == "png" else fmt, still=still, lint=True)
+    return await _produce(fill, {}, target, fps, "Page", node, work_dir, fmt="mp4" if fmt == "png" else fmt, still=still, lint=True,
+                          checks=checks)
 
 
 # ---------------------------------------------------------------- projects written file by file (pages.py)
@@ -678,6 +690,7 @@ PROJECT_PIXELS_MOST = 14_000_000_000   # frames x width x height in one project 
 PROJECT_TIMEOUT = 2400                 # seconds a project's render may take
 CHECK_TIMEOUT = 300
 STILLS_MOST = 12
+RUNTIME = MOTION_DIR / "node_modules" / "hyperframes" / "dist" / "hyperframe.runtime.iife.js"   # put in a page to measure it (Task 62)
 SKILLS_DIR = MOTION_DIR / "node_modules" / "hyperframes" / "dist" / "skills"   # HyperFrames' own guides (Apache-2.0)
 SFX_DIR = SKILLS_DIR / "media-use" / "audio" / "assets" / "sfx"               # its sound effects (Pixabay licence)
 THREE_DIR = MOTION_DIR / "node_modules" / "three"
@@ -1003,7 +1016,7 @@ def project_budget(width, height, seconds, fps, has_video):
 
 
 async def render_project(source, target, fps=30, fmt="mp4", media_files=None, frames=None, review=True, node="", work_dir=None,
-                         any_item=False, level=True, brand=None, prepare=None, span=None):
+                         any_item=False, level=True, brand=None, prepare=None, span=None, checks=None):
     """Render a project the agent wrote (pages.py) to `target`: a video (mp4; webm, see-through; gif), or with `frames`
     (seconds) one picture of each of those moments (style frames to approve before the whole is made). Before the
     render the project is checked (check_project, then HyperFrames' own check, whose errors stop it); after it, the
@@ -1016,8 +1029,10 @@ async def render_project(source, target, fps=30, fmt="mp4", media_files=None, fr
     span: (start, end) in seconds: only that part of the film, as an MP4 that starts at 0 (HyperFrames' --start/--end,
     for re-rendering one changed scene, retouch.py); no review sheets, no levelling. A project that draws with the
     graphics card is refused (the range pipeline is always software, it would come out blank).
+    checks: the motion check's settings (motion_check.clean), or None for no checks (Task 62): the staged page measured
+    after its render (stills: at their moments), a video's frames read, and a video's review strip made.
 
-    Returns {"seconds", "width", "height", "files": [path], "each": [{"_kind", "_name"?, ...}], "notes"?}."""
+    Returns {"seconds", "width", "height", "files": [path], "each": [{"_kind", "_name"?, ...}], "notes"?, "checks"?}."""
     ready = status(node)
     if not ready["ready"]:
         raise MotionError(ready["detail"])
@@ -1025,10 +1040,11 @@ async def render_project(source, target, fps=30, fmt="mp4", media_files=None, fr
     target.parent.mkdir(parents=True, exist_ok=True)
     if work_dir:
         Path(work_dir).mkdir(parents=True, exist_ok=True)
-    files, each = [], []
-    async with one_at_a_time():
-        with (tempfile.TemporaryDirectory(dir=work_dir, ignore_cleanup_errors=True) as tmp,
-              _kept_only_if_made(files, [target.with_suffix(PAGE_FORMATS[fmt])])):
+    files, each, found = [], [], None
+    later = None   # Task 62: what the checks look at once the render lock is let go: (video or None, still times or None)
+    with (tempfile.TemporaryDirectory(dir=work_dir, ignore_cleanup_errors=True) as tmp,
+          _kept_only_if_made(files, [target.with_suffix(PAGE_FORMATS[fmt])])):
+        async with one_at_a_time():
             project = Path(tmp) / "project"
             shutil.copytree(source, project, ignore=shutil.ignore_patterns(".hyperframes", "renders"))
             # off the event loop: copying the media and items, and checking each 3D model again (glb.check_file)
@@ -1063,6 +1079,8 @@ async def render_project(source, target, fps=30, fmt="mp4", media_files=None, fr
                     each.append({"_kind": "image", "_name": "Style frame · {:g} s".format(at), "at": at})
                 if not files:
                     raise MotionError("HyperFrames made no stills of the project.")
+                if checks is not None:
+                    later = (None, [e["at"] for e in each])
             else:
                 video = target.with_suffix(PAGE_FORMATS[fmt])
                 await _run([node_path(node), str(CLI), "render", str(project), "--output", str(video), "--fps", str(fps),
@@ -1075,6 +1093,8 @@ async def render_project(source, target, fps=30, fmt="mp4", media_files=None, fr
                     raise MotionError("HyperFrames finished without making a video.")
                 files.append(video)
                 each.append({"_kind": "image" if fmt == "gif" else "video"})
+                if checks is not None and fmt != "gif" and not span:
+                    later = (video, None)
                 if review and fmt != "gif" and not span:
                     sheets = Path(tmp) / "review"
                     await _run([node_path(node), str(CLI), "snapshot", str(project), "--review", "--output", str(sheets)],
@@ -1084,10 +1104,59 @@ async def render_project(source, target, fps=30, fmt="mp4", media_files=None, fr
                         shutil.move(str(sheet), str(kept))
                         files.append(kept)
                         each.append({"_kind": "image", "_name": "Review sheet · " + sheet.stem.replace("review-", "").replace("-", " ")})
+        if later is not None:   # Task 62: free checks, after the lock (no one's render waits on them), under one time limit
+            found, made_strip = await _checked_whole(project, later[0], width, height, seconds, checks, node, tmp, later[1],
+                                                     strip_to=target if later[0] is not None and review else None)
+            if made_strip:   # review off: no strip, so no motion review either
+                files.append(made_strip)
+                each.append({"_kind": "image", "_name": "Review strip · {:g} s".format(seconds)})
     if level and fmt == "mp4" and not frames and not span and (await media.probe(files[0]))["audio"]:   # one loudness for the whole film
         levelled = files[0].with_name(files[0].stem + "_level.mp4")
         await media.level(files[0], levelled)
         levelled.replace(files[0])
     made = await media.probe(files[0])
     return {"seconds": 0.0 if frames else made["seconds"], "width": made["width"], "height": made["height"],
-            "files": files, "each": each, **({"notes": notes} if notes else {})}
+            "files": files, "each": each, **({"notes": notes} if notes else {}),
+            **({"checks": found} if checks is not None and found is not None else {})}
+
+
+CHECKS_MOST_SECONDS = 90   # the whole of a render's free checks and its strip; past it they are left out
+
+
+async def _checked_whole(project, video, width, height, seconds, checks, node, work, still_times=None, strip_to=None):
+    """Task 62: (checks, strip or None) of a render, all within CHECKS_MOST_SECONDS (checks.get("limit") when less: the
+    piece's time left). Never fails the render: past the limit the checks say they were left out."""
+    from . import motion_check
+    limit = max(10.0, min(CHECKS_MOST_SECONDS, float(checks.get("limit") or CHECKS_MOST_SECONDS)))
+    found, strip = None, None
+    try:
+        async with asyncio.timeout(limit):
+            found = await _checked(project, video, width, height, seconds, checks, node, work, still_times)
+            if strip_to is not None and video is not None:
+                strip = await _strip(video, checks, seconds, strip_to)
+    except TimeoutError:
+        found = found or {"faults": [], "skipped": "not checked: the checks took longer than {:.0f} s".format(limit)}
+    return found, strip
+
+
+async def _strip(video, checks, seconds, target):
+    """Task 62: the review strip of a video beside `target`, or None; it never fails a render."""
+    from . import motion_check
+    try:
+        return await motion_check.strip(video, motion_check.moments(checks.get("moments"), seconds),
+                                        Path(target).with_name("{}_strip.jpg".format(Path(target).stem)))
+    except Exception:   # (a cancel still goes through)
+        return None
+
+
+async def _checked(project, video, width, height, seconds, checks, node, work, still_times=None):
+    """Task 62: the motion check of a staged project after its render ({"faults", "skipped"?}); never stops a render.
+    A page drawn with the graphics card is not measured (its Chrome would draw nothing)."""
+    from . import motion_check
+    chrome = None if wants_gpu(project) else _headless_shell()
+    try:
+        faults, skipped = await motion_check.run(project, video, width, height, seconds, checks, node_path(node), chrome,
+                                                 RUNTIME, work, still_times, alpha=bool(video) and Path(video).suffix.lower() == ".webm")
+    except Exception as error:   # a free check never fails a render that worked (a cancel still goes through)
+        return {"faults": [], "skipped": "not checked: {}".format(str(error)[:160] or type(error).__name__)}
+    return {"faults": faults, **({"skipped": skipped} if skipped else {})}

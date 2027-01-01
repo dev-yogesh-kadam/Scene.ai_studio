@@ -195,3 +195,12 @@ one-line prompt with the assets it uses as small squares, scrolling inside, and 
   font: inherit;
   font-size: 11px;
 }
+/* Task 52A: a change's Stays, Changes and How, above Generate */
+.change-lines {
+  display: grid;
+  gap: 2px;
+  padding: 6px 12px;
+}
+.change-lines p {
+  margin: 0;
+}

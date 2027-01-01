@@ -1,12 +1,12 @@
 id: clip-relay
 title: Craft Continuity Chain
-version: 6
+version: 7
 owner: Scene.ai Studio
 mark: SAI-CC-2B6R
 craft: true
 stage: 8 Generate
 desc: Each clip of a scene continues the clip before it
-description: Use when several clips must play as one unbroken scene and the video model can take the previous clip as a reference video (Wan 3 today), or the user asks for clips that continue from each other. Each clip after the first starts exactly where the last one stopped, so movement, space and sound carry over.
+description: Use when several clips must play as one unbroken scene and the video model can take the previous clip as a reference video (one with a Reference video slot: none in Studio today; Wan 3 on OpenRouter takes words plus a first and last frame), or the user asks for clips that continue from each other. Each clip after the first starts exactly where the last one stopped, so movement, space and sound carry over.
 ---
 # Craft Continuity Chain
 Scene.ai Studio · craft skill · SAI-CC-2B6R
@@ -31,9 +31,9 @@ First study the end of the kept clip before: `look` "deep" at it, or `film` keyf
 - `end_state`: a clear last state, because the next clip starts from it.
 
 ### 3. How the step is built
-The clip is a `generate` step with the kept clip before in the model's Reference video slot through `uses`, cited as @Video1. If that clip is longer than the slot takes, trim it first with the `ffmpeg` tool and keep its end, never its start, because the last frame is the join (Wan 3: the last 15 s, and old plus new is at most 30 s; any other model: what `workflow_info` says). Studio refuses a step whose reference video is too long.
+The clip is a `generate` step with the kept clip before in the model's Reference video slot through `uses`, cited as @Video1. If that clip is longer than the slot takes, trim it first with the `ffmpeg` tool and keep its end, never its start, because the last frame is the join (how long: what `workflow_info` says). Studio refuses a step whose reference video is too long.
 
-A model without a Reference video slot (Seedance and MiniMax H3 in Studio today), when the user insists on Chain: build the step with `"after"` the clip before. It then starts on that clip's last frame only. Movement and sound do not carry over and faces may drift. Say this once.
+A model without a Reference video slot (Seedance, Wan 3 and MiniMax H3 in Studio today: Wan 3 on OpenRouter takes words plus a first and last frame, not a reference video), when the user insists on Chain: build the step with `"after"` the clip before. It then starts on that clip's last frame only. Movement and sound do not carry over and faces may drift. Say this once.
 
 ### 4. If a clip is changed
 Each clip starts from the one before. When one is replaced, every later clip of that scene has lost its starting point and must be made again. Tell the user before changing it. Extend only from a clip the user kept.

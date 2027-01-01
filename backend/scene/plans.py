@@ -33,6 +33,10 @@ class Refused(Exception):
     """A step could not be queued: the plan stops there, as the client's runner did."""
 
 
+class TakesLeftOut(Exception):
+    """Task 52A: the shot has 9 takes already: this step is left out with that line, and the plan goes on."""
+
+
 class Held(Exception):
     """Task 57B: a step would make an approved shot again without a yes: not made, and the plan goes on."""
 
@@ -532,6 +536,9 @@ class PlanRunner:
             except Held as held:   # Task 57B: approved meanwhile; not made, and its share of the reservation goes back
                 await offload(self._set_step, plan_id, i, skipped=True, held=held.words, approved=held.item, error="", waiting=False)
                 continue
+            except TakesLeftOut as full:   # not made, said on the step; the rest of the plan goes on
+                await offload(self._set_step, plan_id, i, skipped=True, error=str(full), waiting=False)
+                continue
             except Refused as refused:
                 await offload(self._set_step, plan_id, i, error=str(refused), waiting=False)
                 return await offload(self._finish, plan_id, "failed", "“{}” was not made: {}".format(step.get("name") or "A step", refused))
@@ -661,7 +668,8 @@ class PlanRunner:
                     ref = await library.as_reference(earlier, inside, "image", user)
                     settings["refs"][step["after"]["slot"]] = {"comfy_name": ref["comfy_name"], "name": ref["name"]}
                     settings["parent"] = earlier
-                    settings["continues"] = earlier   # Task 50: the shot it goes on from, which its check compares it with
+                    if not settings.get("change_of"):   # Task 52A: a change's new still is not the shot before
+                        settings["continues"] = earlier   # Task 50: the shot it goes on from, which its check compares it with
                 return (await studio.create_job(Inside(self.state, settings), user))["id"]
             finally:
                 QUEUEING.reset(queueing)
@@ -670,8 +678,11 @@ class PlanRunner:
             from .approval import ApprovedShot
             if isinstance(refused, ApprovedShot):
                 raise Held(refused.detail, refused.hit["id"])
+            from .jobs import TakesFull
+            if isinstance(refused, TakesFull):
+                raise TakesLeftOut(refused.detail)
             raise Refused(refused.detail if isinstance(refused.detail, str) else "It was refused.")
-        except (Refused, _Stopping):
+        except (Refused, _Stopping, TakesLeftOut):
             raise
         except Exception as problem:
             raise Refused(str(problem) or type(problem).__name__)

@@ -156,9 +156,9 @@ export default function ProjectPage() {
     .filter(([m]) => !words || m.name.toLowerCase().includes(words));
 
   // A module opens on its canvas; the project's own canvas is "Main".
-  const open = (module: Module) => {
+  const open = (module: Module, query = '') => {
     userPrefs.setStudio({ project: module.id });
-    void navigate(placePath('/canvas', module, p.ref));
+    void navigate(placePath('/canvas', module, p.ref) + query);
   };
   const addModule = async () => {
     const made = await projectDialog({ parent: p, count: data.modules.length });
@@ -532,9 +532,14 @@ export default function ProjectPage() {
             brief={brief}
             // taken: out of the address's state, so a reload or Back does not send it again
             onHanded={() => void navigate(location.pathname + location.search, { replace: true, state: null })}
-            onOpen={(id) => {
+            onOpen={(id, query) => {
+              if (id === p.id) {
+                // Task 53: a line about the Main canvas
+                userPrefs.setStudio({ project: p.id });
+                return void navigate(placePath('/canvas', p) + (query || ''));
+              }
               const module = data.modules.find((x) => x.id === id);
-              if (module) open(module);
+              if (module) open(module, query);
             }}
           />
         )}

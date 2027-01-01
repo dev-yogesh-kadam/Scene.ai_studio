@@ -51,6 +51,26 @@ function scrollBy(scroller: HTMLElement | null | undefined, by: number) {
   return scrolled(scroller);
 }
 
+const SETTLE_MS = 1000; // the longest a way back waits for the page to stop moving
+
+/** Until the grid stops moving on screen: the short animations running on it and its parents (a page rising in moves
+ *  every card, and a place measured then is off by what is left of it), at most a second. Endless or long ones (a
+ *  spinner, a shimmer) are not waited for. */
+function stopped(node: HTMLElement | null): Promise<unknown> {
+  const running: Promise<unknown>[] = [];
+  for (let n = node; n; n = n.parentElement)
+    for (const a of n.getAnimations?.() ?? []) {
+      const timing = a.effect?.getComputedTiming();
+      if (a.playState !== 'running' || !timing || timing.iterations === Infinity) continue;
+      if (Number(timing.endTime) > SETTLE_MS) continue;
+      running.push(a.finished.catch(() => {}));
+    }
+  if (!running.length) return Promise.resolve();
+  let timer = 0;
+  const cap = new Promise((done) => (timer = window.setTimeout(done, SETTLE_MS)));
+  return Promise.race([Promise.all(running), cap]).finally(() => clearTimeout(timer));
+}
+
 /** The columns and the row's height, read from the grid as drawn (null while it has no card to measure). */
 function measure(grid: HTMLElement): Geometry | null {
   const style = getComputedStyle(grid);
@@ -182,7 +202,8 @@ export function VirtualGrid<T extends { id: number }>(props: Props<T>) {
       return;
     }
     going.current = true;
-    const ready = typeof document.fonts?.ready?.then === 'function' ? document.fonts.ready : Promise.resolve();
+    const fonts = typeof document.fonts?.ready?.then === 'function' ? document.fonts.ready : Promise.resolve();
+    const ready = fonts.then(() => stopped(grid.current)); // the fonts in, then the page no longer moving
     void ready.then(() =>
       requestAnimationFrame(() => {
         going.current = false;

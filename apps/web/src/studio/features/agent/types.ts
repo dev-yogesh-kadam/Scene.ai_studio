@@ -201,6 +201,19 @@ export type Typed = {
   from?: Run;
   keep?: KeptHand[]; // a change asked for under a plan: the settings chosen by hand, put back on the new plan
 };
+/** Task 52A: a plan that changes one thing on a finished shot (backend scene/change.py finish). */
+export type Change = {
+  item: number;
+  name: string;
+  way: number;
+  stays: string;
+  changes: string;
+  how: string;
+  warn: string;
+  alt: string;
+  later: { id: number; name: string }[];
+};
+
 export type RunUi = {
   folded?: boolean;
   note?: string;
@@ -213,6 +226,7 @@ export type RunUi = {
   ask?: { at: number; picks: (string | null)[]; other: string[] };
   retakes?: { off: number[]; note: string };
   redoClosed?: boolean; // the card offering the steps not made again was put away (Not now)
+  later?: number[]; // Task 52A: the later shots ticked on a change's card, to make again after (never by itself)
 };
 
 export type RunContext = {
@@ -246,6 +260,9 @@ export type Run = {
   chips?: Chips;
   memoryUsed?: string[];
   contentNote?: string; // the content check's one line on this plan (a warning, never a block)
+  making?: string; // Task 51B: draft, standard or final, shown on the plan card
+  briefBudget?: number | null; // Task 51: the brief's budget in credits; the card says so above Generate when the plan passes it
+  changes?: Change[]; // Task 52A: the finished shots this plan changes: each one's Stays, Changes and How lines
   skillsMade?: SkillMade[]; // the user's own skills the agent made in this turn ("make this a skill", Task 37C)
   unapproved?: boolean; // a skill the user uploaded, not approved by an admin, is in this conversation: never run without Approve
   steps: Step[];

@@ -39,7 +39,7 @@ ONLY_ONE = ("Only {title} can make {words}s here: do not ask about it; use it, a
             "(keep \"{key}: {id}\" in \"direction\").")
 CHOOSE_FROM = "The {words} models you may offer: {titles}."
 NONE_OF_KIND = "No {words} model can be used here: leave that question out, and say so in one line."
-MODEL_IN_RUN = ("Inside this skill's run, do not spend a question on which {words} model to use: use {title} ({id}){why}. "
+MODEL_IN_RUN = ("In this studio, do not spend a question on which {words} model to use: use {title} ({id}){why}. "
                 "Name it in one line beside the plan, keep \"{key}: {id}\" in \"direction\", and finish again without "
                 "that question. The approval card's model menu is where the user changes it.")
 TAKEN = "I'll use {title} for the {words}s."

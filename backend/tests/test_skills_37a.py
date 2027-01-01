@@ -41,7 +41,7 @@ def _first(skill, least=60):
 
 def test_every_file_is_a_studio_skill_that_parses(found):
     files = sorted(FOLDER.glob("*.md"))
-    assert len(files) == len(found) == 68
+    assert len(files) == len(found) == 69   # Task 60: motion-director
     for path in files:
         meta, text = skills.parse(path.read_text(encoding="utf-8"))
         assert meta.get("owner") == skills.OWNER, path.name

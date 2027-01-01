@@ -37,6 +37,7 @@ import s1 from './Kit.module.css';
 import s2 from './Kit2.module.css';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared3.module.css';
+import { showUsed, shotsWord, type Ask } from './UsedIn';
 
 const s = mergeModules(s1, s2);
 const css = classesOf(css0);
@@ -49,9 +50,11 @@ type Props = {
   selected: Item | null; // the one canvas item selected
   active: boolean; // the tab is showing: what the agent has just made or kept shows at once
   focus: number;
+  onAsk?: Ask; // Task 52B: shots to make again with an entry's new picture, put in the agent's box
+  openUsed?: number; // Task 53: an entry whose shots made with its old picture open once it is listed (from Scene Director)
 };
 
-export function KitPanel({ project, selected, active, focus }: Props) {
+export function KitPanel({ project, selected, active, focus, onAsk, openUsed }: Props) {
   const client = useQueryClient();
   const [scope, setScope] = useState<'module' | 'you'>('module');
   const [filter, setFilter] = useState(() => prefs.get(FIND_KEY));
@@ -95,6 +98,15 @@ export function KitPanel({ project, selected, active, focus }: Props) {
       client.invalidateQueries({ queryKey: ['remembered', project] }),
     ]);
   const entries = cast.data ?? [];
+  const opened = useRef(0);
+  useEffect(() => {
+    const entry = openUsed && opened.current !== openUsed ? entries.find((e) => e.id === openUsed) : undefined;
+    if (!entry) return;
+    opened.current = entry.id;
+    void showUsed(entry, true, onAsk, () => void reload());
+    // once for each entry asked for, when the cast has it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openUsed, entries]);
   const fail = (e: unknown) => void tell((e as Error).message);
 
   const change = async (entry: CastEntry, json: Partial<CastEntry>) => {
@@ -110,7 +122,9 @@ export function KitPanel({ project, selected, active, focus }: Props) {
       title: `Take “${entry.name}” out of the cast?`,
       danger: true,
       confirm: 'Take it out',
-      message: 'The agent will no longer know it by this name in this module.',
+      message:
+        'The agent will no longer know it by this name in this module.' +
+        (entry.used?.used ? ` It was used in ${shotsWord(entry.used.used)}: they stay.` : ''),
     });
     if (!sure) return;
     try {
@@ -338,6 +352,8 @@ export function KitPanel({ project, selected, active, focus }: Props) {
               onRemove: (entry) => void remove(entry),
               onCard: (entry) => void cardDialog(entry, entries).then((saved) => saved && void reload()),
               onMove: (entry, target) => void move(entry, target),
+              onAsk,
+              onLeft: () => void reload(),
               // a copy of a project asset with a newer version there: Update copies it (free), Keep hides the notice
               onNewer: (entry, take) =>
                 import('../assets/api')

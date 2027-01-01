@@ -147,6 +147,14 @@ class _Stopping(Exception):
 
 
 # The plan and step being queued now (plans.py): JobManager.add writes them into the job's own row.
+TAKES_MOST = 9   # takes of one shot at most (memory.clean_shot keeps 1 to 9)
+TAKES_FULL = ("This shot has 9 takes already, the most it can have: pick one of them, or make it as a new shot.")
+
+
+class TakesFull(HTTPException):
+    """Task 52A: a take past the ninth of one shot (jobs._number_take): a plan's step is left out, said, and the plan
+    goes on (plans.py)."""
+
 QUEUEING = contextvars.ContextVar("queueing", default=None)
 
 # Where a job stands in the queue: a plan's jobs where the plan was approved, in the order of its steps, so a plan whose
@@ -510,6 +518,7 @@ class JobManager:
                     raise HTTPException(409, "This project's organization was deleted.")
                 if plan is not None:
                     self._plan_running(plan)
+                self._number_take(project_id, settings)   # Task 52A: a take's number, given here once, under a lock
                 self.db.run(
                     "INSERT INTO jobs (id, user_id, name, workflow, kind, settings, summary, status, est_seconds, cost, "
                     "credits_required, credits_reserved, seconds_requested, project_id, run, created, plan_id, plan_step, org_id, priority, "
@@ -532,6 +541,38 @@ class JobManager:
         self._wake()
         self.notify(user_id)
         return job_id
+
+    def _number_take(self, project_id, settings):
+        """Inside add's transaction: a take 2 or later of a shot (a retake, a change: settings "shot" with take >= 2 or
+        "change_of") gets the number above the shot's highest take in the module, made or queued, under a lock on the
+        shot, so two takes queued at once never share a number. Past memory.clean_shot's 9 it is refused, said."""
+        changed = settings.get("change_of")
+        if isinstance(changed, int) and not isinstance(changed, bool):   # a change: a take of the shot it changes
+            with as_everyone():   # a teammate's take of this module too (the module match keeps it in the module)
+                old = self.db.one("SELECT id, settings FROM generations WHERE id = ? AND project_id = ?", (changed, project_id))                     if project_id else None
+            if old is None:
+                settings.pop("change_of", None)   # only a result of this module
+            else:
+                made = old["settings"] if isinstance(old["settings"], dict) else json.loads(old["settings"] or "{}")
+                kept = memory.clean_shot(made.get("shot"))
+                settings["shot"] = {"id": kept["id"] if kept else "c{}".format(old["id"]), "take": 2}
+                settings["placement_group"] = placement.group_of(made, old["id"])   # stacked with the old take
+        shot = settings.get("shot") if isinstance(settings.get("shot"), dict) else {}
+        if not project_id or not shot.get("id") or not (int(shot.get("take") or 1) >= 2 or isinstance(settings.get("change_of"), int)):
+            return
+        self.db.one("SELECT pg_advisory_xact_lock(hashtext(?))", ("take:{}:{}".format(project_id, shot["id"]),))
+        high = 1
+        with as_everyone():   # every member's takes of the shot in this module, made or queued, not only the caller's
+            rows = self.db.all(
+                "SELECT settings->'shot'->>'take' AS take FROM generations WHERE project_id = ? AND settings->'shot'->>'id' = ? "
+                "UNION ALL SELECT settings->'shot'->>'take' FROM jobs WHERE project_id = ? AND settings->'shot'->>'id' = ? "
+                "AND status NOT IN ('failed', 'cancelled')", (project_id, shot["id"], project_id, shot["id"]))
+        for row in rows:
+            if str(row["take"] or "").isdigit():
+                high = max(high, int(row["take"]))
+        if high >= TAKES_MOST:
+            raise TakesFull(409, TAKES_FULL)
+        settings["shot"] = dict(shot, take=high + 1)
 
     def _plan_running(self, plan_id):
         """Inside add's transaction, for a plan's step (Task 42): the plan must still be running, else _Stopping and

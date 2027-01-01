@@ -69,8 +69,14 @@
           .ael-w { display: inline-block; }
           .ael-rule { display: block; width: 100%; height: max(2px, 0.28cqmin); margin-top: 2.6cqmin; background: var(--ael-accent); transform-origin: 50% 50%; }
           .ael-block[data-align="left"] .ael-rule { transform-origin: 0% 50%; }
-          .ael-f1 { font-family: "Cormorant Garamond", serif; } .ael-f2 { font-family: "Playfair Display", serif; }
-          .ael-f3 { font-family: "Fraunces", serif; } .ael-f4 { font-family: "DM Serif Display", serif; }
+          .ael-f1 { font-family: "Cormorant Garamond", serif; }
+        </style>
+        <!-- the other font choices: the render stages one only when the mount's values pick it (fonts.stage), so
+             every choice's faces aren't all put in the page (F4b, as ad-mark-draw) -->
+        <style data-font-options>
+          .ael-f2 { font-family: "Playfair Display", serif; }
+          .ael-f3 { font-family: "Fraunces", serif; }
+          .ael-f4 { font-family: "DM Serif Display", serif; }
           .ael-f5 { font-family: "Inter", sans-serif; }
         </style>
         <div class="ael-plate">

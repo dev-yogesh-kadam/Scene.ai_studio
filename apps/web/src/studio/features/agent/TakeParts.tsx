@@ -10,6 +10,7 @@ import { openLarge as openItemLarge } from '../../../common/media/openLarge';
 import { rate, reroll } from './actions';
 import type { AgentChat } from './chat';
 import { retake } from './checks';
+import { startChange } from './ChangeCard';
 import { SoundPlayer } from './SoundPlayer';
 import { clock, takesOf, usedTake } from './shots';
 import type { Run, Step, Take } from './types';
@@ -242,6 +243,18 @@ export function RollBar({ chat, run, step }: { chat: AgentChat; run: Run; step: 
         <Icon name="retry" />
         {step.rollBusy ? 'Pricing…' : 'Roll again'}
       </button>
+      {/* Task 52A: say what to change in the message box, the shot attached */}
+      {typeof step.made === 'number' && !chat.readOnly && (
+        <button
+          type="button"
+          className="btn small quiet"
+          title="Change one thing in this shot"
+          disabled={chat.working}
+          onClick={() => startChange(chat, { id: step.made as number, name: step.name, kind: step.kind || 'video' })}
+        >
+          Change
+        </button>
+      )}
       {step.rollError && <span className="small error">{step.rollError}</span>}
     </div>
   );

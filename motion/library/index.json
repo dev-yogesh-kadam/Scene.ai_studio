@@ -40,12 +40,12 @@
    ]
   },
   "ad-call-to-act": {
-   "check_seconds": 32.1,
-   "cost": 8.1,
+   "check_seconds": 4.6,
+   "cost": 7.0,
    "families": [
     "lockup"
    ],
-   "files": "724686a844de2b42",
+   "files": "d82d8000c2711f7c",
    "fits": [
     "any"
    ],
@@ -56,8 +56,8 @@
     "a logo",
     "a video plate"
    ],
-   "render_per_second": 8.1,
-   "render_seconds": 28.8,
+   "render_per_second": 7.0,
+   "render_seconds": 21.8,
    "seconds": [
     3,
     8
@@ -73,19 +73,19 @@
    ],
    "size": "1920x1080",
    "status": "works",
-   "tested": "210 s",
+   "tested": "72 s",
    "warnings": [
     "compositions/ad/ad-call-to-act.html at 0.222 s: Element extends outside a clipping layout container. (Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-over",
     "compositions/ad/ad-call-to-act.html at 0.222 s: (library item) Contrast is 1.14:1; WCAG AA requires 3:1."
    ]
   },
   "ad-editorial-line": {
-   "check_seconds": 15.4,
-   "cost": 9.8,
+   "check_seconds": 55.6,
+   "cost": 5.3,
    "families": [
     "type"
    ],
-   "files": "7e0fecec72db61b1",
+   "files": "c8059e7b8304696b",
    "fits": [
     "any"
    ],
@@ -94,8 +94,8 @@
    "needs": [
     "words"
    ],
-   "render_per_second": 9.8,
-   "render_seconds": 28.9,
+   "render_per_second": 5.3,
+   "render_seconds": 18.4,
    "seconds": [
     2.5,
     8
@@ -111,19 +111,19 @@
    ],
    "size": "1920x1080",
    "status": "works",
-   "tested": "76 s",
+   "tested": "133 s",
    "warnings": [
     "compositions/ad/ad-editorial-line.html at 0.222 s: (library item) Text is hidden beneath an opaque element. (Give the text its own zone, raise its stacking order above the covering element, or mark in",
     "compositions/ad/ad-editorial-line.html at 0.222 s: Element extends outside a clipping layout container. (Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-o"
    ]
   },
   "ad-headline-beat": {
-   "check_seconds": 19.3,
-   "cost": 9.0,
+   "check_seconds": 47.1,
+   "cost": 5.6,
    "families": [
     "type"
    ],
-   "files": "9da3bb386b0b0f24",
+   "files": "5af995c288d8c971",
    "fits": [
     "any"
    ],
@@ -133,8 +133,8 @@
     "words",
     "a video plate"
    ],
-   "render_per_second": 9.0,
-   "render_seconds": 30.6,
+   "render_per_second": 5.6,
+   "render_seconds": 19.0,
    "seconds": [
     2,
     8
@@ -150,7 +150,7 @@
    ],
    "size": "1920x1080",
    "status": "works",
-   "tested": "73 s"
+   "tested": "136 s"
   },
   "ad-light-sweep": {
    "check_seconds": 4.1,
@@ -231,12 +231,12 @@
    ]
   },
   "ad-lockup-hero": {
-   "check_seconds": 6.3,
-   "cost": 10.9,
+   "check_seconds": 7.8,
+   "cost": 4.9,
    "families": [
     "lockup"
    ],
-   "files": "df9a8fab4a4f0908",
+   "files": "7d793eb2eb64157f",
    "fits": [
     "any"
    ],
@@ -247,48 +247,8 @@
     "words",
     "a video plate"
    ],
-   "render_per_second": 10.9,
-   "render_seconds": 30.3,
-   "seconds": [
-    3,
-    8
-   ],
-   "shapes": [
-    "16:9",
-    "9:16",
-    "1:1"
-   ],
-   "shapes_checked": [
-    "9:16",
-    "1:1"
-   ],
-   "size": "1920x1080",
-   "status": "slow",
-   "tested": "61 s",
-   "warnings": [
-    "compositions/ad/ad-lockup-hero.html at 0.222 s: (library item) Text is hidden beneath an opaque element. (Give the text its own zone, raise its stacking order above the covering element, or mark inten",
-    "compositions/ad/ad-lockup-hero.html at 0.222 s: Element extends outside a clipping layout container. (Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-over"
-   ]
-  },
-  "ad-lockup-side": {
-   "check_seconds": 5.8,
-   "cost": 8.0,
-   "families": [
-    "lockup"
-   ],
-   "files": "f34104c88e6f982d",
-   "fits": [
-    "any"
-   ],
-   "harness": 2,
-   "kind": "component",
-   "needs": [
-    "a product picture",
-    "words",
-    "a video plate"
-   ],
-   "render_per_second": 8.0,
-   "render_seconds": 28.7,
+   "render_per_second": 4.9,
+   "render_seconds": 17.7,
    "seconds": [
     3,
     8
@@ -304,7 +264,47 @@
    ],
    "size": "1920x1080",
    "status": "works",
-   "tested": "63 s",
+   "tested": "48 s",
+   "warnings": [
+    "compositions/ad/ad-lockup-hero.html at 0.222 s: (library item) Text is hidden beneath an opaque element. (Give the text its own zone, raise its stacking order above the covering element, or mark inten",
+    "compositions/ad/ad-lockup-hero.html at 0.222 s: Element extends outside a clipping layout container. (Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-over"
+   ]
+  },
+  "ad-lockup-side": {
+   "check_seconds": 20.5,
+   "cost": 4.8,
+   "families": [
+    "lockup"
+   ],
+   "files": "65580f7d71bb9604",
+   "fits": [
+    "any"
+   ],
+   "harness": 2,
+   "kind": "component",
+   "needs": [
+    "a product picture",
+    "words",
+    "a video plate"
+   ],
+   "render_per_second": 4.8,
+   "render_seconds": 17.4,
+   "seconds": [
+    3,
+    8
+   ],
+   "shapes": [
+    "16:9",
+    "9:16",
+    "1:1"
+   ],
+   "shapes_checked": [
+    "9:16",
+    "1:1"
+   ],
+   "size": "1920x1080",
+   "status": "works",
+   "tested": "101 s",
    "warnings": [
     "compositions/ad/ad-lockup-side.html at 0.222 s: Element extends outside a clipping layout container. (Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-over"
    ]
@@ -351,12 +351,12 @@
    ]
   },
   "ad-mark-sheen": {
-   "check_seconds": 12.8,
-   "cost": 7.9,
+   "check_seconds": 10.3,
+   "cost": 4.7,
    "families": [
     "logo"
    ],
-   "files": "b62645ac306e2526",
+   "files": "c9e72af751bed890",
    "fits": [
     "any"
    ],
@@ -367,8 +367,8 @@
     "words",
     "a video plate"
    ],
-   "render_per_second": 7.9,
-   "render_seconds": 25.0,
+   "render_per_second": 4.7,
+   "render_seconds": 17.3,
    "seconds": [
     2.5,
     7
@@ -384,7 +384,7 @@
    ],
    "size": "1920x1080",
    "status": "works",
-   "tested": "64 s",
+   "tested": "53 s",
    "warnings": [
     "index.html: Frame 0 shows only the background, and the first frame is the thumbnail on social players: have the title or key image already on screen at 0 s instead of entering from nothing; see refere"
    ]
@@ -429,12 +429,12 @@
    ]
   },
   "ad-offer-price": {
-   "check_seconds": 6.0,
-   "cost": 9.0,
+   "check_seconds": 10.8,
+   "cost": 8.9,
    "families": [
     "lockup"
    ],
-   "files": "582b8b6c3982a63a",
+   "files": "01a19ccfba22d7c5",
    "fits": [
     "any"
    ],
@@ -445,8 +445,8 @@
     "a product picture",
     "a video plate"
    ],
-   "render_per_second": 9.0,
-   "render_seconds": 30.7,
+   "render_per_second": 8.9,
+   "render_seconds": 25.6,
    "seconds": [
     3,
     8
@@ -462,7 +462,7 @@
    ],
    "size": "1920x1080",
    "status": "works",
-   "tested": "78 s",
+   "tested": "105 s",
    "warnings": [
     "compositions/ad/ad-offer-price.html at 1.111 s: (library item) Text is hidden beneath an opaque element. (Give the text its own zone, raise its stacking order above the covering element, or mark inten",
     "compositions/ad/ad-offer-price.html at 0.222 s: Element extends outside a clipping layout container. (Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-over",
@@ -551,12 +551,12 @@
    "tested": "45 s"
   },
   "ad-two-line": {
-   "check_seconds": 6.5,
-   "cost": 10.0,
+   "check_seconds": 10.2,
+   "cost": 6.3,
    "families": [
     "type"
    ],
-   "files": "e89f3b3ba09832ac",
+   "files": "b77adf214f80fe24",
    "fits": [
     "any"
    ],
@@ -565,8 +565,8 @@
    "needs": [
     "words"
    ],
-   "render_per_second": 10.0,
-   "render_seconds": 32.6,
+   "render_per_second": 6.3,
+   "render_seconds": 20.4,
    "seconds": [
     2.5,
     8
@@ -582,7 +582,7 @@
    ],
    "size": "1920x1080",
    "status": "works",
-   "tested": "66 s",
+   "tested": "116 s",
    "warnings": [
     "compositions/ad/ad-two-line.html at 0.222 s: (library item) Text is hidden beneath an opaque element. (Give the text its own zone, raise its stacking order above the covering element, or mark intentio",
     "compositions/ad/ad-two-line.html at 1.556 s: (library item) Text extends outside its nearest visual/container box. (Text is 980px x 95px inside 1536px x 115px and overflows by up to 2px; increase the ",
@@ -590,12 +590,12 @@
    ]
   },
   "ad-wordmark-build": {
-   "check_seconds": 5.4,
-   "cost": 7.3,
+   "check_seconds": 47.1,
+   "cost": 6.2,
    "families": [
     "logo"
    ],
-   "files": "3f8c2987f76a11c4",
+   "files": "4c3cdfb0822dd1cb",
    "fits": [
     "any"
    ],
@@ -606,8 +606,8 @@
     "a logo",
     "a video plate"
    ],
-   "render_per_second": 7.3,
-   "render_seconds": 27.1,
+   "render_per_second": 6.2,
+   "render_seconds": 20.2,
    "seconds": [
     2.5,
     8
@@ -623,7 +623,7 @@
    ],
    "size": "1920x1080",
    "status": "works",
-   "tested": "57 s",
+   "tested": "118 s",
    "warnings": [
     "compositions/ad/ad-wordmark-build.html at 0.222 s: (library item) Text is hidden beneath an opaque element. (Give the text its own zone, raise its stacking order above the covering element, or mark in",
     "compositions/ad/ad-wordmark-build.html at 0.222 s: Element extends outside a clipping layout container. (Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-o",

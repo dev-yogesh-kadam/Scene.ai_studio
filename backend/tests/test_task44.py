@@ -98,8 +98,18 @@ def scratch_database(mark=False):
     try:
         yield url
     finally:
-        with psycopg.connect(POSTGRES, autocommit=True) as conn:
-            conn.execute('DROP DATABASE IF EXISTS "{}" WITH (FORCE)'.format(name))
+        # A connection this account may not end (an autovacuum worker on the new database) refuses FORCE for a
+        # moment: asked again for up to ~10 s, then the refusal is raised as before.
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                with psycopg.connect(POSTGRES, autocommit=True) as conn:
+                    conn.execute('DROP DATABASE IF EXISTS "{}" WITH (FORCE)'.format(name))
+                break
+            except (psycopg.errors.InsufficientPrivilege, psycopg.errors.ObjectInUse):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.5)
 
 
 def controlled(client, **values):

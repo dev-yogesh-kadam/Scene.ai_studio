@@ -19,7 +19,7 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddle
 
 from . import aftercare, backup, previews, live_updates, bug_reports, claude, claude_accounts, claude_connection, claude_takeover, endpoints, health, langfuse_trace, media, motion, roles, sharing, semantic, sequence, shared, skills, speed, staff, traces, trash, turns, vault
 from .agent import Agent, AgentError
-from .api import access as access_api, admin, auth, site_media as site_media_api, invites as invites_api, orgs as orgs_api, team as team_api, bug_reports as bug_reports_api, provider_links as provider_links_api, claude_accounts as claude_accounts_api, client_errors, director, speed as speed_api, console as console_api, exports as exports_api, project_assets as project_assets_api, film, film_ops, kit as kit_api, library, my_skills, org_skills as org_skills_api, plans as plans_api, providers as providers_api, runs, shares, studio, trash as trash_api, watch as watch_api, workspace, canvas_versions as canvas_versions_api
+from .api import access as access_api, brief as brief_api, admin, auth, site_media as site_media_api, invites as invites_api, orgs as orgs_api, team as team_api, bug_reports as bug_reports_api, provider_links as provider_links_api, claude_accounts as claude_accounts_api, client_errors, director, speed as speed_api, console as console_api, exports as exports_api, project_assets as project_assets_api, film, film_ops, kit as kit_api, library, my_skills, org_skills as org_skills_api, plans as plans_api, providers as providers_api, runs, shares, studio, trash as trash_api, watch as watch_api, workspace, canvas_versions as canvas_versions_api
 from .catalog import Catalog
 from .providers import registry as provider_registry
 from .providers.router import Router
@@ -623,7 +623,7 @@ def create_app(settings=None):
     _answer_errors(app)
     _guard(app)   # after the one above, so its answers get the headers too
     # The admin routes are not here: they are the admin console's, a site of its own (create_console).
-    for module in (auth, access_api, invites_api, orgs_api, studio, library, exports_api, workspace, canvas_versions_api, my_skills, org_skills_api, film_ops, film, runs, kit_api, project_assets_api, shares, watch_api, provider_links_api, plans_api, director, client_errors, bug_reports_api, site_media_api, trash_api):
+    for module in (auth, access_api, invites_api, orgs_api, studio, library, exports_api, workspace, canvas_versions_api, my_skills, org_skills_api, film_ops, film, runs, kit_api, project_assets_api, shares, watch_api, provider_links_api, plans_api, director, client_errors, bug_reports_api, site_media_api, trash_api, brief_api):
         app.include_router(module.router)
     app.include_router(providers_api.voices_router)   # the provider's voices, for any signed-in user (Create, the agent)
 

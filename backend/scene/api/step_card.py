@@ -26,7 +26,7 @@ CARD_KEPT = ("shot_id", "proposal", "camera", "place", "phonetic", "follows", "l
              "variation", "resolution_note")
 NOTE_KEYS = ("ratio", "sound", "resolution", "duration")   # what the card's notes ("adjusted_by") are about
 # Settings of a planned step kept when it is changed (with workspace.PLANNED_KEYS): its shot and take, its run.
-SETTINGS_KEPT = ("shot", "run_of")
+SETTINGS_KEPT = ("shot", "run_of", "change_of", "check", "continues")   # Task 52A: a change's take keeps its take, focus, shot before
 SOUND_WORDS = {"on": "With sound", "off": "Silent", "own_voice": "Keep my voice track"}
 ORIENTATION_RATIOS = {"landscape": "16:9", "portrait": "9:16", "square": "1:1"}
 RATIO = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)")

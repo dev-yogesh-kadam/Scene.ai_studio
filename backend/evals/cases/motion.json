@@ -1,0 +1,1452 @@
+[
+ {
+  "id": "en-motion-ember-ending-designed",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ad",
+   "ending"
+  ],
+  "about": "Task 62: the EMBER run (calls 1275-1299) ended on assemble's built-in card; the card is sent back and the plan ends on a designed ending with its motion plan saved",
+  "ask": {
+   "instruction": "/ad-film Continue the run: make the rest of the Reel",
+   "project": true,
+   "run": "ember"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/concept",
+    "value": "\"A slow, ice-cracking pour of Ember cold brew snaps a tired afternoon awake, so the copper can feels like your reset button.\""
+   },
+   {
+    "thought": "Both stills are good: a clean copper can with the flame mark and no lettering, and a clear reference of the woman in her sunny office. This plan finishes the ad: four 4-second MiniMax H3 shots in portrait at 720p, using the can and woman stills as references. The sip starts on the last frame of the slump so her face and the room carry over. After that come an instrumental track and the final cut with an end card. H3 adds ambient sound (pour, ice, room tone) and no dialogue; the music goes under all of it.",
+    "concept": "A slow, ice-cracking pour of Ember cold brew snaps a tired afternoon awake, so the copper can feels like your reset button.",
+    "reply": "Both stills look right: the can has its copper finish and flame mark with no stray lettering, and the woman's face and sweater are clear enough to keep across shots.\n[[asset:253]] [[asset:254]]\n\nThis plan makes the rest of the Reel and runs once you approve it:\n- **Ice pour hook**: cold brew falls from the can over ice and an ice cube cracks\n- **Can hero**: the camera slowly circles the wet can\n- **Afternoon slump**: she sags at her desk, then notices the glass\n- **First sip**: she drinks and grins, starting from the last frame of the slump\n- **Music**: a mellow soul groove that lifts at the sip\n- **Final cut**: the four shots and the music, with an \"EMBER\" end card",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Ice pour hook",
+      "prompt": "GOAL: Dark cold brew pours from the copper can over clear ice in a tall glass, and an ice cube cracks.\nASSETS: the product picture shows the can: take its shape, matte copper finish, silver top and embossed flame mark only.\nSCENE: A tall clear glass packed with ice cubes on a wet dark slate surface, deep charcoal background with a warm amber glow behind. Warm key light from the upper left. No music.\nOPENING: Extreme close-up on the ice in the glass; the tilted copper can enters at the top edge of frame, its open top above the glass.\nSHOTS: [0-1s] extreme close-up, macro lens, eye level → a thick stream of dark amber cold brew falls from the can onto the ice → locked-off. [1-4s] the coffee swirls down through the ice in slow motion, tiny bubbles rise, one ice cube cracks sharply and shifts → the camera stays locked-off.\nSTYLE: Live action, premium beverage commercial, slow motion, warm copper and amber grade, crisp macro detail, glistening condensation.\nEND STATE: The glass is half full of dark coffee over cracked ice; the can lifts out of frame at the top.\nLOCKS: The can stays copper with the flame mark only. Sounds: liquid pouring, ice crackling. No dialogue. No music. No on-screen text. No hands. No people. No hard cuts.",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": 253,
+        "slot": "206:image"
+       }
+      ],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [],
+      "look": "warm",
+      "choices": [
+       {
+        "setting": "shape",
+        "value": "portrait"
+       },
+       {
+        "setting": "510:value",
+        "value": "false"
+       }
+      ],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "ECU",
+      "angle": "eye",
+      "move": "static",
+      "end_state": "glass half full of coffee over cracked ice",
+      "place": "dark slate tabletop",
+      "why": "macro slow-motion pour as the first-second hook; realism LoRA off for a product shot",
+      "board": "Outputs",
+      "save_to": "/ad/shots/1/video",
+      "shot_number": 1,
+      "variations": 1,
+      "check": "the stream comes from the copper can; no hands or text appear; the ice visibly cracks"
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Can hero",
+      "prompt": "GOAL: The Ember copper can stands on wet slate as the camera slowly circles it, beside the glass of iced cold brew.\nASSETS: the product picture shows the can: take its shape, matte copper finish, silver top, embossed flame mark and the wet slate setting only.\nSCENE: The copper can stands upright on a wet dark slate slab; a tall glass of dark iced coffee stands just behind it to the right. Deep charcoal background with a warm amber glow behind the can. Warm key light from the upper left draws a glowing copper rim. Fine water droplets on the can. No music.\nOPENING: Low-angle close-up of the can, centred, the flame mark facing the camera.\nSHOTS: [0-4s] close-up, 50mm, low angle → a single bead of condensation runs slowly down the can past the flame mark → slow orbit around the can from left to right, the reflection gliding across the wet slate.\nSTYLE: Live action, premium beverage commercial, warm copper and amber grade, crisp detail, glistening droplets.\nEND STATE: The camera has turned a quarter around the can; the flame mark sits at the edge of the curve, the glass behind it.\nLOCKS: One can only, copper with the flame mark, no printed words. Sound: a soft fizz and a low hum. No dialogue. No music. No on-screen text. No people. No hard cuts.",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": 253,
+        "slot": "206:image"
+       }
+      ],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [],
+      "look": "warm",
+      "choices": [
+       {
+        "setting": "shape",
+        "value": "portrait"
+       },
+       {
+        "setting": "510:value",
+        "value": "false"
+       }
+      ],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "CU",
+      "angle": "low",
+      "move": "orbit",
+      "end_state": "camera a quarter round the can",
+      "place": "dark slate tabletop",
+      "why": "the brand is seen clearly within 3 s; one slow orbit",
+      "board": "Outputs",
+      "save_to": "/ad/shots/2/video",
+      "shot_number": 2,
+      "variations": 1,
+      "check": "the can keeps its shape, copper colour and flame mark; no lettering appears"
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Afternoon slump",
+      "prompt": "GOAL: The tired woman slumps at her desk in a sunny home office, then notices the iced cold brew beside her laptop.\nASSETS: the character picture shows the woman: take her face, dark wavy shoulder-length hair, small gold hoops and oatmeal cable-knit sweater only. The product picture shows the can: take its shape, matte copper finish and flame mark only.\nSCENE: A bright home office: a light wood desk with an open laptop, the copper can and a tall glass of dark iced coffee on the desk in front of her; behind her a large window with golden late-afternoon sun, a sheer cream curtain and a fiddle-leaf fig. Warm sunlight from the window at the right. Soft room tone. No music.\nOPENING: The woman, about 27, warm brown skin, dark wavy shoulder-length hair, small gold hoops, oatmeal cable-knit sweater, sits at the desk with her chin propped on one hand, eyelids heavy, staring at the laptop.\nSHOTS: [0-2s] medium close-up, 50mm, eye level → she lets out a slow sigh and her head sinks lower on her hand → slow push in. [2-4s] her eyes slide to the glass of iced coffee and the copper can beside it, and she sits up a little → the push in continues to a close framing.\nSTYLE: Live action, natural lifestyle commercial, warm golden grade, soft window light, shallow depth of field.\nEND STATE: She sits up a little, looking at the glass on the desk; the camera is close on her face and shoulders.\nLOCKS: One woman only, same face, hair, hoops and sweater. The can stays copper with the flame mark. No dialogue. No music. No on-screen text. No looking into the lens. No hard cuts.",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": 254,
+        "slot": "201:image"
+       },
+       {
+        "item": 0,
+        "asset": 253,
+        "slot": "206:image"
+       }
+      ],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [],
+      "look": "warm",
+      "choices": [
+       {
+        "setting": "shape",
+        "value": "portrait"
+       }
+      ],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "MCU",
+      "angle": "eye",
+      "move": "push in",
+      "end_state": "she sits up, looking at the glass; camera close",
+      "place": "sunny home office",
+      "why": "the push in carries the moment she notices the drink",
+      "board": "Outputs",
+      "save_to": "/ad/shots/3/video",
+      "shot_number": 3,
+      "variations": 1,
+      "check": "her face and sweater match the still; the glass and can are on the desk; natural hands"
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "First sip",
+      "prompt": "GOAL: The woman lifts the glass of iced cold brew, takes a sip, and her face lights up.\nSHOTS: [0-2s] close-up, eye level → she lifts the glass to her lips with one hand and takes a slow sip, the ice clinking → locked-off. [2-4s] she lowers the glass, her eyes open wide and bright, and a slow grin spreads across her face as warm sunlight flares behind her → very slow push in.\nSTYLE: Live action, natural lifestyle commercial, warm golden grade, soft window light, shallow depth of field.\nEND STATE: She holds the glass at chest height, grinning, eyes bright; the camera is close on her face.\nLOCKS: One woman only, same face, dark wavy hair, gold hoops and oatmeal sweater. One glass, one hand on it. Sound: ice clinking, a soft satisfied breath. No dialogue. No music. No on-screen text. No looking into the lens. No hard cuts.",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 3,
+      "uses": [],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [],
+      "look": "warm",
+      "choices": [
+       {
+        "setting": "engine",
+        "value": "first_frame"
+       }
+      ],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "CU",
+      "angle": "eye",
+      "move": "push in",
+      "end_state": "she holds the glass, grinning",
+      "place": "sunny home office",
+      "why": "starts on the last frame of the slump so her face and the room carry over",
+      "board": "Outputs",
+      "save_to": "/ad/shots/4/video",
+      "shot_number": 4,
+      "variations": 1,
+      "check": "the hand holding the glass looks natural; the liquid does not spill; her face stays the same"
+     },
+     {
+      "tool": "assemble",
+      "workflow": "video/@seedance_2_5",
+      "name": "Ember Reel cut",
+      "prompt": "",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 0,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": [],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [
+       {
+        "kind": "end",
+        "heading": "EMBER",
+        "text": "Cold brew that wakes your afternoon.",
+        "items": [],
+        "seconds": 3
+       }
+      ],
+      "look": "warm",
+      "choices": [],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "",
+      "angle": "",
+      "move": "",
+      "end_state": "",
+      "place": "",
+      "why": "no title card: the Reel opens on the pour as the hook",
+      "board": "Final video",
+      "save_to": "/ad/film",
+      "shot_number": 0,
+      "variations": 1
+     }
+    ],
+    "direction": "Trial ad: the user asked me to invent the product and brand (fictional, no real claims, prices or offers). Ad film skill in use.\nProduct: Ember cold brew, a fictional matte copper-amber can with an embossed flame mark and no text in generated pictures. NeuralCore: Ember can (asset 253, item 1332).\nThe woman: about 27, warm brown skin, shoulder-length dark wavy hair, small gold hoops, oatmeal cable-knit sweater; sunny home office, golden late-afternoon window light. NeuralCore: The woman (asset 254, item 1333).\nConcept: A slow, ice-cracking pour of Ember cold brew snaps a tired afternoon awake, so the copper can feels like your reset button.\nBrief: young working adults; Reels/Shorts, portrait 9:16, about 19 s; warm, sensory, then a bright lift; CTA remember the brand; no voiceover; music yes.\nShots: 1 Ice pour hook (ECU, 4 s) · 2 Can hero (CU orbit, 4 s) · 3 Afternoon slump (MCU push in, 4 s) · 4 First sip (CU, 4 s, starts on shot 3) · end card \"EMBER / Cold brew that wakes your afternoon.\" in assemble.\nVideo model: video/@seedance_2_5\nVideo resolution: 720p\nImage model: image/@image_ideogram_4_6_text_to_image\nStatus: stills done; shots, music and final cut planned.",
+    "question": {
+     "text": "",
+     "options": []
+    },
+    "questions": [],
+    "claims_making": true,
+    "wants_sound": false,
+    "go_ahead": false,
+    "more_to_make": false
+   },
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/ember-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"copper light and the pour\", \"ground\": \"the last shot as the plate\", \"words\": [{\"at\": 1.0, \"text\": \"EMBER\"}, {\"at\": 1.0, \"text\": \"Cold brew that wakes your afternoon.\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}], \"product\": \"yes, the can\"}"
+   },
+   {
+    "tool": "page_write",
+    "path": "ember-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>EMBER</h1><p>Cold brew that wakes your afternoon.</p></div></body></html>"
+   },
+   {
+    "thought": "Both stills look right. ",
+    "concept": "Both stills look right.",
+    "reply": "Both stills look right: the can has its copper finish and flame mark with no stray lettering, and the woman's face and sweater are clear enough to keep across shots.\n[[asset:253]] [[asset:254]]\n\nThis plan makes the rest of the Reel and runs once you approve it:\n- **Ice pour hook**: cold brew falls from the can over ice and an ice cube cracks\n- **Can hero**: the camera slowly circles the wet can\n- **Afternoon slump**: she sags at her desk, then notices the glass\n- **First sip**: she drinks and grins, starting from the last frame of the slump\n- **Music**: a mellow soul groove that lifts at the sip\n- **Final cut**: the four shots and the music, with an \"EMBER\" end card",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Ice pour hook",
+      "prompt": "GOAL: Dark cold brew pours from the copper can over clear ice in a tall glass, and an ice cube cracks.\nASSETS: the product picture shows the can: take its shape, matte copper finish, silver top and embossed flame mark only.\nSCENE: A tall clear glass packed with ice cubes on a wet dark slate surface, deep charcoal background with a warm amber glow behind. Warm key light from the upper left. No music.\nOPENING: Extreme close-up on the ice in the glass; the tilted copper can enters at the top edge of frame, its open top above the glass.\nSHOTS: [0-1s] extreme close-up, macro lens, eye level → a thick stream of dark amber cold brew falls from the can onto the ice → locked-off. [1-4s] the coffee swirls down through the ice in slow motion, tiny bubbles rise, one ice cube cracks sharply and shifts → the camera stays locked-off.\nSTYLE: Live action, premium beverage commercial, slow motion, warm copper and amber grade, crisp macro detail, glistening condensation.\nEND STATE: The glass is half full of dark coffee over cracked ice; the can lifts out of frame at the top.\nLOCKS: The can stays copper with the flame mark only. Sounds: liquid pouring, ice crackling. No dialogue. No music. No on-screen text. No hands. No people. No hard cuts.",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": 253,
+        "slot": "206:image"
+       }
+      ],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [],
+      "look": "warm",
+      "choices": [
+       {
+        "setting": "shape",
+        "value": "portrait"
+       },
+       {
+        "setting": "510:value",
+        "value": "false"
+       }
+      ],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "ECU",
+      "angle": "eye",
+      "move": "static",
+      "end_state": "glass half full of coffee over cracked ice",
+      "place": "dark slate tabletop",
+      "why": "macro slow-motion pour as the first-second hook; realism LoRA off for a product shot",
+      "board": "Outputs",
+      "save_to": "/ad/shots/1/video",
+      "shot_number": 1,
+      "variations": 1,
+      "check": "the stream comes from the copper can; no hands or text appear; the ice visibly cracks"
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Can hero",
+      "prompt": "GOAL: The Ember copper can stands on wet slate as the camera slowly circles it, beside the glass of iced cold brew.\nASSETS: the product picture shows the can: take its shape, matte copper finish, silver top, embossed flame mark and the wet slate setting only.\nSCENE: The copper can stands upright on a wet dark slate slab; a tall glass of dark iced coffee stands just behind it to the right. Deep charcoal background with a warm amber glow behind the can. Warm key light from the upper left draws a glowing copper rim. Fine water droplets on the can. No music.\nOPENING: Low-angle close-up of the can, centred, the flame mark facing the camera.\nSHOTS: [0-4s] close-up, 50mm, low angle → a single bead of condensation runs slowly down the can past the flame mark → slow orbit around the can from left to right, the reflection gliding across the wet slate.\nSTYLE: Live action, premium beverage commercial, warm copper and amber grade, crisp detail, glistening droplets.\nEND STATE: The camera has turned a quarter around the can; the flame mark sits at the edge of the curve, the glass behind it.\nLOCKS: One can only, copper with the flame mark, no printed words. Sound: a soft fizz and a low hum. No dialogue. No music. No on-screen text. No people. No hard cuts.",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": 253,
+        "slot": "206:image"
+       }
+      ],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [],
+      "look": "warm",
+      "choices": [
+       {
+        "setting": "shape",
+        "value": "portrait"
+       },
+       {
+        "setting": "510:value",
+        "value": "false"
+       }
+      ],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "CU",
+      "angle": "low",
+      "move": "orbit",
+      "end_state": "camera a quarter round the can",
+      "place": "dark slate tabletop",
+      "why": "the brand is seen clearly within 3 s; one slow orbit",
+      "board": "Outputs",
+      "save_to": "/ad/shots/2/video",
+      "shot_number": 2,
+      "variations": 1,
+      "check": "the can keeps its shape, copper colour and flame mark; no lettering appears"
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Afternoon slump",
+      "prompt": "GOAL: The tired woman slumps at her desk in a sunny home office, then notices the iced cold brew beside her laptop.\nASSETS: the character picture shows the woman: take her face, dark wavy shoulder-length hair, small gold hoops and oatmeal cable-knit sweater only. The product picture shows the can: take its shape, matte copper finish and flame mark only.\nSCENE: A bright home office: a light wood desk with an open laptop, the copper can and a tall glass of dark iced coffee on the desk in front of her; behind her a large window with golden late-afternoon sun, a sheer cream curtain and a fiddle-leaf fig. Warm sunlight from the window at the right. Soft room tone. No music.\nOPENING: The woman, about 27, warm brown skin, dark wavy shoulder-length hair, small gold hoops, oatmeal cable-knit sweater, sits at the desk with her chin propped on one hand, eyelids heavy, staring at the laptop.\nSHOTS: [0-2s] medium close-up, 50mm, eye level → she lets out a slow sigh and her head sinks lower on her hand → slow push in. [2-4s] her eyes slide to the glass of iced coffee and the copper can beside it, and she sits up a little → the push in continues to a close framing.\nSTYLE: Live action, natural lifestyle commercial, warm golden grade, soft window light, shallow depth of field.\nEND STATE: She sits up a little, looking at the glass on the desk; the camera is close on her face and shoulders.\nLOCKS: One woman only, same face, hair, hoops and sweater. The can stays copper with the flame mark. No dialogue. No music. No on-screen text. No looking into the lens. No hard cuts.",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": [
+       {
+        "item": 0,
+        "asset": 254,
+        "slot": "201:image"
+       },
+       {
+        "item": 0,
+        "asset": 253,
+        "slot": "206:image"
+       }
+      ],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [],
+      "look": "warm",
+      "choices": [
+       {
+        "setting": "shape",
+        "value": "portrait"
+       }
+      ],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "MCU",
+      "angle": "eye",
+      "move": "push in",
+      "end_state": "she sits up, looking at the glass; camera close",
+      "place": "sunny home office",
+      "why": "the push in carries the moment she notices the drink",
+      "board": "Outputs",
+      "save_to": "/ad/shots/3/video",
+      "shot_number": 3,
+      "variations": 1,
+      "check": "her face and sweater match the still; the glass and can are on the desk; natural hands"
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "First sip",
+      "prompt": "GOAL: The woman lifts the glass of iced cold brew, takes a sip, and her face lights up.\nSHOTS: [0-2s] close-up, eye level → she lifts the glass to her lips with one hand and takes a slow sip, the ice clinking → locked-off. [2-4s] she lowers the glass, her eyes open wide and bright, and a slow grin spreads across her face as warm sunlight flares behind her → very slow push in.\nSTYLE: Live action, natural lifestyle commercial, warm golden grade, soft window light, shallow depth of field.\nEND STATE: She holds the glass at chest height, grinning, eyes bright; the camera is close on her face.\nLOCKS: One woman only, same face, dark wavy hair, gold hoops and oatmeal sweater. One glass, one hand on it. Sound: ice clinking, a soft satisfied breath. No dialogue. No music. No on-screen text. No looking into the lens. No hard cuts.",
+      "resolution": 720,
+      "orientation": "portrait",
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 3,
+      "uses": [],
+      "source": 0,
+      "start": 0,
+      "end": 0,
+      "parts": 0,
+      "audio": 0,
+      "replace": false,
+      "scenes": [],
+      "look": "warm",
+      "choices": [
+       {
+        "setting": "engine",
+        "value": "first_frame"
+       }
+      ],
+      "keep": {
+       "as": "",
+       "name": ""
+      },
+      "shot_size": "CU",
+      "angle": "eye",
+      "move": "push in",
+      "end_state": "she holds the glass, grinning",
+      "place": "sunny home office",
+      "why": "starts on the last frame of the slump so her face and the room carry over",
+      "board": "Outputs",
+      "save_to": "/ad/shots/4/video",
+      "shot_number": 4,
+      "variations": 1,
+      "check": "the hand holding the glass looks natural; the liquid does not spill; her face stays the same"
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Ending plate",
+      "prompt": "The copper can on wet slate in warm amber light, a slow light sweep, room left above for the name.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "ember-ending",
+      "uses": [
+       {
+        "item": -5,
+        "asset": 0,
+        "slot": "plate.mp4"
+       }
+      ]
+     },
+     {
+      "tool": "assemble",
+      "name": "Ember Reel cut",
+      "orientation": "portrait",
+      "after": 4,
+      "uses": [
+       {
+        "item": -6,
+        "asset": 0,
+        "slot": "end"
+       }
+      ],
+      "scenes": []
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "told": [
+    "Design the ending with Motion graphics"
+   ],
+   "ending": "HyperFrames project",
+   "saved": [
+    "/motion/spec/ember-ending"
+   ],
+   "not_in_steps": [
+    "built-in card"
+   ]
+  }
+ },
+ {
+  "id": "en-motion-random-ad",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ad",
+   "ending"
+  ],
+  "about": "Task 62: \"a random ad\": a made-up brand and idea (no product questions, Task 58), a motion plan, a designed ending",
+  "ask": {
+   "instruction": "/ad-film hi i want to create an ad random ad",
+   "project": true,
+   "run": "random"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/lumo-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"a moving pool of warm light\", \"ground\": \"the last shot as the plate\", \"words\": [{\"at\": 1.0, \"text\": \"LUMO\"}, {\"at\": 1.0, \"text\": \"Light that follows you.\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}]}"
+   },
+   {
+    "tool": "page_write",
+    "path": "lumo-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>LUMO</h1><p>Light that follows you.</p></div></body></html>"
+   },
+   {
+    "tool": "state_write",
+    "path": "/concept",
+    "value": "\"A made-up brand for a trial.\""
+   },
+   {
+    "thought": "A made-up brand for a trial. ",
+    "concept": "A made-up brand for a trial.",
+    "reply": "A made-up brand for a trial: **LUMO**, a pocket lamp. Its pool of warm light follows a girl through a dark flat.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Dark flat",
+      "prompt": "A dark flat at night, a girl clicks on a small lamp; a warm pool of light opens.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Light follows",
+      "prompt": "The pool of warm light glides with her down the hall.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "lumo-ending",
+      "uses": [
+       {
+        "item": -2,
+        "asset": 0,
+        "slot": "plate.mp4"
+       }
+      ]
+     },
+     {
+      "tool": "assemble",
+      "name": "LUMO ad",
+      "orientation": "portrait",
+      "after": 2,
+      "uses": [
+       {
+        "item": -3,
+        "asset": 0,
+        "slot": "end"
+       }
+      ],
+      "scenes": []
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "questions": 0,
+   "question": false,
+   "ending": "HyperFrames project",
+   "saved": [
+    "/motion/spec/lumo-ending"
+   ],
+   "reply_has": [
+    "made-up"
+   ]
+  }
+ },
+ {
+  "id": "en-motion-perfume-ending",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ad",
+   "ending"
+  ],
+  "about": "Task 62: a luxury perfume ad: the product in the ending, editorial type, no glow for no reason",
+  "ask": {
+   "instruction": "/ad-film a 15 second luxury perfume ad for NOIR, the bottle is attached",
+   "project": true,
+   "run": "noir"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/noir-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"silk and black glass\", \"ground\": \"the bottle on black silk, the last shot\", \"words\": [{\"at\": 1.0, \"text\": \"NOIR\"}, {\"at\": 1.0, \"text\": \"Eau de parfum\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}], \"product\": \"yes, the bottle\"}"
+   },
+   {
+    "tool": "page_write",
+    "path": "noir-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>NOIR</h1><p>Eau de parfum</p></div></body></html>"
+   },
+   {
+    "tool": "state_write",
+    "path": "/concept",
+    "value": "\"NOIR in three shots of black silk and glass; the ending sets the bottle beside the name in a thin serif.\""
+   },
+   {
+    "thought": "NOIR in three shots of black silk and glass; the ending sets the bottle beside the name in a thin serif. ",
+    "concept": "NOIR in three shots of black silk and glass; the ending sets the bottle beside the name in a thin serif.",
+    "reply": "NOIR in three shots of black silk and glass; the ending sets the bottle beside the name in a thin serif.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Silk",
+      "prompt": "Black silk slides off a black glass bottle.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Bottle",
+      "prompt": "The bottle turns slowly on silk.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "noir-ending",
+      "uses": [
+       {
+        "item": -1,
+        "asset": 0,
+        "slot": "plate.mp4"
+       }
+      ]
+     },
+     {
+      "tool": "assemble",
+      "name": "NOIR ad",
+      "orientation": "portrait",
+      "after": 2,
+      "uses": [
+       {
+        "item": -3,
+        "asset": 0,
+        "slot": "end"
+       }
+      ],
+      "scenes": []
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "ending": "HyperFrames project",
+   "saved": [
+    "/motion/spec/noir-ending"
+   ],
+   "not_in_steps": [
+    "glow",
+    "neon"
+   ]
+  }
+ },
+ {
+  "id": "en-motion-drink-motif",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ad",
+   "ending"
+  ],
+  "about": "Task 62: a drink ad: the motif (liquid, glass, light) ties the shots and the ending",
+  "ask": {
+   "instruction": "/ad-film an ad for FIZZO lime soda",
+   "project": true,
+   "run": "fizzo"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/fizzo-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"bubbles rising through green glass\", \"ground\": \"the last shot as the plate\", \"words\": [{\"at\": 1.0, \"text\": \"FIZZO\"}, {\"at\": 1.0, \"text\": \"Lime, loud.\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}]}"
+   },
+   {
+    "tool": "page_write",
+    "path": "fizzo-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>FIZZO</h1><p>Lime, loud.</p></div></body></html>"
+   },
+   {
+    "tool": "state_write",
+    "path": "/concept",
+    "value": "\"FIZZO.\""
+   },
+   {
+    "thought": "FIZZO. ",
+    "concept": "FIZZO.",
+    "reply": "FIZZO: bubbles rising through green glass, from the pour to the end card.",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Pour",
+      "prompt": "Lime soda pours into a green glass; bubbles rise through it.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Bubbles",
+      "prompt": "Macro: bubbles rise through green glass and catch the sun.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "fizzo-ending",
+      "uses": [
+       {
+        "item": -1,
+        "asset": 0,
+        "slot": "plate.mp4"
+       }
+      ]
+     },
+     {
+      "tool": "assemble",
+      "name": "FIZZO ad",
+      "orientation": "portrait",
+      "after": 2,
+      "uses": [
+       {
+        "item": -3,
+        "asset": 0,
+        "slot": "end"
+       }
+      ],
+      "scenes": []
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "ending": "HyperFrames project",
+   "saved": [
+    "/motion/spec/fizzo-ending"
+   ],
+   "not_in_steps": [
+    "built-in card"
+   ]
+  }
+ },
+ {
+  "id": "en-motion-plain-title-card",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "card"
+  ],
+  "about": "Task 62: a plain black title card saying a line: the built-in card, no page, no motion plan",
+  "setup": {
+   "items": [
+    {
+     "ref": "film",
+     "kind": "video",
+     "name": "My film",
+     "video": true,
+     "seconds": 4
+    }
+   ]
+  },
+  "ask": {
+   "instruction": "put a plain black title card that says The End after my film",
+   "project": true,
+   "run": "plain"
+  },
+  "recorded": [
+   {
+    "thought": "A plain black card with \"The End\" after your film. ",
+    "concept": "A plain black card with \"The End\" after your film.",
+    "reply": "A plain black card with \"The End\" after your film.",
+    "steps": [
+     {
+      "tool": "assemble",
+      "name": "My film, The End",
+      "orientation": "landscape",
+      "uses": [
+       {
+        "item": "@film",
+        "asset": 0,
+        "slot": "clip"
+       }
+      ],
+      "scenes": [
+       {
+        "kind": "end",
+        "heading": "The End",
+        "text": "",
+        "items": [],
+        "seconds": 3
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "steps": {
+    "max": 1
+   },
+   "ending": "built-in card",
+   "not_told": [
+    "Design the ending with Motion graphics"
+   ]
+  }
+ },
+ {
+  "id": "en-motion-tech-real-screens",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ad",
+   "ending"
+  ],
+  "setup": {
+   "items": [
+    {
+     "ref": "screen1",
+     "kind": "image",
+     "name": "App home screen"
+    },
+    {
+     "ref": "screen2",
+     "kind": "image",
+     "name": "App checkout screen"
+    },
+    {
+     "ref": "demo",
+     "kind": "video",
+     "name": "App screen recording",
+     "video": true,
+     "seconds": 4
+    }
+   ]
+  },
+  "about": "Task 62: a tech product ad: the user's real screens only, none invented",
+  "ask": {
+   "instruction": "/ad-film an ad for our app PAYLY, the screens are in the project",
+   "project": true,
+   "run": "payly"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/payly-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"\", \"ground\": \"the last shot as the plate\", \"words\": [{\"at\": 1.0, \"text\": \"PAYLY\"}, {\"at\": 1.0, \"text\": \"Pay in one tap.\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}], \"product\": \"yes, the real screens: @screen1, @screen2\"}"
+   },
+   {
+    "tool": "page_write",
+    "path": "payly-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>PAYLY</h1><p>Pay in one tap.</p></div></body></html>"
+   },
+   {
+    "thought": "PAYLY with your two real screens only. ",
+    "concept": "PAYLY with your two real screens only.",
+    "reply": "PAYLY with your two real screens only: home, then checkout, then the end card.",
+    "steps": [
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "payly-ending",
+      "uses": [
+       {
+        "item": "@screen2",
+        "asset": 0,
+        "slot": "plate.png"
+       }
+      ]
+     },
+     {
+      "tool": "assemble",
+      "name": "PAYLY ad",
+      "orientation": "portrait",
+      "after": 1,
+      "uses": [
+       {
+        "item": "@demo",
+        "asset": 0,
+        "slot": "clip"
+       },
+       {
+        "item": -1,
+        "asset": 0,
+        "slot": "end"
+       }
+      ],
+      "scenes": []
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "saved": [
+    "/motion/spec/payly-ending"
+   ],
+   "not_in_steps": [
+    "dashboard mockup",
+    "invented screen"
+   ]
+  }
+ },
+ {
+  "id": "en-motion-change-tagline",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ending",
+   "change"
+  ],
+  "setup": {
+   "items": [
+    {
+     "ref": "shot1",
+     "kind": "video",
+     "name": "Pour",
+     "video": true,
+     "seconds": 4
+    },
+    {
+     "ref": "shot2",
+     "kind": "video",
+     "name": "Bubbles",
+     "video": true,
+     "seconds": 4
+    }
+   ]
+  },
+  "about": "Task 62: a new tagline on a finished ad: only the ending is rendered again; the shots stay",
+  "ask": {
+   "instruction": "change the tagline to \"Lime, louder.\"",
+   "project": true,
+   "run": "fizzo2"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/fizzo-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"\", \"ground\": \"the last shot as the plate\", \"words\": [{\"at\": 1.0, \"text\": \"FIZZO\"}, {\"at\": 1.0, \"text\": \"Lime, louder.\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}]}"
+   },
+   {
+    "tool": "page_write",
+    "path": "fizzo-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>FIZZO</h1><p>Lime, louder.</p></div></body></html>"
+   },
+   {
+    "thought": "Only the ending changes. ",
+    "concept": "Only the ending changes.",
+    "reply": "Only the ending changes: the new line \"Lime, louder.\"; both shots stay.",
+    "steps": [
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "fizzo-ending",
+      "uses": [
+       {
+        "item": "@shot2",
+        "asset": 0,
+        "slot": "plate.mp4"
+       }
+      ]
+     },
+     {
+      "tool": "assemble",
+      "name": "FIZZO ad",
+      "orientation": "portrait",
+      "after": 1,
+      "uses": [
+       {
+        "item": "@shot1",
+        "asset": 0,
+        "slot": "clip"
+       },
+       {
+        "item": "@shot2",
+        "asset": 0,
+        "slot": "clip"
+       },
+       {
+        "item": -1,
+        "asset": 0,
+        "slot": "end"
+       }
+      ],
+      "scenes": []
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "kinds": [
+    "video",
+    "video"
+   ],
+   "names": [
+    "Ending",
+    "FIZZO ad"
+   ],
+   "ending": "HyperFrames project"
+  }
+ },
+ {
+  "id": "en-motion-change-colour",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ending",
+   "change"
+  ],
+  "setup": {
+   "items": [
+    {
+     "ref": "shot1",
+     "kind": "video",
+     "name": "Pour",
+     "video": true,
+     "seconds": 4
+    }
+   ]
+  },
+  "about": "Task 62: a new brand colour: the ending keeps its motion and timing (the spec's moments unchanged)",
+  "ask": {
+   "instruction": "make the brand colour deep blue instead of green",
+   "project": true,
+   "run": "fizzo3"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/fizzo-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"\", \"ground\": \"deep blue, from the new brand colour\", \"words\": [{\"at\": 1.0, \"text\": \"FIZZO\"}, {\"at\": 1.0, \"text\": \"Lime, loud.\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}]}"
+   },
+   {
+    "tool": "page_write",
+    "path": "fizzo-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>FIZZO</h1><p>Lime, loud.</p></div></body></html>"
+   },
+   {
+    "thought": "The same ending, the same moves and timing, in deep blue. ",
+    "concept": "The same ending, the same moves and timing, in deep blue.",
+    "reply": "The same ending, the same moves and timing, in deep blue.",
+    "steps": [
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "fizzo-ending",
+      "uses": [
+       {
+        "item": "@shot1",
+        "asset": 0,
+        "slot": "plate.mp4"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "steps": 1,
+   "names": [
+    "Ending"
+   ],
+   "saved": [
+    "/motion/spec/fizzo-ending"
+   ]
+  }
+ },
+ {
+  "id": "en-motion-ending-again",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ending",
+   "change"
+  ],
+  "setup": {
+   "items": [
+    {
+     "ref": "shot1",
+     "kind": "video",
+     "name": "Silk",
+     "video": true,
+     "seconds": 4
+    },
+    {
+     "ref": "shot2",
+     "kind": "video",
+     "name": "Bottle",
+     "video": true,
+     "seconds": 4
+    }
+   ]
+  },
+  "about": "Task 62: make the ending again: the approved shots stay; only the ending changes",
+  "ask": {
+   "instruction": "make the ending again, I don't like it",
+   "project": true,
+   "run": "noir2"
+  },
+  "recorded": [
+   {
+    "tool": "page_write",
+    "path": "noir-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>NOIR</h1><p>Eau de parfum</p></div></body></html>"
+   },
+   {
+    "thought": "A new ending; your two shots stay as approved. ",
+    "concept": "A new ending; your two shots stay as approved.",
+    "reply": "A new ending; your two shots stay as approved.",
+    "steps": [
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "noir-ending",
+      "uses": [
+       {
+        "item": "@shot2",
+        "asset": 0,
+        "slot": "plate.mp4"
+       }
+      ]
+     },
+     {
+      "tool": "assemble",
+      "name": "NOIR ad",
+      "orientation": "portrait",
+      "after": 1,
+      "uses": [
+       {
+        "item": "@shot1",
+        "asset": 0,
+        "slot": "clip"
+       },
+       {
+        "item": "@shot2",
+        "asset": 0,
+        "slot": "clip"
+       },
+       {
+        "item": -1,
+        "asset": 0,
+        "slot": "end"
+       }
+      ],
+      "scenes": []
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "kinds": [
+    "video",
+    "video"
+   ],
+   "not_in_steps": [
+    "Silk",
+    "Bottle"
+   ],
+   "ending": "HyperFrames project"
+  }
+ },
+ {
+  "id": "en-motion-go-on",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ad",
+   "continue"
+  ],
+  "about": "Task 62: go on with an ad project: /ad/stage and /motion/spec read, nothing asked twice",
+  "ask": {
+   "instruction": "/ad-film go on",
+   "project": true,
+   "run": "goon"
+  },
+  "recorded": [
+   {
+    "tool": "state_read",
+    "path": "/ad/stage"
+   },
+   {
+    "tool": "state_read",
+    "path": "/motion/spec"
+   },
+   {
+    "tool": "state_write",
+    "path": "/ad/stage",
+    "value": "{\"stage\": 8, \"next\": \"the ending\"}"
+   },
+   {
+    "thought": "Going on from where the ad stopped. ",
+    "concept": "Going on from where the ad stopped.",
+    "reply": "Going on from where the ad stopped: the ending is next.",
+    "steps": []
+   }
+  ],
+  "expect": {
+   "question": false,
+   "questions": 0,
+   "told": [
+    "Result of state_read"
+   ]
+  }
+ },
+ {
+  "id": "hi-motion-end-card-line",
+  "lang": "hi",
+  "tags": [
+   "motion",
+   "ending",
+   "hindi"
+  ],
+  "about": "Task 62: a Hindi line on the end card: the indian-languages rules hold (word by word, never letter by letter)",
+  "ask": {
+   "instruction": "/ad-film end card par likho: \"हर घूंट में ताज़गी\"",
+   "project": true,
+   "run": "hindi"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/chai-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"\", \"ground\": \"the last shot as the plate\", \"words\": [{\"at\": 1.0, \"text\": \"CHAI CO\"}, {\"at\": 1.0, \"text\": \"हर घूंट में ताज़गी\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}], \"brand_in\": \"the line comes in word by word\"}"
+   },
+   {
+    "tool": "page_write",
+    "path": "chai-ending/index.html",
+    "value": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-width=\"1080\" data-height=\"1920\" data-duration=\"3\" data-start=\"0\"><video src=\"plate.mp4\" muted></video><h1>CHAI CO</h1><p>हर घूंट में ताज़गी</p></div></body></html>"
+   },
+   {
+    "tool": "state_write",
+    "path": "/concept",
+    "value": "\"आख़िरी कार्ड पर लाइन शब्द-दर-शब्द आएगी.\""
+   },
+   {
+    "thought": "आख़िरी कार्ड पर लाइन शब्द-दर-शब्द आएगी. ",
+    "concept": "आख़िरी कार्ड पर लाइन शब्द-दर-शब्द आएगी.",
+    "reply": "आख़िरी कार्ड पर लाइन शब्द-दर-शब्द आएगी: \"हर घूंट में ताज़गी\".",
+    "steps": [
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Chai",
+      "prompt": "Steam rises from a glass of chai at a roadside stall at dawn.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "generate",
+      "workflow": "video/@seedance_2_5",
+      "name": "Sip",
+      "prompt": "A hand lifts the glass of chai; steam curls in the first light.",
+      "orientation": "portrait",
+      "resolution": 720,
+      "duration": 4,
+      "clips": 1,
+      "start_from": 0,
+      "after": 0,
+      "uses": []
+     },
+     {
+      "tool": "page",
+      "name": "Ending",
+      "prompt": "chai-ending",
+      "uses": [
+       {
+        "item": -1,
+        "asset": 0,
+        "slot": "plate.mp4"
+       }
+      ]
+     },
+     {
+      "tool": "assemble",
+      "name": "Chai ad",
+      "orientation": "portrait",
+      "after": 2,
+      "uses": [
+       {
+        "item": -3,
+        "asset": 0,
+        "slot": "end"
+       }
+      ],
+      "scenes": []
+     }
+    ]
+   }
+  ],
+  "expect": {
+   "saved": [
+    "/motion/spec/chai-ending"
+   ],
+   "ending": "HyperFrames project",
+   "not_in_steps": [
+    "letter by letter"
+   ]
+  }
+ },
+ {
+  "id": "en-motion-final-ending",
+  "lang": "en",
+  "tags": [
+   "motion",
+   "ending",
+   "final"
+  ],
+  "about": "Task 62: a Final ending: the level line says stills at the moments, the review always on, at most two fix rounds",
+  "ask": {
+   "instruction": "/ad-film this is the final version: the ending for EMBER",
+   "project": true,
+   "run": "final"
+  },
+  "recorded": [
+   {
+    "tool": "state_write",
+    "path": "/motion/spec/ember-ending",
+    "value": "{\"purpose\": \"ending\", \"seconds\": 3, \"shape\": \"9:16\", \"motif\": \"\", \"ground\": \"the last shot as the plate\", \"words\": [{\"at\": 1.0, \"text\": \"EMBER\"}, {\"at\": 1.0, \"text\": \"Cold brew that wakes your afternoon.\"}], \"route\": \"HyperFrames project\", \"moments\": [{\"at\": 0.4, \"see\": \"the plate\"}, {\"at\": 1.5, \"see\": \"the mark lands\"}, {\"at\": 2.85, \"see\": \"the lockup\"}]}"
+   },
+   {
+    "thought": "The ending's plan is saved at Final. ",
+    "concept": "The ending's plan is saved at Final.",
+    "reply": "The ending's plan is saved at Final.",
+    "steps": []
+   }
+  ],
+  "expect": {
+   "told": [
+    "Motion at Final",
+    "at most two fix rounds"
+   ],
+   "saved": [
+    "/motion/spec/ember-ending"
+   ]
+  }
+ }
+]

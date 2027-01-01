@@ -201,10 +201,17 @@ async def update_copy(entry_id: int, request: Request, user: dict = Depends(curr
     module = await offload(_module_copy, state.db, user, entry_id)
     keeper = module["owner_id"]
     # {"confirm": true}: the person was told that Update replaces the changes made to the copy in this module
+    with as_everyone():
+        was = await offload(kit.entry, state.db, keeper, entry_id)
     done = await offload(project_assets.update_copy, state.db, state.assets_dir / str(keeper), keeper, entry_id,
                          body.get("confirm") is True)
     with as_everyone():
         row = await offload(kit.entry, state.db, keeper, done)
+    if was and row and was["filename"] != row["filename"]:   # Task 52B: results made before this say so (made_with.py)
+        from .. import made_with
+        await offload(made_with.mark_file, state.db, done)
+        with as_everyone():
+            row = await offload(kit.entry, state.db, keeper, done)
     return {"entry": kit_row(row)}
 
 
