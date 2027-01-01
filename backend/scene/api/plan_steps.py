@@ -9,6 +9,7 @@ import re
 from fastapi import HTTPException
 
 from .. import agent, camera, core, credits, kit, memory, phonetic, placement, project_assets, review, runs
+from .. import model_down   # Task 54: a model that cannot run now
 from .. import making as making_choice
 from ..comfy import workflows
 from ..db import offload
@@ -255,6 +256,10 @@ async def _plan_step(state, proposed, instruction, steps, made_by, schemas, name
         await step_card.greyed_menu(state, project, pinned, steps[-1])
     except Exception as error:
         print("The models of a step's menu could not be priced: {}".format(error))
+    try:   # Task 54: a model that cannot run now is said on the card, with the nearest usable one (never switched to)
+        await model_down.mark_step(state, project, pinned, steps[-1], getattr(shared, "user_id", None))
+    except Exception as error:
+        print("Whether a step's model can run now could not be read: {}".format(error))
     return None
 
 

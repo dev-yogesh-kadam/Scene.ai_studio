@@ -24,6 +24,7 @@ from fastapi import HTTPException
 
 from . import claude, core, edits, errors, exports, guardrails, health, langfuse_trace, layers, media, memory, moderation, motion, orgs, placement, premiere, sequence, sharing, traces
 from . import job_steps
+from . import model_down   # Task 54: a model that cannot run now, said on its jobs
 from .comfy import workflows
 from .agent import AgentError
 from .providers import base as provider_base, contract as provider_contract, elevenlabs, openrouter, openrouter_images, workflows as provider_workflows
@@ -194,15 +195,41 @@ def flagged(error):
     return any(words in said for words in FLAGGED)
 
 
-def made_how(sound_off, model):
-    """What a clip made past the content filter gave up, in words kept with it ("" for nothing)."""
+def made_how(sound_off, model, own=""):
+    """What a clip made past the content filter gave up, in words kept with it ("" for nothing). model: the stand-in's
+    name; own: the job's own model's name. Task 54: the result says "Made with X, because Y refused it" (the item's
+    details show it, and the agent reads it with the item)."""
     parts = []
+    if model:
+        parts.append("Made with {}, because {} refused it (its content filter flagged the clip)".format(model, own or "its own model"))
     if sound_off:
         parts.append("made without its sound after the content filter flagged it: lay its lines on as a voiceover "
                      "(and lip sync them if a face speaks)")
-    if model:
-        parts.append("made on {} after the content filter flagged it on its own model".format(model))
-    return "; ".join(parts)
+    text = "; ".join(parts)
+    return text[:1].upper() + text[1:]
+
+
+def stand_in_price(credits, wf, settings, other, seconds):
+    """What a job made on a stand-in model (`other`, its loaded workflow) costs: its own price for the same length and
+    the choices it will really get (as _inputs_for gives them: a choice it offers, else its own default). A stand-in is
+    never a paid model (_stand_in)."""
+    try:
+        asked = workflows.context(workflows.describe(wf), settings)
+    except Exception:
+        asked = {}
+    chosen = {}
+    for option in workflows.describe(other)["options"]:
+        ids = {c["id"] for c in option["choices"]}
+        chosen[option["id"]] = asked[option["id"]] if asked.get(option["id"]) in ids else option.get("default")
+    return credits.cost(other["id"], seconds, chosen or None)
+
+
+async def model_title(catalog, capability, model_id):
+    """A provider model's name as Studio shows it (its workflow's title), else its id."""
+    try:
+        return workflows.describe(await catalog.load(provider_workflows.workflow_id(capability, model_id)))["title"] or model_id
+    except Exception:
+        return model_id
 
 
 def filter_gave_up(name, rung, sound_off, model):
@@ -403,6 +430,8 @@ class JobManager:
                    position=self._place_of(row["id"], row["workflow"], waiting, busy))
         if row["status"] == "failed":   # why, in words its owner reads (the canvas shows a failed job)
             row["reason"] = errors.for_user(row["error"])
+        elif row["status"] in ("queued", "running") and model_down.reason_of(model_down.kept(), row["workflow"]):
+            row["down"] = model_down.job_note(row["workflow"], self._model_title(row["workflow"]))   # Task 54: said at once
         if row.get("provider") is not None:   # what the provider charged in dollars is for admins only
             row["provider"] = {k: v for k, v in note_of(row).items() if k not in ("cost_usd", "idempotency")}
         del row["hidden"], row["user_id"]
@@ -411,6 +440,10 @@ class JobManager:
 
     def snapshot(self, user_id):
         now = time.time()
+        try:
+            model_down.fresh(self.db, now)   # Task 54: which models cannot run now (kept 30 s), for _shown
+        except Exception as error:
+            print("Which models are down could not be read: {}".format(error))
         waiting, busy, _ = self._queue()
         jobs, shut = [], {}
         # The latest 40, and however many more are waiting, running or just finished: the canvas holds each one's place
@@ -426,6 +459,15 @@ class JobManager:
             if shown is not None:
                 jobs.append(shown)
         return jobs
+
+    def _model_title(self, workflow):
+        """A model's name for a job's words: the provider's name of it, else its id in words."""
+        model_id = provider_workflows.model_id_of(workflow)
+        router = getattr(self, "router", None)
+        try:
+            return router.name_of(model_id) if router is not None and model_id else ""
+        except Exception:
+            return ""
 
     def one(self, user_id, job_id):
         """Task 47: one job of the user's as the snapshot gives it (the live message's `job`), or {"id", "gone": True}
@@ -468,7 +510,8 @@ class JobManager:
         return seen[project_id]
 
     def add(self, user_id, name, workflow_id, settings, summary, est_seconds, cost=0, project_id=None, seconds=None,
-            during_maintenance=False, payer=None, note="", cap=True, priority=0, submission="", submission_hash=""):
+            during_maintenance=False, payer=None, note="", cap=True, priority=0, submission="", submission_hash="",
+            made_on=None):
         """Queue a job and, when it costs something, charge it in the same transaction (Credits.charge, the one path):
         the job and its charge are written together or not at all. `payer` (credits.Payer): who pays, decided by the
         project; a job with a price and no payer is refused (nothing is charged to a person). `cap`: the person's limits
@@ -481,6 +524,13 @@ class JobManager:
         inside this transaction, so its charge goes with it): Repeated, with the first one's id. `submission_hash`: a hash
         of what that press sent (studio.promise_digest), kept with it."""
         from .credits import _payer_needed
+        # Task 54: a stand-in is never taken from settings that came from outside (a page, a plan, a retry, a retake):
+        # only POST /api/jobs/{id}/stand-in sets it, through `made_on` {"model", "workflow"}, after its own checks
+        if isinstance(settings, dict):
+            settings.pop("stand_in", None)
+            settings.pop("made_on", None)
+            if made_on:
+                settings["stand_in"], settings["made_on"] = made_on["model"], made_on["workflow"]
         if cost and cost > 0:
             _payer_needed(payer)   # before anything: no organization, no paid work (sharing.OLDER)
         closed = health.maintenance(self.db)
@@ -494,6 +544,8 @@ class JobManager:
         if refused:
             raise HTTPException(409, refused)
         refused = self.model_problem(workflow_id, project_id, payer)   # the organization's models (Task 31)
+        if not refused and made_on:   # and the stand-in's (Task 54)
+            refused = self.model_problem(made_on["workflow"], project_id, payer)
         if refused:
             raise HTTPException(409, refused)
         if moderation.refusal(self.db, user_id, settings):   # a prompt with words the studio does not make
@@ -1498,6 +1550,12 @@ class JobManager:
         A clip the provider's content filter flags goes up the ladder (FILTER_LADDER): the same twice more (it often
         passes), then without its sound, then on a stand-in model (FILTER_STAND_IN); after that it fails and says so."""
         plain, rung, sound_off, model, speakers_off = False, 0, False, None, False
+        # Task 54: a job the user asked to make on the content filter's stand-in (its failed job's card) is made on it
+        # from the first try; a stand-in is never taken without that click
+        asked_on = (settings or {}).get("stand_in") if isinstance(settings, dict) else None
+        if asked_on:
+            await self._check_stand_in(job, wf, asked_on)   # checked again now: still offered, free, allowed here
+            model = asked_on
         while True:
             try:
                 found = await self._provider_clip_once(job, live, wf, settings, clip, plain=plain, rung=rung,
@@ -1529,14 +1587,23 @@ class JobManager:
                 step = await self._next_rung(job, wf, rung, sound_off, model, settings)
                 if step is None:
                     raise provider_base.RequestProblem(filter_gave_up(job.get("name"), rung, sound_off, model)) from error
-                rung, sound_off, model, said = step
+                rung, sound_off, model_next, said = step
+                if said is None:   # Task 54: a stand-in is only offered (the job stops; the user may click it)
+                    offer = await self._offer_stand_in(job, wf, settings, model_next)
+                    raise provider_base.RequestProblem(filter_gave_up(job.get("name"), rung, sound_off, model) + (
+                        " Or make it with {} instead: it is offered under this job, nothing is made until you click "
+                        "it.".format(offer["title"]) if offer else "")) from error
+                model = model_next
                 print("Job {}{}: flagged by the content filter; {}.".format(job["id"], " clip {}".format(clip) if clip else "", said))
                 live["node"] = "Flagged by the content filter: {}".format(said)
                 self.notify(job["user_id"], progress=job["id"])
                 rec.again("Flagged by the content filter: {}.".format(said))
                 continue
             if sound_off or model:   # what was given up to get it made, kept with it for the agent and the user
-                found[1]["content_filter"] = made_how(sound_off, model)
+                provider = wf["profile"]["provider"]
+                found[1]["content_filter"] = made_how(
+                    sound_off, model and await model_title(self.catalog, provider.get("capability"), model),
+                    model and await model_title(self.catalog, provider.get("capability"), provider["model"]))
             if speakers_off:
                 found[1]["speakers_off"] = SPEAKERS_OFF
             return found
@@ -1558,9 +1625,11 @@ class JobManager:
                     return rung, True, model, "trying again without sound (the lines can be laid on as a voiceover)"
                 continue
             if what == "stand_in":
+                if model:   # already made on a stand-in the user chose: no other is offered
+                    continue
                 stand_in = await self._stand_in(provider["model"], provider.get("capability"))
-                if stand_in:
-                    return rung, sound_off, stand_in, "trying on {} instead".format(stand_in)
+                if stand_in:   # Task 54 (the user's answer: ask first): offered, never switched to here
+                    return rung, sound_off, stand_in, None
                 continue
 
     async def _inputs_for(self, model_id, capability, inputs):
@@ -1585,6 +1654,42 @@ class JobManager:
                 value = value[:most]
             kept[name] = value
         return kept
+
+    async def _check_stand_in(self, job, wf, model_id):
+        """A job made on a stand-in (the user's click) runs on it only while it is still this model's stand-in
+        (FILTER_STAND_IN), a free model, offered now and allowed in the job's organization; else it fails cleanly
+        (its credits come back), never on a model no check let through."""
+        provider = wf["profile"]["provider"]
+        other = provider_workflows.workflow_id(provider.get("capability"), model_id) if isinstance(model_id, str) else None
+        found = None
+        if other and model_id in FILTER_STAND_IN.get(provider["model"], ()) and model_id not in openrouter.MODELS:
+            try:
+                found = await self.catalog.load(other)
+            except Exception:
+                found = None
+        paid = bool(((((found or {}).get("profile") or {}).get("provider") or {}).get("limits") or {}).get("paid")) if found else True
+        refused = await offload(self.model_problem, other, job.get("project_id")) if found and not paid else "refused"
+        if not found or paid or refused:
+            raise provider_base.RequestProblem("{} can no longer be made in this model's place, so nothing was made. Make it "
+                                               "again on its own model, or change what happens in it.".format(
+                                                   model_id if isinstance(model_id, str) else "That model"))
+
+    async def _offer_stand_in(self, job, wf, settings, model_id):
+        """Keep the stand-in offer with the failed job (its provider note's "stand_in"): {"model", "workflow", "title",
+        "refused", "credits"} priced at the stand-in's own price (stand_in_price). Nothing runs or is charged here."""
+        provider = wf["profile"]["provider"]
+        wid = provider_workflows.workflow_id(provider.get("capability"), model_id)
+        offer = {"model": model_id, "workflow": wid,
+                 "title": await model_title(self.catalog, provider.get("capability"), model_id),
+                 "refused": await model_title(self.catalog, provider.get("capability"), provider["model"]),
+                 "credits": await offload(stand_in_price, self.credits, wf, settings, await self.catalog.load(wid),
+                                          job.get("seconds_requested"))}
+        try:
+            await self.db.arun("UPDATE jobs SET provider = COALESCE(provider, '{}'::jsonb) || ?::jsonb WHERE id = ?",
+                               (json.dumps({"stand_in": offer}), job["id"]))
+        except Exception as problem:   # a stand-in queue of the tests has no jobs table: the offer is only said
+            print("Job {}: the stand-in offer could not be kept ({}).".format(job["id"], problem))
+        return offer
 
     async def _stand_in(self, model_id, capability):
         """The first of FILTER_STAND_IN's models for this one that a key offers now, or None."""

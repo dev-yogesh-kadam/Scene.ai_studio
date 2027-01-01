@@ -465,12 +465,50 @@ export function Settings({ chat, run, step }: { chat: AgentChat; run: Run; step:
       <div className={s['agent-pills']} role="group" aria-label={`Settings of step ${index + 1}`}>
         {pills}
       </div>
+      {step.down && (
+        <Down step={step} film={run.steps.filter((x) => x.kind === 'video').length > 1} can={can} change={change} />
+      )}
       {notes.length > 0 && (
         <div className={s['card-notes']}>
           {notes.map((note) => (
             <p key={note}>{note}</p>
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Task 54: the step's model cannot run now. Two ways on: wait for it (Approve as it is), or make it with the nearest
+ *  usable model, on a click only (the picture would look different). In a film, shots of two models may not match. */
+export function Down({
+  step,
+  film,
+  can,
+  change,
+}: {
+  step: Step;
+  film: boolean;
+  can: boolean;
+  change: (key: CardKey, value: string) => void;
+}) {
+  const down = step.down!;
+  const near = down.nearest;
+  return (
+    <div className={s['card-notes']} role="status" data-testid="model-down">
+      <p>
+        <b>{down.said}</b>{' '}
+        {near
+          ? `Wait for it, or make it with ${near.title} (${shownCredits(near.credits)} credits${near.time ? `, ${near.time}` : ''}).`
+          : 'Wait for it: no other model here can make this step as it is.'}
+        {near && film ? ' Shots made with two models may not match.' : ''}
+      </p>
+      {near && can && (
+        <p>
+          <button type="button" className="btn small" onClick={() => change('workflow', near.id)}>
+            Make it with {near.title}
+          </button>
+        </p>
       )}
     </div>
   );

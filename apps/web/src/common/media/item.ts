@@ -201,6 +201,8 @@ export function detailsOf(item: Item, { owner = false, madeBy = '' } = {}): [str
     !owner && !!madeBy && ['Made by', madeBy], // a name, in a project with more than one person; never an email
     ['Type', item.kind ? title(item.kind) : ''],
     upload ? ['Source', 'Uploaded'] : ['Model', modelOf(item)],
+    // Task 54: made past a content filter, on a stand-in model or without its sound ("Made with X, because Y refused it")
+    ['Content filter', typeof c.content_filter === 'string' ? c.content_filter : null],
     ['Resolution', size.join(' · ')],
     [
       'Length',

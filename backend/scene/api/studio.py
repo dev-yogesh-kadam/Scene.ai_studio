@@ -928,14 +928,97 @@ async def retry_job(job_id: str, request: Request, body: dict | None = Body(None
         return again
     project_id = await offload(orgs.place_of_work, state.db, user, job["project_id"])
     cost = job["cost"] or 0
+    old = json.loads(job["settings"]) if isinstance(job["settings"], str) else dict(job["settings"] or {})
+    if old.get("stand_in") or old.get("made_on"):   # Task 54: made on a stand-in: run again on its own model, at its price
+        old.pop("stand_in", None)
+        old.pop("made_on", None)
+        try:
+            own_wf = await state.catalog.load(job["workflow"])
+        except Exception:
+            raise HTTPException(409, "This job's model can't be used now.")
+        cost = (await price(state, own_wf, dict(old), user["id"]))["credits"]
     check_shown(cost, shown)
     payer = await offload(state.credits.payer_for, user, project_id)   # the project's organization pays, as for any job
     await offload(state.credits.check, payer, cost)
     from ..jobs import Repeated
     try:
-        new_id = await offload(state.jobs.add, user["id"], job["name"], job["workflow"], dict(json.loads(job["settings"]), project_id=project_id),
+        new_id = await offload(state.jobs.add, user["id"], job["name"], job["workflow"], dict(old, project_id=project_id),
                                 job["summary"], job["est_seconds"], cost, project_id, job["seconds_requested"], payer=payer, note="Run again",
                                 submission=submission, submission_hash=digest)
     except Repeated:
         return await repeated_answer(state, user, submission, {job["workflow"]}, None, digest)
+    return {"id": new_id, "credits": cost}
+
+
+@router.post("/jobs/{job_id}/stand-in", dependencies=[limited("jobs", 30, 60)])
+async def make_on_stand_in(job_id: str, request: Request, body: dict | None = Body(None), user: dict = Depends(current_user)):
+    """Task 54 (the user's answer: ask first): a failed job whose model's content filter refused it, offered a stand-in
+    model (its provider note's "stand_in", jobs._offer_stand_in), is made again on that model only on this click: a NEW
+    job, priced at the stand-in's own price now for the inputs it will get (never more than the card showed,
+    {"max_credits"}), charged once like any job, its result saying "Made with X, because Y refused it". The stand-in
+    must still be one (FILTER_STAND_IN), never a paid model, switched on and allowed in the project's organization. The
+    offer is taken once (a conditional update): one job and one charge, however often it is sent. The only place a
+    job's stand-in is set (jobs.add's made_on). Returns {"id", "credits"}."""
+    from ..jobs import FILTER_STAND_IN, Repeated, note_of, stand_in_price
+    from .. import model_rules
+    state = request.app.state
+    body = dict(body or {})
+    shown, submission = take_promise(body)
+    digest = promise_digest({"stand_in": job_id, **body}) if submission else ""
+    job = await state.db.aone("SELECT * FROM jobs WHERE id = ? AND user_id = ?", (job_id, user["id"]))
+    if job is None or await offload(_lost_job, state.db, user, job):
+        raise HTTPException(404, "No such job.")
+    note = note_of(job)
+    offer = note.get("stand_in")
+    if job["status"] != "failed" or not isinstance(offer, dict) or not isinstance(offer.get("model"), str):
+        raise HTTPException(400, "This job has no other model offered.")
+    if not job["project_id"]:
+        raise HTTPException(409, sharing.NO_PROJECT)
+    name = str(offer.get("title") or offer["model"])[:80]
+    again = await repeated_answer(state, user, submission, {job["workflow"]}, job["project_id"], digest)
+    if again is not None:
+        return again
+    if note.get("stand_in_taken"):
+        raise HTTPException(409, "It was already made with {}.".format(name))
+    try:
+        wf = await state.catalog.load(job["workflow"])
+    except Exception:
+        raise HTTPException(409, "This job's model is no longer offered.")
+    own = ((wf.get("profile") or {}).get("provider") or {})
+    if offer["model"] not in FILTER_STAND_IN.get(own.get("model"), ()):
+        raise HTTPException(409, "{} is no longer offered in its place.".format(name))
+    other_id = provider_workflows.workflow_id(own.get("capability"), offer["model"])
+    try:
+        other = await state.catalog.load(other_id)
+    except Exception:
+        raise HTTPException(409, "{} can't be used now.".format(name))
+    if (((other.get("profile") or {}).get("provider") or {}).get("limits") or {}).get("paid"):
+        raise HTTPException(409, "A paid model is never offered in another's place.")
+    model_refusal(state, await offload(model_rules.org_of_project, state.db, job["project_id"]), other)
+    if not await offload(state.credits.enabled, other["id"], user):
+        raise HTTPException(400, "{} is switched off for now.".format(name))
+    project_id = await offload(orgs.place_of_work, state.db, user, job["project_id"])
+    settings = dict(json.loads(job["settings"]) if isinstance(job["settings"], str) else job["settings"], project_id=project_id)
+    cost = await offload(stand_in_price, state.credits, wf, settings, other, job["seconds_requested"])
+    check_shown(cost, shown)
+    payer = await offload(state.credits.payer_for, user, project_id)
+    await offload(state.credits.check, payer, cost)
+    with as_everyone():   # taken once: a second press (or a page that sent it twice) finds it taken
+        taken = await state.db.aone(
+            "UPDATE jobs SET provider = provider || '{\"stand_in_taken\": true}'::jsonb WHERE id = ? "
+            "AND COALESCE(provider->>'stand_in_taken', '') <> 'true' RETURNING id", (job_id,))
+    if taken is None:
+        raise HTTPException(409, "It was already made with {}.".format(name))
+    try:
+        new_id = await offload(state.jobs.add, user["id"], job["name"], job["workflow"], settings, job["summary"],
+                               job["est_seconds"], cost, project_id, job["seconds_requested"], payer=payer,
+                               note="Made with {} (the content filter refused it on {})".format(name, offer.get("refused")),
+                               submission=submission, submission_hash=digest,
+                               made_on={"model": offer["model"], "workflow": other["id"]})
+    except Repeated:   # this press made its job already: the offer stays taken
+        return await repeated_answer(state, user, submission, {job["workflow"]}, None, digest)
+    except BaseException:
+        with as_everyone():   # nothing was made: the offer stays open
+            await state.db.arun("UPDATE jobs SET provider = provider - 'stand_in_taken' WHERE id = ?", (job_id,))
+        raise
     return {"id": new_id, "credits": cost}

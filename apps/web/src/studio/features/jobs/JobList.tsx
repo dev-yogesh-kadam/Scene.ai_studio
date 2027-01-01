@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Job } from '@scene/shared/types/api';
 import { tell } from '../../../common/components/Dialog';
 import { cancelJob } from './cancel';
+import { StandInOffer } from './StandIn';
 import { creditsText, duration } from '../../../common/format';
 import { JOBS } from '../../live';
 import { classesOf } from '../../../common/cx';
@@ -60,6 +61,7 @@ export function JobList({ jobs, limit }: { jobs: Row[]; limit?: number }) {
             `Finished in ${duration((job.finished ?? 0) - (job.started ?? 0))}` +
             (job.cost ? ` · ${creditsText(job.cost)}` : '');
         }
+        if (active && job.down) detail = job.down; // Task 54: its model cannot run now, said at once
         const share = job.steps ? (Math.max(job.clip, 1) - 1 + job.step / job.steps) / Math.max(job.clips, 1) : 0;
         return (
           <div key={job.id} className={css('job')} role="listitem" aria-label={job.name}>
@@ -73,6 +75,7 @@ export function JobList({ jobs, limit }: { jobs: Row[]; limit?: number }) {
             <div className={css('sub')}>
               {[job.workflow.split('/')[1].replace(/_/g, ' '), job.summary].filter(Boolean).join(' · ')}
             </div>
+            <StandInOffer job={job} onMade={() => void client.invalidateQueries({ queryKey: JOBS })} />
             {job.status === 'running' && (
               <div className={css('bar' + (job.steps ? '' : ' busy'))}>
                 <div style={job.steps ? { width: `${Math.round(100 * share)}%` } : undefined} />

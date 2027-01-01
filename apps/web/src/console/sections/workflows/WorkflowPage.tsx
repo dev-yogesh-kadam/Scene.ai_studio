@@ -10,6 +10,7 @@ import { BackTo, Facts, Section, ago, number, span } from '../shared/ui';
 import { shownCredits } from '../../../common/format';
 import { ResolutionSwitches } from './ResolutionSwitches';
 import { AUDIENCE, succeeded, type Report, type Workflow } from './workflowData';
+import { ModelRecord } from './modelRecord';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../shared/Console.module.css';
@@ -38,6 +39,7 @@ function Model({ w, report }: { w: Workflow; report: Report }) {
   const [notice, setNotice] = useState({ text: '', ok: false });
   const [testing, setTesting] = useState(false);
   const [mark, setMark] = useState({ featured: !!w.featured, new: !!w.new });
+  const [days, setDays] = useState('30'); // Task 54: the record's period
   const fail = (e: Error) => setNotice({ text: e.message, ok: false });
   const marked = (next: { featured: boolean; new: boolean }) =>
     api<{ featured: boolean; new: boolean }>('/api/admin/workflows/marks', {
@@ -128,6 +130,7 @@ function Model({ w, report }: { w: Workflow; report: Report }) {
           </button>
           <p className={'notice' + (notice.text ? (notice.ok ? ' ok' : ' error') : '')}>{notice.text}</p>
         </Section>
+        <ModelRecord id={w.id} days={days} onDays={setDays} />
         <Section title="About it">
           <Facts
             pairs={[

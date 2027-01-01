@@ -51,10 +51,17 @@ export type ItemKind = Kind | 'text';
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 /** One job of GET /api/mobile/jobs (backend/scene/api/mobile.py, from JobManager.snapshot in jobs.py). */
+/** Task 54: the model offered after a content filter refused a job: made only on the user's click, at its own price. */
+export type StandIn = { model: string; workflow: string; title: string; refused: string; credits: number | null };
+
 export type Job = {
   id: string;
   name: string;
   workflow: string;
+  /** Task 54: its model cannot run now, said at once (never moved to another model by itself). */
+  down?: string;
+  /** What ran it; Task 54: "stand_in", another model offered after a content filter refused it (made only on a click). */
+  provider?: { stand_in?: StandIn; stand_in_taken?: boolean } & Record<string, unknown>;
   kind: Kind | string;
   status: JobStatus;
   created: number;

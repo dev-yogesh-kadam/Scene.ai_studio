@@ -12,6 +12,7 @@ import type { AgentChat } from './chat';
 import { retake } from './checks';
 import { startChange } from './ChangeCard';
 import { SoundPlayer } from './SoundPlayer';
+import { StandInOffer } from '../jobs/StandIn';
 import { clock, takesOf, usedTake } from './shots';
 import type { Run, Step, Take } from './types';
 import s from './Results.module.css';
@@ -42,6 +43,12 @@ export function progressOf(chat: AgentChat, take: Take, step: Step): Progress {
   if (step.waiting)
     return { state: 'queued', text: step.after ? `Waits for step ${step.after.step + 1}` : 'Waits for the shots' };
   return { state: 'queued', text: 'Not started' };
+}
+
+/** Task 54: a failed step's job with another model offered after a content filter refused it (made only on a click). */
+function StandInFor({ chat, id }: { chat: AgentChat; id: string | null | undefined }) {
+  const job = chat.jobOf(id);
+  return job && !chat.readOnly ? <StandInOffer job={job} /> : null;
 }
 
 /** The shape a result will have, so its place does not jump when it arrives. */
@@ -77,6 +84,7 @@ export function ResultMedia({ chat, take, step }: { chat: AgentChat; take: Take;
         <div className={s['result-wait-inner']}>
           {p.state === 'running' && <Reel share={p.share ?? 0} count={18} />}
           <span>{p.text}</span>
+          {p.state === 'failed' && <StandInFor chat={chat} id={take.job} />}
         </div>
       </div>
     );

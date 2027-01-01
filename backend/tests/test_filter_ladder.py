@@ -60,13 +60,22 @@ def manager(outcomes, offered=(OTHER,)):
         return video_wf(model, STAND_IN)
     m._provider_clip_once = once
     m.catalog = SimpleNamespace(load=load)
+    m.credits = SimpleNamespace(cost=lambda workflow_id, seconds, chosen: 7)
+    m.kept = []   # Task 54: the stand-in offers written to the job
+
+    async def arun(sql, params):
+        m.kept.append(json.loads(params[0]))
+    m.db = SimpleNamespace(arun=arun)
     m._next_rung = lambda *a: JobManager._next_rung(m, *a)
     m._stand_in = lambda *a: JobManager._stand_in(m, *a)
+    m._offer_stand_in = lambda *a: JobManager._offer_stand_in(m, *a)
+    m._check_stand_in = lambda *a: JobManager._check_stand_in(m, *a)   # still offered, free, allowed (Task 54)
+    m.model_problem = lambda *a: None
     return m
 
 
-def run(m, sound="on"):
-    settings = {"values": {"2:value": "A fox talks to a rabbit"}, "options": {"sound": sound}}
+def run(m, sound="on", **extra):
+    settings = {"values": {"2:value": "A fox talks to a rabbit"}, "options": {"sound": sound}, **extra}
     return asyncio.run(JobManager._provider_clip(m, {"id": "j1", "user_id": 1, "name": "Clip 4 the finish"}, {}, video_wf(), settings))
 
 
@@ -76,11 +85,29 @@ def test_a_flagged_clip_is_tried_again_as_it_was_first():
     assert m.tries == [(0, False, None), (1, False, None)] and "content_filter" not in ctx
 
 
-def test_the_ladder_goes_same_same_then_without_sound_then_on_a_stand_in():
+def test_the_ladder_goes_same_same_then_without_sound_then_offers_a_stand_in_without_switching():
+    # Task 54, the user's answer: ask first. The stand-in is offered with the failed job, never tried by itself.
     m = manager(["flag", "flag", "flag", "flag", "ok"])
-    _, ctx = run(m)
-    assert m.tries == [(0, False, None), (1, False, None), (2, False, None), (3, True, None), (4, True, OTHER)]
-    assert "without its sound" in ctx["content_filter"] and OTHER in ctx["content_filter"]
+    with pytest.raises(provider_base.RequestProblem) as caught:
+        run(m)
+    assert m.tries == [(0, False, None), (1, False, None), (2, False, None), (3, True, None)]   # never on OTHER
+    assert "make it with {} instead".format(OTHER) in str(caught.value) and "until you click" in str(caught.value)
+    assert m.kept == [{"stand_in": {"model": OTHER, "workflow": "video/@" + OTHER, "title": OTHER, "refused": FIRST,
+                                    "credits": 7}}]
+
+
+def test_a_job_asked_on_the_stand_in_is_made_on_it_and_says_so():
+    m = manager(["ok"])
+    _, ctx = run(m, stand_in=OTHER)
+    assert m.tries == [(0, False, OTHER)]
+    assert ctx["content_filter"].startswith("Made with {}, because {} refused it".format(OTHER, FIRST))
+
+
+def test_a_job_on_the_stand_in_is_never_offered_another():
+    m = manager(["flag"] * 4)
+    with pytest.raises(provider_base.RequestProblem, match="on every try"):
+        run(m, stand_in=OTHER)
+    assert m.kept == [] and all(model == OTHER for _, _, model in m.tries)
 
 
 def test_made_without_sound_says_so_for_the_voiceover():
@@ -91,8 +118,9 @@ def test_made_without_sound_says_so_for_the_voiceover():
 
 def test_a_clip_without_sound_skips_that_rung():
     m = manager(["flag", "flag", "flag", "ok"])
-    run(m, sound="off")
-    assert m.tries[-1] == (4, False, OTHER)
+    with pytest.raises(provider_base.RequestProblem):
+        run(m, sound="off")
+    assert m.tries == [(0, False, None), (1, False, None), (2, False, None)] and m.kept[0]["stand_in"]["model"] == OTHER
 
 
 def test_after_the_last_rung_it_fails_saying_what_was_tried():
@@ -101,7 +129,7 @@ def test_after_the_last_rung_it_fails_saying_what_was_tried():
         run(m)
     said = str(caught.value)
     assert "flagged “Clip 4 the finish” on every try" in said and "3 tries as it was" in said
-    assert "one without sound" in said and OTHER in said and len(m.tries) == 5
+    assert "one without sound" in said and OTHER in said and len(m.tries) == 4
 
 
 def test_with_no_stand_in_offered_it_stops_after_the_sound_rung():

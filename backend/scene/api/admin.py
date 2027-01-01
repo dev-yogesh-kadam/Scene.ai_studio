@@ -1244,6 +1244,46 @@ async def workflow_report(request: Request, user: dict = Depends(admin_user)):
             "resolutions_off": switches}
 
 
+@router.get("/workflows/record")
+async def workflow_record(request: Request, days: int = 30, user: dict = Depends(admin_user)):
+    """Task 54: how each model has done in the last 7, 30 or 90 days (model_record.py): usual and slow time (by
+    resolution and length), the wait in the queue, finished against failed (the user's content and settings apart),
+    why it failed, how often its results were made again and Task 50's clear problems. With the Economics section
+    (admins, finance): its real cost to the studio against the credits charged, for a finished job. Each number with
+    the jobs it stands on; under 20, none. Kept 5 minutes."""
+    from .. import model_record
+    state = request.app.state
+    days = days if days in model_record.RANGES else 30
+    found = await offload(model_record.numbers, state.db, days)
+    models = {w: dict(item) for w, item in found["models"].items()}
+    if staff.sees(user["role"], "economics"):   # money is for the roles that read Economics, as today
+        money = model_record.recall(("cost", days))
+        if money is None:
+            money = model_record.remember(("cost", days), _record_costs(
+                await offload(_economics, state, days, {w["id"]: w for w in await state.catalog.listing()})))
+        for wid, cost in money.items():
+            models.setdefault(wid, {})["cost"] = cost
+    return {"days": days, "at": found["at"], "enough": model_record.ENOUGH, "models": models}
+
+
+def _record_costs(report):
+    """{workflow: {"jobs", "cost_inr", "charged_inr", "credits", "partial"}}: of _economics, for a finished job, what it
+    cost the studio (electricity, hardware, the provider) and what was charged; None under model_record.ENOUGH."""
+    from .. import model_record
+    found = {}
+    for row in report["workflows"]:
+        if row["id"] == AGENT:
+            continue
+        done = int(row.get("done") or 0)
+        costs = [row.get("electricity_inr"), row.get("hardware_inr"), row.get("provider_inr")]
+        enough = done >= model_record.ENOUGH
+        found[row["id"]] = {"jobs": done, "partial": any(c is None for c in costs),
+                            "cost_inr": round(sum(c or 0 for c in costs) / done, 2) if enough else None,
+                            "charged_inr": round(row["revenue_inr"] / done, 2) if enough else None,
+                            "credits": round(row["credits"] / done, 1) if enough else None}
+    return found
+
+
 @router.put("/workflows/audience")
 async def workflow_audience(body: dict, request: Request, user: dict = Depends(admin_user)):
     """Offer a workflow to everyone, to admins alone (to try it before users see it), or to nobody."""

@@ -95,6 +95,15 @@ def funded_orgs(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fresh_model_record():
+    """Task 54: what the model record and the down models keep for minutes is never carried from one test to the next."""
+    from scene import model_down, model_record
+    model_down.forget()
+    model_record.forget()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def fresh_claude():
     _claude_fresh()
     yield

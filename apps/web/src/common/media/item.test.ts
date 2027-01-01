@@ -5,6 +5,13 @@ import item913 from './item913.fixture.json';
 const base: Item = { id: 1, name: 'Fox', kind: 'video', workflow: 'video/minimax_h3', filename: 'fox.mp4', created: 0 };
 
 describe('the details the viewer shows', () => {
+  it('says a result made past a content filter on another model (Task 54)', () => {
+    const said = 'Made with Pika H3 Flex, because FastH3 refused it (its content filter flagged the clip)';
+    const rows = Object.fromEntries(detailsOf({ ...base, context: { content_filter: said } }));
+    expect(rows['Content filter']).toBe(said);
+    expect(Object.fromEntries(detailsOf(base))['Content filter']).toBeUndefined();
+  });
+
   it('says the shape beside the size, as people say it', () => {
     expect(ratioOf(720, 1280)).toBe('9:16');
     expect(ratioOf(1920, 1080)).toBe('16:9');

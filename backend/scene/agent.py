@@ -1933,6 +1933,8 @@ def offer(schema, attached=True):
     info = {"id": schema["id"], "title": schema["title"], "makes": schema["id"].split("/", 1)[0], "about": schema["description"][:200]}
     if schema.get("pick_when"):   # what its model is best at, to choose between workflows that make the same kind of thing
         info["pick_when"] = schema["pick_when"][:300]
+    if schema.get("here"):   # Task 54: how it has done here (model_record.agent_lines), worked out once a day
+        info["here"] = str(schema["here"])[:120]
     if "prompt" not in roles:
         info["prompt"] = "none: it works on the files it is given; leave the step's prompt empty"
     elif schema.get("prompt_optional"):
@@ -2373,6 +2375,8 @@ def workflow_line(offer):
     line = {"id": offer["id"], "title": offer["title"], "makes": offer["makes"], "about": offer["about"][:120]}
     if offer.get("pick_when"):
         line["pick_when"] = offer["pick_when"][:160]
+    if offer.get("here"):
+        line["here"] = offer["here"]
     if offer.get("default"):
         line["default"] = True
     return line
@@ -2542,15 +2546,22 @@ def workflows_part(offers, full):
     """The "workflows" part of the message: every model the agent may use (each its own workflow), those in `full` in
     full and the rest in one line each (workflow_info gives one of those in full)."""
     shown = {o["id"] for o in full}
+    here = HERE_NOTE if any(o.get("here") for o in offers) else ""
     if len(shown) == len(offers):
-        return "Workflows (the studio's models, each made by a provider):\n" + ("\n".join(json.dumps(o) for o in offers) or "(none)")
+        return "Workflows (the studio's models, each made by a provider):\n" + here + ("\n".join(json.dumps(o) for o in offers) or "(none)")
     return ("Workflows (the studio's models, each made by a provider; every one you may use: those of the kinds this "
             "message is about in full, the others in one line; before you plan a step with one of those, call "
-            "workflow_info with its id for its settings, references and prompt guide):\n"
+            "workflow_info with its id for its settings, references and prompt guide):\n" + here
             + ("\n".join(json.dumps(o if o["id"] in shown else workflow_line(o)) for o in offers) or "(none)"))
 
 
-INFO_LEFT_OUT = ("about", "pick_when")   # Task 39B: what workflow_info leaves out: for choosing a model, not for its prompts
+# Task 54: how "here" is used, said once in the message and only when a model has it (never in the fixed prompt)
+HERE_NOTE = ("(\"here\": how a model has done in this studio in 30 days. Use it only to choose between models that fit "
+             "equally and to say how long one takes; pick_when and the user's word come first. Never call a model bad to "
+             "the user because of it, and never bring up a paid model because of it.)\n")
+
+
+INFO_LEFT_OUT = ("about", "pick_when", "here")   # Task 39B: what workflow_info leaves out: for choosing a model, not for its prompts
 
 
 def workflow_info(offers, wanted, guides_given=()):

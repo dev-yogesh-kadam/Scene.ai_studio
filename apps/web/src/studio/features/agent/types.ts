@@ -97,6 +97,12 @@ export type Step = Take & {
   adjusted?: string[]; // what a change could not make as asked, and what it is instead (the server says it)
   adjusted_by?: Record<string, string>; // the same notes by setting (the server keeps those that still apply)
   silent_words?: boolean; // words to be spoken in a shot that makes no sound
+  /** Task 54: its model cannot run now: what to say, and the nearest usable model (made with it only on a click). */
+  down?: {
+    said: string;
+    reason?: string;
+    nearest?: { id: string; title: string; credits: number; time?: string; paid?: boolean } | null;
+  };
   hand?: Hand;
   cardError?: string | null; // why a change on the card was not made (never the step's own error: Approve stays Approve)
   cardNote?: string | null; // a setting chosen by hand that the new plan could not take, and why

@@ -13,6 +13,7 @@ import { shownCredits } from '../../../common/format';
 import { ResolutionSwitches } from './ResolutionSwitches';
 import { WorkflowPage } from './WorkflowPage';
 import { PILL, Tag, needsAttention, succeeded, type Report } from './workflowData';
+import { PERIODS, recordCells, useRecord } from './modelRecord';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
@@ -98,8 +99,9 @@ function ModelPage({ id }: { id: string }) {
 
 function ModelList() {
   const navigate = useNavigate();
-  const [s, set, search] = useAddressFilters('workflows', { show: '', type: '' });
+  const [s, set, search] = useAddressFilters('workflows', { show: '', type: '', days: '30' });
   const query = useSection('workflows', ['list'], () => api<Report>('/api/admin/workflows'));
+  const record = useRecord(s.days); // Task 54: usual time, finish rate and made again, for the period
   return (
     <Loaded query={query}>
       {(report) => {
@@ -147,8 +149,22 @@ function ModelList() {
                   {`${shown.length} shown`}
                 </span>
               </div>
+              <div className={css('toolbar')} aria-label="Period of the record">
+                <Segmented choices={PERIODS} current={s.days} onPick={(days) => set({ days })} />
+              </div>
               <Table
-                head={['Model', 'Type', 'Offered to', 'Price', 'Jobs', 'Succeeded', 'Last used']}
+                head={[
+                  'Model',
+                  'Type',
+                  'Offered to',
+                  'Price',
+                  'Jobs',
+                  'Succeeded',
+                  'Usual time',
+                  'Finish',
+                  'Made again',
+                  'Last used',
+                ]}
                 rows={shown.map((w) => [
                   <div key="t">
                     {w.title}
@@ -165,6 +181,7 @@ function ModelList() {
                   ),
                   number(w.jobs),
                   succeeded(w),
+                  ...recordCells(record.data?.models[w.id]),
                   w.last_used ? ago(w.last_used) : '',
                 ])}
                 onRow={(i) =>
@@ -173,8 +190,10 @@ function ModelList() {
                 empty="None."
               />
               <p className="muted small" style={{ marginTop: 10 }}>
-                Price: an image, or 5 seconds of video or sound. Select a model to open its page: who it is offered to,
-                its resolutions and a test run.
+                Price: an image, or 5 seconds of video or sound. Usual time, Finish and Made again: the jobs of the
+                period above (Finish leaves out failures that were the user&apos;s content or setting), each from 20
+                finished jobs. Select a model to open its page: who it is offered to, its resolutions, a test run and
+                its full record.
               </p>
             </div>
           </>

@@ -19,6 +19,7 @@ from .. import aftercare, agent, camera, canvas_marks, claude, claude_accounts, 
     pages, runs, placement, sessions, sharing, sight, skills, sound, traces, turns, user_skills, web
 from .. import brief, making   # Task 51: the project's brief and the module's own; Draft, Standard or Final
 from .. import shot_check   # Task 50: the review of a shot, against what it was made with
+from .. import model_down, model_record   # Task 54: how each model has done here; one that cannot run now
 from .. import change   # Task 52A: change one thing on a finished shot
 from .. import board_versions   # Task 40B: earlier versions of a canvas
 from .. import skill_stats   # Task 37E: which skill each turn used, for the console
@@ -1127,6 +1128,7 @@ async def agent_step(body: dict, request: Request, user: dict = Depends(current_
             shown[key] = settings[key]
     shown["adjusted"], shown["adjusted_by"] = list(adjusted.values()), adjusted
     await step_card.greyed_menu(state, project, pinned, shown)   # its prices when the model menu is opened (/step/menu)
+    await model_down.mark_step(state, project, pinned, shown, user["id"])   # Task 54: its model cannot run now: said
     return shown
 
 
@@ -1920,7 +1922,10 @@ async def _planned(request, user, body, instruction, project, payer):
     book_items, book_assets = memory.lookup(book)
     # A workflow that must be given reference files can run when something is attached or the book has a picture.
     can_fill = bool(selection) or any(entry["kind"] in ("image", "video") for entry in book)
-    offers = [o for o in (agent.offer(schema, can_fill) for schema in schemas.values()) if o]
+    # Task 54: how each model has done here ("Here: usually 80 s, 96 % finish"), worked out once a day
+    here = model_record.lines_for(await offload(model_record.agent_lines, state.db), set(schemas))
+    offers = [o for o in (agent.offer(dict(schema, here=here[wid]) if wid in here else schema, can_fill)
+                          for wid, schema in schemas.items()) if o]
     if not offers:
         raise HTTPException(400, "There is no model the agent can use yet.")
     hears = agent.takes_sound(offers)   # the workflows that work on a sound file (separate a voice, transcribe)
