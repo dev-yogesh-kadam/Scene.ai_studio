@@ -82,6 +82,15 @@ export type Job = {
   project_id: number | null;
   prompt: string;
   workflow_title: string;
+  /** Its settings as stored (the studio's list sends them). Task 63: a prompt typed in the direct generator keeps what
+   *  was typed (user_prompt) beside the final prompt Claude wrote (final_prompt), or the note that it went as typed. */
+  settings?: {
+    prompt?: string;
+    user_prompt?: string;
+    final_prompt?: string;
+    final_prompt_note?: string;
+    [key: string]: unknown;
+  };
   /** The library items it made, once done. */
   items: { id: number; kind: ItemKind }[];
 };

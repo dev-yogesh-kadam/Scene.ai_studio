@@ -204,6 +204,16 @@ function ApprovedAsk({ chat, run, step }: { chat: AgentChat; run: Run; step: Ste
   );
 }
 
+/** Task 63: MiniMax H3 (video/@h3_all_in_one) puts its realism trigger word in front of the prompt it is sent (node
+ *  519): the one word the card's final prompt does not show, so it says so. */
+export const TRIGGER_WORD_MODELS = ['video/@h3_all_in_one', 'video/h3_all_in_one'];
+export const addsTriggerWord = (step: Pick<Step, 'settings'>) =>
+  TRIGGER_WORD_MODELS.includes(String(step.settings?.workflow || ''));
+/** Task 63: with a reference picture, MiniMax H3's reference describer (H3ReferenceDirector, kept on by the user on
+ *  2 Jan 2027) also puts short lines in front of the prompt ("<Picture 1> is the location and background."). */
+export const addsReferenceLabels = (step: Pick<Step, 'settings' | 'uses'>) =>
+  addsTriggerWord(step) && (step.uses || []).some((u) => u.kind === 'image');
+
 /** Task 51B: a step's why as its closed line shows it: at most WHY_CLOSED characters, cut at a word; "" for none. */
 export const WHY_CLOSED = 90;
 export function whyShort(why: string | null | undefined) {
@@ -288,6 +298,12 @@ export function PlanStep({ chat, run, step }: { chat: AgentChat; run: Run; step:
             </div>
             {step.prompt && (
               <div className={cx(s['agent-prompt'], s.open)}>
+                {/* Task 63: the exact words the model receives; nothing changes them after this card */}
+                <div className={s['prompt-label']}>
+                  Final prompt
+                  {addsTriggerWord(step) && <span className={s['prompt-tag']}>+ realism trigger word</span>}
+                  {addsReferenceLabels(step) && <span className={s['prompt-tag']}>+ H3 adds reference labels</span>}
+                </div>
                 <PromptSections prompt={step.prompt} />
               </div>
             )}

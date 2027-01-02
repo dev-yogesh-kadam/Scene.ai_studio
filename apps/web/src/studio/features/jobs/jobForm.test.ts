@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  GENERATOR,
   existingRef,
   inUse,
   jobSettings,
@@ -8,6 +9,7 @@ import {
   offered,
   optionsShown,
   pickerEntries,
+  submitJob,
   warningsOf,
   type Workflow,
 } from './jobForm';
@@ -176,5 +178,56 @@ describe("the providers' models", () => {
   it('offer 5, 10 and 15 seconds and the length set now', () => {
     expect(lengthChoices(5)).toEqual([5, 10, 15]);
     expect(lengthChoices(7)).toEqual([5, 7, 10, 15]);
+  });
+});
+
+describe('Task 63: a job from the direct generator is marked', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const sent = async (...args: [] | [typeof GENERATOR]) => {
+    let body: FormData | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        body = init.body as FormData;
+        return new Response(JSON.stringify({ id: 'j', credits: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    await submitJob(newForm(wf, { prompt: 'a fox' }), {}, ...args);
+    return JSON.parse(String(body?.get('settings'))) as Record<string, unknown>;
+  };
+  it('says "generator" only when the generator sends it', async () => {
+    expect((await sent(GENERATOR)).source).toBe('generator');
+    expect((await sent()).source).toBeUndefined();
+  });
+});
+
+describe('Task 63: a re-run of a final prompt is not written again', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const sent = async (form: ReturnType<typeof newForm>) => {
+    let body: FormData | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        body = init.body as FormData;
+        return new Response(JSON.stringify({ id: 'j', credits: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    await submitJob(form, {}, GENERATOR);
+    return JSON.parse(String(body?.get('settings'))) as Record<string, unknown>;
+  };
+  it('sends the final prompt as itself only while it is unchanged', async () => {
+    const form = {
+      ...newForm(wf, { prompt: 'A fox, as the agent wrote it.' }),
+      finalPrompt: 'A fox, as the agent wrote it.',
+    };
+    expect((await sent(form)).final_prompt).toBe('A fox, as the agent wrote it.');
+    const changed = { ...form, values: { ...form.values, p: 'A fox, changed.' } };
+    expect((await sent(changed)).final_prompt).toBeUndefined();
   });
 });

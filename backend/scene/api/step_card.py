@@ -206,8 +206,12 @@ async def rebuilt(state, project, pinned, step, change):
         raise HTTPException(400, str(e))
     title, same, adjusted = schema["title"], schema["id"] == old_schema["id"], {}
     roles = {c["role"]: c for c in old_schema["controls"] if c["role"]}
+    # Task 63: a step whose @names were swapped on its card starts again from its prompt with them (plan_steps.named)
+    named = step.get("named_prompt") if isinstance(step.get("named_prompt"), str) and not isinstance(change.get("prompt"), str) else ""
     if isinstance(change.get("prompt"), str):
         prompt = change["prompt"]
+    elif named:
+        prompt = named
     else:   # a workflow with no prompt (a transcription, a voice separation) has none to keep
         prompt = (old.get("values") or {}).get(roles["prompt"]["id"], "") if "prompt" in roles else ""
     start, after = step.get("start"), step.get("after")
@@ -241,10 +245,13 @@ async def rebuilt(state, project, pinned, step, change):
     # The references the user gave stay in their slots, in their order (the prompt's @Image2 is still the second);
     # those of the cast are filled again below. A model without a slot for one is refused, never dropped in silence.
     slots = {r["id"] for r in schema["refs"]}
-    given = [u for u in step.get("uses") or [] if isinstance(u, dict) and not u.get("cast")]
+    given = [u for u in step.get("uses") or [] if isinstance(u, dict) and not u.get("cast") and not (named and u.get("named"))]
     uses = [u for u in given if u.get("slot") in slots]
-    if len(uses) < len(given):
-        raise HTTPException(400, lost_words(title, given, uses, [u for u in given if u not in uses]))
+    # an entry the studio placed for an @name (plan_steps.named) is not one the user gave: with no slot for it here, it
+    # goes (after an edit of the prompt there is no named_prompt to place it again from)
+    lost = [u for u in given if u not in uses and not u.get("named")]
+    if lost:
+        raise HTTPException(400, lost_words(title, given, uses, lost))
     if start:
         proposed["start_from"] = start.get("id")
     built = agent.settings_for(schema, proposed, {start.get("id")} if start else set(), project or None,

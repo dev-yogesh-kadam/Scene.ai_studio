@@ -43,7 +43,7 @@ from .film_ops import (  # noqa: F401 (the names are workspace's too: plans.py a
     assemble, export_timeline, motion_estimate, motion_render, motion_scenes, motion_templates)
 from .deps import COOKIE, allowed as within_limit, costly, current_user, limited, project_ref, refuse_over, user_for_token
 from .studio import fit_resolution, price, unreachable
-from . import step_card
+from . import plan_steps, step_card
 from .plan_steps import (  # noqa: F401 (Task 51: moved from here unchanged; the names are workspace's too: tests use them here)
     _orientation, _place, _plan_step, _referenced, _resolution_of, _shown_step, _start_items, planned_fields)
 
@@ -808,6 +808,9 @@ async def _retake(state, user, item, verdict, previous, history=None):
     settings = json.loads(item["settings"] or "{}")
     workflows.pin_options(schema, settings)   # a retake is made as its item was (Task 9: a default changed since is not taken)
     settings["values"] = dict(settings.get("values") or {}, **{roles["prompt"]["id"]: fix["prompt"]})
+    for said in ("source", "user_prompt", "final_prompt_note", "final_prompt_error"):   # Task 63: the agent wrote it, never Claude again
+        settings.pop(said, None)
+    settings["final_prompt"] = fix["prompt"]
     settings.update(workflow=schema["id"], seed_mode="random", parent=item["id"], project_id=item["project_id"],
                     name=(item["name"].removesuffix(" · retake") + " · retake")[:80])   # a retake of a retake is not named twice
     shot = settings.get("shot")
@@ -1110,6 +1113,9 @@ async def agent_step(body: dict, request: Request, user: dict = Depends(current_
     project = await offload(_project_id, request, user, old.get("project_id"), making=True)
     pinned = await offload(kit.always, state.db, user["id"], project or None)
     wf, schema, settings, uses, start, after, adjusted = await step_card.rebuilt(state, project, pinned, step, change)
+    # Task 63: its @names placed for this model, so the card shows the words the job sends
+    uses, named_prompt = await plan_steps.named(state, schema, settings, uses, {s["slot"] for s in (start, after) if s and s.get("slot")},
+                                                user["id"], project)
     if not await offload(state.credits.enabled, schema["id"], user):
         raise HTTPException(400, "This model is switched off for now.")
     from .studio import model_refusal
@@ -1127,6 +1133,8 @@ async def agent_step(body: dict, request: Request, user: dict = Depends(current_
         if key in settings:
             shown[key] = settings[key]
     shown["adjusted"], shown["adjusted_by"] = list(adjusted.values()), adjusted
+    if named_prompt:
+        shown["named_prompt"] = named_prompt
     await step_card.greyed_menu(state, project, pinned, shown)   # its prices when the model menu is opened (/step/menu)
     await model_down.mark_step(state, project, pinned, shown, user["id"])   # Task 54: its model cannot run now: said
     return shown

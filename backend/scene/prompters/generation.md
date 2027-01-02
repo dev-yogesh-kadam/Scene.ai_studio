@@ -1,6 +1,6 @@
 id: generation
 title: The other video and picture models (those without a guide of their own)
-workflows: ^(video|image)/@(?!minimax_h3|seedance_|wan_3_0)
+workflows: ^(video|image)/@(?!minimax_h3|seedance_|wan_3_0|image_t2i_flux3_klein$|image_minimax_h3_image_t2i$|image_t2i_krea2_turbo$|image_ideogram_4_6_)
 length: 50 to 180 words
 limit: 400
 ---

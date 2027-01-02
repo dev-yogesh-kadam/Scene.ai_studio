@@ -33,6 +33,12 @@ export type Item = {
   has_preview?: boolean;
   settings?: {
     prompt?: string;
+    /** Task 63: what the person typed in the direct generator, when Claude wrote the final prompt from it. */
+    user_prompt?: string;
+    /** Task 63: the exact words the model received (settings.prompt is the same words). */
+    final_prompt?: string;
+    /** Task 63: "Sent as typed: the final prompt could not be written." */
+    final_prompt_note?: string;
     values?: Record<string, unknown>;
     refs?: Record<string, { name?: string; comfy_name?: string }>;
     options?: Record<string, string>;
@@ -78,6 +84,28 @@ export function promptOf(item: Item) {
       .filter((v): v is string => typeof v === 'string')
       .sort((a, b) => b.length - a.length)[0] || ''
   );
+}
+
+/** One of the prompt sections a job or item shows (Task 63): "Prompt", what the person typed, when Claude wrote the final
+ *  prompt from it; "Final prompt", the exact words the model received, or the note that they went as typed. */
+export type PromptSection = { label: 'Prompt' | 'Final prompt'; text: string; note?: string };
+
+type PromptSettings = { prompt?: unknown; user_prompt?: unknown; final_prompt?: unknown; final_prompt_note?: unknown };
+
+/** The prompt sections of a job's or item's settings: a generator's job shows the person's prompt and, under it, the
+ *  final prompt (or the note that it went as typed); any other job (the agent's) only the final prompt. `sent`: the
+ *  words the job sent when the settings do not say (an older item: promptOf). [] when there are none. */
+export function promptSections(settings: PromptSettings | null | undefined, sent = ''): PromptSection[] {
+  const s = settings || {};
+  const said = (v: unknown) => (typeof v === 'string' ? v : '');
+  const final = said(s.final_prompt) || said(s.prompt) || sent;
+  const typed = said(s.user_prompt);
+  const note = said(s.final_prompt_note);
+  if (!typed) return final ? [{ label: 'Final prompt', text: final }] : [];
+  return [
+    { label: 'Prompt', text: typed },
+    note ? { label: 'Final prompt', text: '', note } : { label: 'Final prompt', text: final },
+  ];
 }
 
 /** The seed it was made with, for "Reuse seed" (only work made with a seed has one). */

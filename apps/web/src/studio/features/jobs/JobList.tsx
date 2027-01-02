@@ -8,6 +8,7 @@ import { StandInOffer } from './StandIn';
 import { creditsText, duration } from '../../../common/format';
 import { JOBS } from '../../live';
 import { classesOf } from '../../../common/cx';
+import { promptSections } from '../../../common/media/item';
 import css0 from '../../../common/components/Shared2.module.css';
 import css1 from '../../../common/components/Shared3.module.css';
 import css2 from '../../../console/sections/shared/Console.module.css';
@@ -75,6 +76,17 @@ export function JobList({ jobs, limit }: { jobs: Row[]; limit?: number }) {
             <div className={css('sub')}>
               {[job.workflow.split('/')[1].replace(/_/g, ' '), job.summary].filter(Boolean).join(' · ')}
             </div>
+            {/* Task 63: a prompt typed here, and under it the final prompt Claude wrote (or that it went as typed) */}
+            {job.settings?.user_prompt &&
+              promptSections(job.settings).map((p) => (
+                <div
+                  key={p.label}
+                  className={css('sub')}
+                  data-testid={'job-' + p.label.replace(' ', '-').toLowerCase()}
+                >
+                  <b>{p.label}</b> <span className={p.note ? 'muted' : undefined}>{p.note || p.text}</span>
+                </div>
+              ))}
             <StandInOffer job={job} onMade={() => void client.invalidateQueries({ queryKey: JOBS })} />
             {job.status === 'running' && (
               <div className={css('bar' + (job.steps ? '' : ' busy'))}>

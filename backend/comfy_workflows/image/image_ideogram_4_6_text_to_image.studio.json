@@ -1,6 +1,6 @@
 {
  "title": "Ideogram 4.6",
- "description": "Pictures with clean, accurate lettering: posters, covers, packaging, signs and logos. Your prompt is first rewritten into the detailed caption the model reads best.",
+ "description": "Pictures with clean, accurate lettering: posters, covers, packaging, signs and logos.",
  "pick_when": "A picture where text must be spelled right: a poster, a title card, a label, a sign or a logo.",
  "capability": "image",
  "license": "unverified",
@@ -9,13 +9,13 @@
  "outputs": ["18"],
  "labels": {
   "5:value": "Prompt: describe the picture, and put any words to show in quotes",
-  "7:seed": "Seed"
+  "11:noise_seed": "Seed"
  },
  "defaults": {
   "5:value": "",
   "16:aspect_ratio": "1:1 (Square)"
  },
- "hide": ["6", "15", "17", "52"],
+ "hide": ["15", "17"],
  "controls": [
   {
    "node": "16",
@@ -61,7 +61,7 @@
   "Put the exact words to show in quotes: a poster that says \"SUMMER SALE\".",
   "Say where the text goes and how it looks: big bold title at the top, small caption under the product.",
   "About 2 megapixels at every aspect ratio (1440x1440 square). No negative prompt.",
-  "About 20 s a picture on the studio's GPU at any number of steps (most of it is the prompt rewrite)."
+  "About 20 s a picture on the studio's GPU, timed when the workflow still rewrote the prompt itself: quicker now."
  ],
  "typical_seconds": 20
 }

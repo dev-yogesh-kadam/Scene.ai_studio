@@ -250,6 +250,24 @@
   padding-right: 56px;
   white-space: pre-wrap;
 }
+/* Task 63: "Final prompt" over the whole prompt, and MiniMax H3's note that a trigger word goes in front of it */
+.prompt-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 11px/14px var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.prompt-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--field);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
 .prompt-sections {
   display: grid;
   gap: 12px;
@@ -444,4 +462,7 @@ it lets go. Things that can be dragged lift while they are held; the springs tha
   border-radius: 999px;
   font-size: 11px;
   color: var(--muted);
+}
+.prompt-label + .prompt-sections {
+  padding-top: 4px;
 }

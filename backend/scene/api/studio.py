@@ -14,7 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from .. import payer as payer_lock
-from .. import approval, guardrails, orgs, sharing, health, kit, media, memory, placement, runs
+from .. import approval, final_prompt, guardrails, orgs, sharing, health, kit, media, memory, placement, runs
 from ..db import as_everyone, offload
 from ..catalog import KINDS
 from ..comfy import workflows
@@ -544,6 +544,19 @@ async def list_jobs(request: Request, user: dict = Depends(current_user)):
     return {"jobs": await offload(request.app.state.jobs.snapshot, user["id"])}
 
 
+def prompt_facts(wf, schema, settings, ctx):
+    """What the library's details panel shows later: the prompt and each named setting as it was used. A final prompt
+    given (a skip marker: Make again, a re-run of the same words) is always the words the job sends (Task 63)."""
+    roles = {c["role"]: c for c in schema["controls"] if c["role"]}
+    values = settings.get("values") or {}
+    if "prompt" in roles:
+        settings["prompt"] = str(values.get(roles["prompt"]["id"], roles["prompt"]["default"]) or "")
+        if "final_prompt" in settings:
+            settings["final_prompt"] = settings["prompt"]
+        needs_caption(wf, settings, roles["prompt"]["id"])
+    workflows.job_facts(schema, settings, ctx)   # details, the options that applied, the model's name
+
+
 def needs_caption(wf, settings, prompt_id):
     """Some image models only work well with a structured JSON caption (a presets file says so with "caption"). A
     prompt in plain words is turned into one by the agent's model, with the instructions the workflow carries, when
@@ -602,6 +615,8 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     # taken out here, never stored. A press sent again is answered with the job it made, before anything is stored.
     shown, submission = take_promise(settings)
     digest = promise_digest(settings, await _file_digests(form)) if submission else ""
+    for said in final_prompt.OWN:   # Task 63: written by final_prompt.final only, never taken from the caller
+        settings.pop(said, None)
     if submission:
         asked = str(settings.get("workflow", ""))
         try:
@@ -758,13 +773,7 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
         if problem:
             raise HTTPException(400, problem)
     ctx = dict(workflows.context(schema, settings), seed=ctx.get("seed"))
-    # What the library's details panel shows later: the prompt and each named setting as it was used.
-    roles = {c["role"]: c for c in schema["controls"] if c["role"]}
-    values = settings.get("values") or {}
-    if "prompt" in roles:
-        settings["prompt"] = str(values.get(roles["prompt"]["id"], roles["prompt"]["default"]) or "")
-        needs_caption(wf, settings, roles["prompt"]["id"])
-    workflows.job_facts(schema, settings, ctx)   # details, the options that applied, the model's name
+    prompt_facts(wf, schema, settings, ctx)
     quote = await price(state, wf, settings, user["id"])
     if limits.get("paid") and not quote["credits"] > 0:   # a paid model priced at 0: refused, never made for free
         raise HTTPException(400, payer_lock.NO_PRICE)
@@ -773,12 +782,29 @@ async def create_job(request: Request, user: dict = Depends(current_user)):
     # Who pays: the project's organization, for this person (never what the page says). Its limits and balance are an
     # early no here; the charge itself is made with the job, in one transaction (jobs.add).
     payer = await offload(state.credits.payer_for, user, project_id)
-    await offload(state.credits.check, payer, quote["credits"])
+    # Task 63: words typed in the direct generator go as the final prompt Claude writes for this model (final_prompt.py):
+    # asked only once everything else says yes, the payer having the job's price and the most the rewrite can cost.
+    rewrite = await final_prompt.most(state, wf, schema, settings, refs)
+    await offload(state.credits.check, payer, quote["credits"] + rewrite)
     run_of = settings.get("run_of") if isinstance(settings.get("run_of"), str) and runs.RUN.match(settings["run_of"]) else ""
     settings["run_of"] = run_of
     over = await offload(guardrails.run_problem, state.db, user["id"], run_of, quote["credits"])   # the most one run may use
     if over:
         raise HTTPException(429, over)
+    if final_prompt.control_of(wf, schema, settings):
+        typed = settings["values"][next(c["id"] for c in schema["controls"] if c["role"] == "prompt")]
+        await final_prompt.final(state, wf, schema, settings, refs, payer)   # charged at once: a call answered is never free
+        prompt_facts(wf, schema, settings, ctx)
+        again = await price(state, wf, settings, user["id"])   # a paid picture model is priced by its prompt's bytes too
+        if again["credits"] != quote["credits"]:
+            if again["credits"] > quote["credits"] and (shown is not None and again["credits"] > shown):
+                # the final prompt would cost more than the page showed: the words go as typed, at the price shown
+                settings["values"][next(c["id"] for c in schema["controls"] if c["role"] == "prompt")] = typed
+                final_prompt.typed_as_final(settings, typed)
+                prompt_facts(wf, schema, settings, ctx)
+            else:
+                quote = again
+                await offload(state.credits.check, payer, quote["credits"])
     for filename, data in to_keep:
         await keep_reference(state.storage, filename, data, db=state.db, user_id=user["id"])
     from ..jobs import Repeated

@@ -1,6 +1,6 @@
 {
   "title": "Krea 2 Turbo",
-  "description": "Krea 2 Turbo text-to-image (Krea 2 Community License). 8-step turbo with prompt enhancer.",
+  "description": "Krea 2 Turbo text-to-image (Krea 2 Community License). 8-step turbo.",
   "pick_when": "A fast photographic draft (about 25 s), or a picture that must take the look (colours, medium, mood) of a style picture. Near the bottom of the studio's test: not for finals.",
   "output_name": "9.filename_prefix",
   "labels": {
@@ -87,17 +87,11 @@
     "504",
     "505",
     "506",
-    "507",
-    "508",
-    "509",
-    "510",
-    "511",
-    "512",
-    "513"
+    "507"
   ],
   "pricing": {},
   "hints": [
-    "8-step turbo with prompt enhancer.",
+    "8-step turbo.",
     "Optional reference 1 is a style image: the picture takes its look (colours, medium, mood), not its content.",
     "Sizes: 1:1 1536x1536, 16:9 2752x1536, 9:16 1536x2752, 4:3 2048x1536 (rendered at the model's native size, then upscaled)."
   ]

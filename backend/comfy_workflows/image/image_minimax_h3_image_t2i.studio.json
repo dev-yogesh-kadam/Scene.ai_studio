@@ -14,7 +14,7 @@
   "23:24:value": "",
   "14:aspect_ratio": "1:1 (Square)"
  },
- "hide": ["23:17", "23:20", "23:7:steps", "23:7:cfg"],
+ "hide": ["23:7:steps", "23:7:cfg"],
  "controls": [
   {
    "node": "14",

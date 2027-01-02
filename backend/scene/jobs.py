@@ -1223,10 +1223,14 @@ class JobManager:
             turn = langfuse_trace.job_turn(job["settings"]) or {"run": "", "name": "Render"}
             options = job["settings"].get("options") if isinstance(job["settings"].get("options"), dict) else {}
             ended = time.time()
+            # Task 63: the words the person typed and the final prompt the job sent, when the words may go to Langfuse
+            kept = job["settings"]
+            said = {"user_prompt": kept.get("user_prompt"), "final_prompt": kept.get("final_prompt") or kept.get("prompt")}
+            said = said if self.langfuse.words() else {}
             self.langfuse.span(
                 "{} {}".format("edit" if edits.is_edit(job["workflow"]) else "render", job["workflow"]), job["started"], ended,
                 turn["run"], {"name": turn["name"], "tags": [job["kind"]],
-                              "metadata": {"project": job.get("project_id"), "quality": options.get("quality")}},
+                              "metadata": {"project": job.get("project_id"), "quality": options.get("quality"), **said}},
                 {"workflow": job["workflow"], "kind": job["kind"], "status": status, "server": job.get("server") or "",
                  "server_url": job.get("server_url") or "", "queue_seconds": round(job["started"] - job["created"], 1),
                  "render_seconds": round(ended - job["started"], 1), "credits": job["cost"] if status == "done" else 0,

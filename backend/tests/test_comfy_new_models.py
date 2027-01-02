@@ -29,7 +29,7 @@ NEW = {
 # What each model lets a user set: its controls (prompt, seed, aspect), options and reference files. Nothing else.
 EXPOSED = {
     "image_minimax_h3_image_t2i": ({"23:24:value", "23:7:seed", "14:aspect_ratio"}, {"size", "steps"}, set()),
-    "image_ideogram_4_6_text_to_image": ({"5:value", "7:seed", "16:aspect_ratio"}, {"steps"}, set()),
+    "image_ideogram_4_6_text_to_image": ({"5:value", "11:noise_seed", "16:aspect_ratio"}, {"steps"}, set()),
     "utility_relayvsr_video_upscale": (set(), {"scale"}, {"1:file"}),
 }
 
@@ -93,9 +93,9 @@ def test_ideogram_4_6_steps_seed_and_files_fixed():
     wf = built("image_ideogram_4_6_text_to_image")
     graph, _ = workflows.build_prompt(wf, {"values": {"5:value": 'a poster that says "HI"'}, "options": {"steps": "20"}})
     assert graph["15"]["inputs"]["steps"] == 20
-    assert graph["11"]["inputs"]["noise_seed"] == graph["7"]["inputs"]["seed"] != 42   # one random seed, never the saved one
+    assert graph["11"]["inputs"]["noise_seed"] != 42   # a random seed, never the saved one
     assert graph["1"]["inputs"]["unet_name"] == "ideogram_4.6_int8_convrot.safetensors"
-    assert graph["6"]["inputs"]["value"] is True   # its magic prompt stays on
+    assert graph["9"]["inputs"]["text"] == ["5", 0] and graph["5"]["inputs"]["value"] == 'a poster that says "HI"'   # Task 63: no magic prompt
     assert graph["16"]["inputs"]["aspect_ratio"] == "1:1 (Square)"
     with pytest.raises(workflows.WorkflowError):
         workflows.build_prompt(wf, {"values": {"5:value": "x"}, "options": {"steps": "50"}})   # only the safe choices

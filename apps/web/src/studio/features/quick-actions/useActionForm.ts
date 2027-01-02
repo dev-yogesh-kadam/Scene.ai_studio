@@ -15,6 +15,7 @@ import { JOBS } from '../../live';
 import { useUser } from '../../session';
 import {
   byRole,
+  GENERATOR,
   inUse,
   loadCatalog,
   noneLeft,
@@ -355,7 +356,11 @@ export function useActionForm({ project, startFrom }: { project: number | null; 
           const files: [string, File, string][] = [];
           for (const [id, r] of Object.entries(refs))
             if (r.file && inUseNow.has(id)) files.push(['ref:' + id, r.file, r.name]);
-          return api('/api/jobs', { method: 'POST', body: withPromise(settings(extra), fields, files) });
+          // typed in the direct generator: Claude writes its final prompt (Task 63)
+          return api('/api/jobs', {
+            method: 'POST',
+            body: withPromise({ ...settings(extra), source: GENERATOR }, fields, files),
+          });
         },
       });
       if (made) {

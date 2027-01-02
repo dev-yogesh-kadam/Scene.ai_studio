@@ -33,6 +33,7 @@ import {
   newForm,
   pickerEntries,
   submitJob,
+  GENERATOR,
   warningsOf,
   type Catalog,
   type JobForm,
@@ -72,8 +73,10 @@ type Saved = NonNullable<Item['settings']> & {
   clips?: number;
 };
 
-/** The form for `wf` with a library item's settings loaded (Re-run, Reuse seed). */
-function withSaved(form: JobForm, saved: Saved): JobForm {
+/** The form for `wf` with a library item's settings loaded (Re-run, Reuse seed). Task 63: the prompt box gets what the
+ *  person typed when Claude wrote the final prompt from it; else the final prompt, sent unchanged as itself
+ *  (form.finalPrompt), never written again. */
+export function withSaved(form: JobForm, saved: Saved): JobForm {
   const wf = form.wf;
   const next = { ...form, values: { ...form.values }, options: { ...form.options }, refs: { ...form.refs } };
   for (const c of wf.controls) if (saved.values && c.id in saved.values) next.values[c.id] = saved.values[c.id];
@@ -81,6 +84,9 @@ function withSaved(form: JobForm, saved: Saved): JobForm {
   const prompted = byRole(wf, 'prompt');
   if (prompted && saved.prompt && !(saved.values && prompted.id in saved.values))
     next.values[prompted.id] = saved.prompt;
+  if (prompted && typeof saved.user_prompt === 'string' && saved.user_prompt)
+    next.values[prompted.id] = saved.user_prompt;
+  else if (prompted && typeof next.values[prompted.id] === 'string') next.finalPrompt = String(next.values[prompted.id]);
   for (const o of wf.options) {
     const was = saved.options?.[o.id];
     if (was && o.choices.some((c) => c.id === was)) next.options[o.id] = was;
@@ -287,7 +293,7 @@ function CreateForm({ handoff, rerun }: { handoff: Handoff; rerun?: Item }) {
           if (problem) throw new Error(problem);
           return q ? q.credits : null;
         },
-        send: (extra) => submitJob(job, extra),
+        send: (extra) => submitJob(job, extra, GENERATOR),
       });
       if (made) {
         setKept((k) => k + 1); // kept once: the next one is not kept unless asked again

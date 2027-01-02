@@ -234,6 +234,9 @@ async def _plan_step(state, proposed, instruction, steps, made_by, schemas, name
     uses = uses + [dict(fill, cast=True) for fill in kit.fills(
         schema, pinned, {use["slot"] for use in uses}, {use["asset"] for use in uses if use.get("asset")}, left_out,
         {use["id"] for use in uses if use["id"]} | ({start} if start else set()))]
+    # Task 63: the @names swapped now, so the card shows the words the job sends (create_job finds none left)
+    uses, named_prompt = await named(state, schema, settings, uses, {first_frame} if (start or chained) and first_frame else set(),
+                                     getattr(shared, "user_id", None), project)
     steps.append(await _shown_step(state, schema, settings, menu or [], uses,
                                    {"id": start, "name": names.get(start) or kinds[start]["name"], "slot": first_frame} if start else None,
                                    {"step": earlier, "slot": first_frame} if chained else None, agent.why(proposed),
@@ -241,6 +244,8 @@ async def _plan_step(state, proposed, instruction, steps, made_by, schemas, name
     steps[-1]["camera"] = camera.clean(proposed)
     steps[-1]["proposal"] = original
     steps[-1]["place"] = place
+    if named_prompt:   # the prompt with its @names, which a change on the card places again (step_card.rebuilt)
+        steps[-1]["named_prompt"] = named_prompt
     if said_as:   # shown on the card: the words the video model is given to say, respelled
         steps[-1]["phonetic"] = said_as
     if stepped:
@@ -261,6 +266,36 @@ async def _plan_step(state, proposed, instruction, steps, made_by, schemas, name
     except Exception as error:
         print("Whether a step's model can run now could not be read: {}".format(error))
     return None
+
+
+TAG_NAME = re.compile(r"^(image|video|audio)\d+$", re.IGNORECASE)   # @Image1, @Video2: a reference tag, never an @name
+
+
+async def named(state, schema, settings, uses, framed, user_id, project):
+    """Task 63: @names of the module's NeuralCore in a step's prompt ("@Violet walks into @Bonfire Clearing"), swapped
+    where the card's prompt is made, as create_job swapped them once the card was approved: each entry goes into a free
+    reference slot that fits it (a use of the step, marked "named", so the job is given it), and its name becomes the
+    words the model ties to that slot (kit.mentions). The card then shows the words the job sends, and create_job finds
+    nothing left to swap. framed: the first-frame slot when the step starts on a picture. Returns (the uses, the prompt
+    as it was, with its @names), or (uses, "") when nothing was swapped: a step of no project, or none named."""
+    prompt_id = next((c["id"] for c in schema["controls"] if c["role"] == "prompt"), None)
+    text = settings.get("values", {}).get(prompt_id) if prompt_id else None
+    if not (isinstance(text, str) and "@" in text and project and user_id):
+        return uses, ""
+    try:
+        usable = workflows.refs_in_use(schema, settings)
+    except workflows.WorkflowError:
+        return uses, ""   # left to create_job, as before
+    # an entry named like a reference tag ("Image1") never takes the @Image1 of a prompt already swapped
+    entries = [e for e in await offload(kit.entries, state.db, user_id, project) if not TAG_NAME.match(str(e.get("name") or ""))]
+    said, placed = kit.mentions(schema, text, entries, {u["slot"] for u in uses} | set(framed), usable)
+    if said == text:
+        return uses, ""
+    settings["values"][prompt_id] = said
+    by_id, slots = {e["id"]: e for e in entries}, {r["id"]: r for r in schema["refs"]}
+    return uses + [{"id": 0, "asset": asset, "name": by_id[asset]["name"], "slot": slot, "label": slots[slot]["label"].split(" (")[0],
+                    "kind": slots[slot]["kind"], "role": by_id[asset]["tag"], "item_kind": by_id[asset]["kind"], "named": True}
+                   for slot, asset in placed.items()], text
 
 
 def planned_fields(settings, proposed, uses):

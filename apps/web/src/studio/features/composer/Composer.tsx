@@ -32,6 +32,7 @@ import {
   optionsShown,
   pickerEntries,
   submitJob,
+  GENERATOR,
   warningsOf,
   type JobForm,
   type Quote,
@@ -206,7 +207,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             });
             job = { ...job, refs: { [firstFrame.id]: { existing: ref.comfy_name, name: ref.name } } };
           }
-          return submitJob(job, extra);
+          return submitJob(job, extra, GENERATOR);
         },
       });
       if (made) {

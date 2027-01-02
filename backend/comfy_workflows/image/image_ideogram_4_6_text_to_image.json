@@ -32,25 +32,6 @@
     "title": "Load VAE"
    }
   },
-  "4": {
-   "inputs": {
-    "lora_name": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
-    "strength_model": 0,
-    "strength_clip": 1,
-    "model": [
-     "1",
-     0
-    ],
-    "clip": [
-     "2",
-     0
-    ]
-   },
-   "class_type": "LoraLoader",
-   "_meta": {
-    "title": "Magic prompt LoRA (text encoder only)"
-   }
-  },
   "5": {
    "inputs": {
     "value": "Fashion poster. Tight waist-up beauty portrait, head turned 20 degrees to her left, chin lifted slightly, camera at chest height and slightly below the chin, face lit straight on. Narrow opaque black cat-eye sunglasses sitting high on the nose bridge, small gap at the cheek, eyes not visible. Glossy tomato-red lips slightly parted with a crisp highlight, freckles across nose and cheeks, porcelain skin with visible pores. Copper-ginger hair in loose waves falling on both shoulders, one chunky oversized gold hoop earring on the visible ear catching warm light. Wide-brim black leather hat worn high so the brow and sunglasses stay fully lit, brim tilted a few degrees, soft edge shadow on the cheek only. Flat crimson backdrop brightening to orange at the lower right; a huge ghosted serif wordmark \"IDEOGRAM\" spans behind her head at eye level, cropped hard by the left and right frame edges, only a step darker than the backdrop. Top right small cream numerals stack \"19.00\" over \"17.08\". Bottom right a thin outlined horizontal bar reads \"OPEN-WEIGHT MODEL\", directly beneath it a huge blocky condensed orange \"IDEOGRAM\" flush to the right edge with a tiny cream \"4.6\" cropped at the bottom. Barcode at the bottom left, no caption under it. A few thin white orbit ellipses and small four-point sparkles scattered sparsely. Hard warm flash key from the front right, black fill, high contrast, glossy print, heavy film grain. Ink #14110F, cream #F2EFE9, tomato #D6402C, orange #F26B1D."
@@ -60,68 +41,10 @@
     "title": "Prompt"
    }
   },
-  "6": {
-   "inputs": {
-    "value": true
-   },
-   "class_type": "PrimitiveBoolean",
-   "_meta": {
-    "title": "Magic prompt (rewrite the prompt into a caption)"
-   }
-  },
-  "7": {
-   "inputs": {
-    "prompt": [
-     "5",
-     0
-    ],
-    "seed": 42,
-    "max_length": 8192,
-    "temperature": 0.7,
-    "top_k": 20,
-    "top_p": 0.8,
-    "clip": [
-     "4",
-     1
-    ],
-    "width": [
-     "16",
-     0
-    ],
-    "height": [
-     "16",
-     1
-    ]
-   },
-   "class_type": "Ideogram46MagicPrompt",
-   "_meta": {
-    "title": "Ideogram 4.6 Magic Prompt"
-   }
-  },
-  "8": {
-   "inputs": {
-    "switch": [
-     "6",
-     0
-    ],
-    "on_false": [
-     "5",
-     0
-    ],
-    "on_true": [
-     "7",
-     0
-    ]
-   },
-   "class_type": "ComfySwitchNode",
-   "_meta": {
-    "title": "Use the magic prompt caption"
-   }
-  },
   "9": {
    "inputs": {
     "text": [
-     "52",
+     "5",
      0
     ],
     "clip": [
@@ -272,18 +195,6 @@
    "class_type": "SaveImage",
    "_meta": {
     "title": "Save Image"
-   }
-  },
-  "52": {
-   "inputs": {
-    "source": [
-     "8",
-     0
-    ]
-   },
-   "class_type": "PreviewAny",
-   "_meta": {
-    "title": "Preview as Text"
    }
   }
  },

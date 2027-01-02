@@ -129,6 +129,9 @@ export type JobForm = {
   parent: number | null; // the library item this is made from, so the result joins its row on the canvas
   refs: Record<string, RefValue>;
   keep?: { as: string; name: string };
+  /** Task 63: the final prompt a re-run loaded into the prompt box (an agent's words, or a job of before): sent again
+   *  unchanged, it goes as its own final prompt and is never written again (nor charged again). */
+  finalPrompt?: string;
 };
 
 export type Quote = Priced & {
@@ -235,7 +238,11 @@ export function jobSettings(form: JobForm) {
 /** The settings with a start frame named in its slot (the composer's "Start on"), as jobSettings names a file: the
  *  price counts it as the job is charged for it (a paid model's price per picture); the frame itself is made a
  *  reference only on Generate. */
-export function withStartFrame<S extends { refs: Record<string, unknown> }>(settings: S, slot: string | null | undefined, name: string) {
+export function withStartFrame<S extends { refs: Record<string, unknown> }>(
+  settings: S,
+  slot: string | null | undefined,
+  name: string,
+) {
   return slot ? { ...settings, refs: { ...settings.refs, [slot]: { name } } } : settings;
 }
 
@@ -259,11 +266,27 @@ export function warningsOf(form: JobForm) {
   );
 }
 
+/** Task 63: the mark of a job whose prompt a person typed in the direct generator (the Create page, the composer, the
+ *  quick bar): the studio has Claude write its final prompt. Nothing else is marked (an agent's step or retake, Run
+ *  again), so nothing else is ever written again. */
+export const GENERATOR = 'generator';
+
 /** Queue the job: its settings and a file for each filled slot in use, as multipart (studio.create_job). `extra`: the
- *  press's submission id and the credits shown (submitGeneration, Task 41). */
-export function submitJob(form: JobForm, extra: PressFields | Record<string, never> = {}) {
+ *  press's submission id and the credits shown (submitGeneration, Task 41). `source`: GENERATOR from the direct
+ *  generator. */
+export function submitJob(form: JobForm, extra: PressFields | Record<string, never> = {}, source?: typeof GENERATOR) {
   const data = new FormData();
-  data.append('settings', JSON.stringify({ ...jobSettings(form), ...extra }));
+  const prompt = byRole(form.wf, 'prompt');
+  const same = !!source && !!prompt && !!form.finalPrompt && form.values[prompt.id] === form.finalPrompt;
+  data.append(
+    'settings',
+    JSON.stringify({
+      ...jobSettings(form),
+      ...extra,
+      ...(source ? { source } : {}),
+      ...(same ? { final_prompt: form.finalPrompt } : {}),
+    }),
+  );
   const used = usedSlots(form);
   for (const [id, r] of Object.entries(form.refs)) if (r.file && used.has(id)) data.append('ref:' + id, r.file, r.name);
   return api<{ id: string; credits: number; resolution_note?: string }>('/api/jobs', { method: 'POST', body: data });

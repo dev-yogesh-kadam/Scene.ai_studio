@@ -13,7 +13,7 @@ import { popover, s as pop } from '../components/Popover';
 import { Still } from '../components/Still';
 import { flyFrom, pressedPicture, type Source } from './fly';
 import { openVideoShare } from '../../studio/features/share/openVideoShare';
-import { detailsOf, promptOf, type Item } from './item';
+import { detailsOf, promptOf, promptSections, type Item } from './item';
 import { useWholeItem } from './wholeItem';
 import { StatePanel } from './StatePanel';
 import { ReviewLine } from './ReviewLine';
@@ -160,6 +160,8 @@ function Viewer({
   const whole = useWholeItem(shown, base === '/api/library');
   const full = whole.item;
   const promptText = promptOf(full);
+  // Task 63: the person's prompt and the final prompt the model received (an agent's work: the final prompt alone)
+  const prompts = promptSections(full.settings, promptText);
   // A source opened from "Made from" is only looked at: the item's own buttons (Re-run, Use this take, the thumbs)
   // never act on it, and Back returns to the item.
   const ownTake = shown.id === item.id || !!takes?.items.some((t) => t.id === shown.id);
@@ -281,15 +283,19 @@ function Viewer({
                 <p className={css('prose')}>Could not load details. Close and open it again to try once more.</p>
               </div>
             )}
-            {promptText && (
-              <div className={css('viewer-section')}>
+            {prompts.map((p) => (
+              <div
+                key={p.label}
+                className={css('viewer-section')}
+                data-testid={'viewer-' + p.label.replace(' ', '-').toLowerCase()}
+              >
                 <div className={css('label-row')}>
-                  <h3>Prompt</h3>
-                  <CopyButton text={promptText} />
+                  <h3>{p.label}</h3>
+                  {p.text && <CopyButton text={p.text} />}
                 </div>
-                <p className={css('prose')}>{promptText}</p>
+                <p className={css('prose' + (p.note ? ' muted' : ''))}>{p.note || p.text}</p>
               </div>
-            )}
+            ))}
             {studio && ownTake && !!shown.project_id && KINDS.includes(shown.kind) && (
               <div className={css('viewer-section')}>
                 <StatePanel item={shown} onChanged={onChanged} />

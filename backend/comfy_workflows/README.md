@@ -55,6 +55,14 @@ A model's `typical_seconds` sets how long a job may **render** (not wait in the 
 min, plus 10 min for loading a model after a switch; `timeout_seconds` sets it outright. While a job renders, the
 studio reads ComfyUI's websocket and shows the node at work and its step.
 
+Changed by hand on 2 January 2027 (Task 63, "every job has one final prompt"): the prompt rewriters inside
+`image_t2i_flux3_klein` (BFL's upsampler), `image_minimax_h3_image_t2i` (its caption expander), `image_t2i_krea2_turbo`
+(its prompt enhancer) and `image_ideogram_4_6_text_to_image` (its magic prompt) were taken out, and the prompt node
+wired straight to the encoder. Their caption rules are prompt guides now (`scene/prompters/`). A new import of these
+saves brings the rewriters back: take them out again (`tests/test_task63_workflows.py` fails until then). Only
+`video/h3_all_in_one` keeps its own words (realism trigger, reference describer): the user chose to keep the
+describer on 2 January 2027 after an on/off test (the same likeness, 99-100%); the agent's card says both.
+
 Left out on purpose: `tools/llm_qwen3vl_text_gen` (makes text only), `video_other/FreeVideo-All-in-One` (its nodes are
 not installed), and the `old_downloads/` copies of MiniMax Music 3 and the SeedVR2 upscaler.
 Offered once their models are on the server: Ideogram 4, SDXL, Z-Image Turbo.

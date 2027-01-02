@@ -7,7 +7,7 @@ import { Drawer } from '../shared/Drawer';
 import { Facts, Pill, Section, Thumb, bytes, failed, itemUrl, span, stamp, sure } from '../shared/ui';
 import { creditsText, shownCredits } from '../../../common/format';
 import { cancelJob } from '../../../studio/features/jobs/cancel';
-import { modelOf, resolutionLabel, type Item } from '../../../common/media/item';
+import { modelOf, promptSections, resolutionLabel, type Item } from '../../../common/media/item';
 import { classesOf } from '../../../common/cx';
 import css0 from '../../../common/components/Shared3.module.css';
 import css1 from './JobDrawer.module.css';
@@ -37,6 +37,10 @@ type Job = {
   finished: number | null;
   est_seconds?: number;
   settings: {
+    prompt?: string; // the words the job sent (its prompt control's value, create_job)
+    user_prompt?: string; // Task 63: what the person typed in the direct generator
+    final_prompt?: string;
+    final_prompt_note?: string;
     values?: Record<string, unknown>;
     options?: Record<string, unknown>;
     chosen?: [string, string][]; // the options that applied, saved since Task 16
@@ -85,7 +89,10 @@ function Body({ j, close }: { j: Job; close: () => void }) {
   const { refresh, go } = useConsole();
   const st = j.settings;
   const values = Object.entries(st.values || {});
-  const promptText = values.find(([, v]) => typeof v === 'string' && v.length > 20)?.[1] as string | undefined;
+  // the words the job sent (settings.prompt, its prompt control's value); an older job that did not keep them: the first
+  // long text
+  const promptText =
+    st.prompt ?? (values.find(([, v]) => typeof v === 'string' && v.length > 20)?.[1] as string | undefined);
   const active = ['queued', 'running'].includes(j.status);
   const note = noteOf(j.provider);
   const after = () => {
@@ -231,11 +238,11 @@ function Body({ j, close }: { j: Job; close: () => void }) {
           recordedFrom={j.recorded_from ?? null}
         />
       </Section>
-      {promptText && (
-        <Section title="Prompt">
-          <p className={css('prose')}>{promptText}</p>
+      {promptSections(st, promptText).map((p) => (
+        <Section key={p.label} title={p.label}>
+          <p className={css('prose' + (p.note ? ' muted' : ''))}>{p.note || p.text}</p>
         </Section>
-      )}
+      ))}
       <Section title="Options">
         <Facts
           pairs={[
